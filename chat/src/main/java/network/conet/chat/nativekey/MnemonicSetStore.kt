@@ -119,7 +119,7 @@ internal class MnemonicSetStore(private val dir: File) {
     }
 
     /**
-     * The result of staging: a staged write, a refusal (the phrase does not derive the EOA it names: a format check), or a failure.
+     * The result of staging: a staged write, a refusal (a key that cannot name a file; r8 removed every other refusal), or a failure.
      * r7 (owner decisions 1, 2, 4): the state of the stored record and any saved v3 set never refuse a write.
      */
     sealed class Stage {
@@ -171,22 +171,18 @@ internal class MnemonicSetStore(private val dir: File) {
     }
 
     /**
-     * Stages a validated phrase for [eoa]. The derived address must equal [eoa] (a format check, the only refusal). The same text as the newest
-     * stored version is reused (idempotent, the pointer moves); any other text is written as a new version beside the older ones (owner decisions
-     * 1, 4): a saved v3 set does not keep the plaintext out, and a damaged or unreadable stored record does not stop the write.
+     * Stages the plaintext [phrase] for the account [eoa] (r8, owner decisions 9, 11). The account key is the one the UI sent; the text is stored
+     * as it was given, and the phrase is not checked against the key. Only a key that cannot name a file ([keyOk]) is refused. Text byte-identical
+     * to a stored version of the same account (current or older) adds no file: the pointer moves to that version. Any other text is written as a
+     * new version beside the older ones; older sets are never removed.
      */
     fun stagePlain(eoa: String, phrase: String): Stage {
-        val derived = MnemonicDerivation.deriveKey(phrase)?.let { WalletAddress.fromPrivateKey(it) }?.lowercase()
-        if (derived == null || derived != eoa.lowercase()) return Stage.Refused
+        val e = eoa.lowercase()
+        if (!keyOk(e)) return Stage.Refused
         return try {
             if (!dir.exists() && !dir.mkdirs()) return Stage.Failed("dir_unavailable")
-            val e = eoa.lowercase()
-            val n = newest(e, Kind.PLAIN)
-            val sameText = n > 0 && runCatching { plainFile(e, n).readText(Charsets.UTF_8) == phrase }.getOrDefault(false)
-            if (sameText) {
-                return Stage.Ready(Staged(e, Kind.PLAIN, n, null, plainFile(e, n), "$e|plain|$n", currentFile, phrase))
-            }
-            Stage.Ready(stageNew(e, Kind.PLAIN, n + 1, phrase) { plainFile(e, it) })
+            reuse(e, Kind.PLAIN, phrase)?.let { return Stage.Ready(it) }
+            Stage.Ready(stageNew(e, Kind.PLAIN, newest(e, Kind.PLAIN) + 1, phrase) { plainFile(e, it) })
         } catch (_: ReadbackMismatch) {
             Stage.Failed("readback_mismatch")
         } catch (_: IOException) {
@@ -195,38 +191,74 @@ internal class MnemonicSetStore(private val dir: File) {
     }
 
     /**
-     * Stages the v3 envelope [env] as the UI sent it (owner decisions 1, 2, 4). An envelope byte-identical to a v3 version of the same EOA (current or
-     * older) adds nothing: idempotent, and only the pointer moves. Any other envelope is written as a new version and the pointer moves to it at
-     * commit; older sets are never removed. The shell does not check a passcode or the stored state here: the UI is responsible for them.
+     * Stages the v3 envelope [env] (owner decisions 1, 2, 4): the envelope's own fields, as the UI sent them. See [stageCipher].
      */
-    fun stageEnvelope(env: MnemonicCipherV3.Envelope): Stage {
-        val json = JSONObject()
-            .put("v", env.v).put("mode", env.mode).put("eoa", env.eoa.lowercase()).put("kdf", env.kdf)
-            .put("salt", env.saltB64).put("iv", env.ivB64).put("alg", env.alg).put("ct", env.ctB64)
-            .toString()
-        val e = env.eoa.lowercase()
+    fun stageEnvelope(env: MnemonicCipherV3.Envelope): Stage = stageCipher(
+        env.eoa,
+        JSONObject().put("v", env.v).put("mode", env.mode).put("eoa", env.eoa).put("kdf", env.kdf)
+            .put("salt", env.saltB64).put("iv", env.ivB64).put("alg", env.alg).put("ct", env.ctB64),
+    )
+
+    /**
+     * Stages the cipher object [cipher] for the account [eoa], as the UI sent it (r8, owner decisions 9, 11). The fields are stored in their canonical
+     * order ([canonicalCipherJson]); a field that is missing is not invented. Byte-identical to a v3 version of the same account (current or older)
+     * adds no file: the pointer moves to that version. Any other object is written as a new version; older sets are never removed. The shell does not
+     * check a passcode or the envelope here: the UI is responsible for them.
+     */
+    fun stageCipher(eoa: String, cipher: JSONObject): Stage {
+        val e = eoa.lowercase()
+        if (!keyOk(e)) return Stage.Refused
+        val json = canonicalCipherJson(cipher)
         return try {
             if (!dir.exists() && !dir.mkdirs()) return Stage.Failed("dir_unavailable")
-            val cur = current()
-            if (cur is Current.Found && cur.kind == Kind.V3 && cur.eoa == e && cur.value == json) {
-                return Stage.Ready(Staged(e, Kind.V3, cur.version, null, v3File(e, cur.version), "$e|v3|${cur.version}", currentFile, json))
-            }
-            // Switching back to an account whose identical envelope is already saved (an older version): only the pointer moves, no set byte changes.
-            val older = (dir.list() ?: emptyArray()).mapNotNull { name ->
-                val prefix = "set.$e.v3."
-                if (!name.startsWith(prefix) || !name.endsWith(".v1")) return@mapNotNull null
-                name.removePrefix(prefix).removeSuffix(".v1").toIntOrNull()
-            }.sorted().firstOrNull { v -> runCatching { v3File(e, v).readText(Charsets.UTF_8) == json }.getOrDefault(false) }
-            if (older != null) {
-                return Stage.Ready(Staged(e, Kind.V3, older, null, v3File(e, older), "$e|v3|$older", currentFile, json))
-            }
-            val n = newest(e, Kind.V3)
-            Stage.Ready(stageNew(e, Kind.V3, n + 1, json) { v3File(e, it) })
+            reuse(e, Kind.V3, json)?.let { return Stage.Ready(it) }
+            Stage.Ready(stageNew(e, Kind.V3, newest(e, Kind.V3) + 1, json) { v3File(e, it) })
         } catch (_: ReadbackMismatch) {
             Stage.Failed("readback_mismatch")
         } catch (_: IOException) {
             Stage.Failed("write_failed")
         }
+    }
+
+    /** The cipher fields in their canonical order; any other field follows, sorted by name. */
+    private val CIPHER_FIELDS = listOf("v", "mode", "eoa", "kdf", "salt", "iv", "alg", "ct")
+
+    /** A key that can name a file: a 0x address of 40 lowercase hex digits. */
+    private val SAFE_KEY = Regex("^0x[0-9a-f]{40}$")
+
+    private fun keyOk(e: String): Boolean = SAFE_KEY.matches(e)
+
+    /** The canonical text of a cipher object: the canonical fields that are present, in order, then the other fields sorted. Values are kept as sent. */
+    internal fun canonicalCipherJson(cipher: JSONObject): String {
+        val out = JSONObject()
+        for (k in CIPHER_FIELDS) if (cipher.has(k)) out.put(k, cipher.get(k))
+        for (k in cipher.keys().asSequence().filter { it !in CIPHER_FIELDS }.sorted()) out.put(k, cipher.get(k))
+        return out.toString()
+    }
+
+    /**
+     * The staged write that makes [value] the current set of [kind] for [e] without adding a file, or null when no stored version holds exactly
+     * [value]. The current version is preferred, then the newest equal version. A file that cannot be read is not a match.
+     */
+    private fun reuse(e: String, kind: Kind, value: String): Staged? {
+        val cur = current()
+        if (cur is Current.Found && cur.kind == kind && cur.eoa == e && cur.value == value) {
+            return Staged(e, kind, cur.version, null, fileOf(kind, e, cur.version), "$e|${kind.tag}|${cur.version}", currentFile, value)
+        }
+        val v = versionsOf(e, kind).firstOrNull { n -> runCatching { fileOf(kind, e, n).readText(Charsets.UTF_8) == value }.getOrDefault(false) }
+            ?: return null
+        return Staged(e, kind, v, null, fileOf(kind, e, v), "$e|${kind.tag}|$v", currentFile, value)
+    }
+
+    private fun fileOf(kind: Kind, e: String, n: Int): File = if (kind == Kind.PLAIN) plainFile(e, n) else v3File(e, n)
+
+    /** The versions of [kind] of [e] on disk, newest first. */
+    private fun versionsOf(e: String, kind: Kind): List<Int> {
+        val prefix = "set.$e.${kind.tag}."
+        return (dir.list() ?: emptyArray()).mapNotNull { name ->
+            if (!name.startsWith(prefix) || !name.endsWith(".v1")) return@mapNotNull null
+            name.removePrefix(prefix).removeSuffix(".v1").toIntOrNull()
+        }.sortedDescending()
     }
 
     private fun stageNew(eoa: String, kind: Kind, n: Int, value: String, file: (Int) -> File): Staged {

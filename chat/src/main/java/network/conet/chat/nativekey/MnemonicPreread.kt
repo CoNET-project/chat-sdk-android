@@ -123,10 +123,14 @@ internal object MnemonicPreread {
     /** The newest sequence of either command (read only). */
     fun latestAcceptedSeq(): Long = synchronized(lock) { latestSeq }
 
-    /** Publishes [answer] for the sync [seq], only when [seq] is still the newest accepted sequence. */
-    fun publishAfterSync(seq: Long, answer: Answer) = synchronized(lock) {
+    /**
+     * Publishes [answer] for the sync [seq], only when [seq] is still the accepted sequence. r8: a sync without a sequence publishes for the accepted
+     * sequence as it stands (the sequence is correlation only and is never a refusal).
+     */
+    fun publishAfterSync(seq: Long?, answer: Answer) = synchronized(lock) {
         // An unknown read is not cached (retryable): the next page request starts a fresh read.
-        if (acceptedSeq == seq && answer !is Answer.Unknown) cached = seq to answer
+        val s = seq ?: acceptedSeq
+        if (acceptedSeq == s && answer !is Answer.Unknown) cached = s to answer
     }
 
     /** The answer for the page: the cached answer while its epoch is current; otherwise unknown. */

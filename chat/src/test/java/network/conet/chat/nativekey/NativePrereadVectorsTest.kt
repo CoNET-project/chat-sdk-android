@@ -80,28 +80,32 @@ class NativePrereadVectorsTest {
         assertAnswer("NP-05", ask(request(true, 6), valid), expectOf("NP-05", 1))
     }
 
+    /** r8 (owner decision 3): a sequence older than the newest accepted one is not refused; the state answers, as for NP-01. */
     @Test
-    fun np06StaleSequenceIsStaleAndHasNoPhrase() = assertAnswer("NP-06", ask(request(true, 4), valid), expectOf("NP-06"))
+    fun np06StaleSequenceIsNotRefusedAndTheStateAnswers() = assertAnswer("NP-06", ask(request(true, 4), valid), expectOf("NP-06"))
 
-    /** NP-07: the stale check runs before the state: a stale request with an absent state is still stale_seq. */
+    /** NP-07 (r8): a stale sequence does not decide the answer; the absent state answers. */
     @Test
-    fun np07StaleBeforeTheState() = assertAnswer("NP-07", ask(request(true, 4), absent), expectOf("NP-07"))
+    fun np07StaleSequenceDoesNotDecideTheAnswer() = assertAnswer("NP-07", ask(request(true, 4), absent), expectOf("NP-07"))
 
+    /** NP-08 (r8): a missing sequence is not a refusal. */
     @Test
-    fun np08MissingSequenceIsBadRequestEvenWhenValid() = assertAnswer("NP-08", ask(request(true, null), valid), expectOf("NP-08"))
+    fun np08MissingSequenceIsNotRefused() = assertAnswer("NP-08", ask(request(true, null), valid), expectOf("NP-08"))
 
+    /** NP-09 (r8): a missing sequence is not a refusal; the absent state answers. */
     @Test
-    fun np09MissingSequenceIsBadRequestEvenWhenAbsent() = assertAnswer("NP-09", ask(request(true, null), absent), expectOf("NP-09"))
+    fun np09MissingSequenceAnswersTheAbsentState() = assertAnswer("NP-09", ask(request(true, null), absent), expectOf("NP-09"))
 
-    /** NP-10: 1.0 is a JSON double, not an integer literal. */
+    /** NP-10 (r8): 1.0 is not refused; the sequence is correlation only. */
     @Test
-    fun np10OneDotZeroIsBadRequest() {
+    fun np10OneDotZeroIsNotRefused() {
         val body = JSONObject("{\"type\":\"nativeMnemonicPreread\",\"reqId\":\"np\",\"trustedOrigin\":true,\"seq\":1.0}")
         assertAnswer("NP-10", ask(body, valid), expectOf("NP-10"))
     }
 
+    /** NP-11 (r8): a sequence above 2^53 - 1 is not refused. */
     @Test
-    fun np11TwoToTheFiftyThreeIsBadRequest() = assertAnswer("NP-11", ask(request(true, 9007199254740992L), valid), expectOf("NP-11"))
+    fun np11SequenceAboveTheIntegerRangeIsNotRefused() = assertAnswer("NP-11", ask(request(true, 9007199254740992L), valid), expectOf("NP-11"))
 
     @Test
     fun np12UntrustedIsUntrustedWithAValidStateAndNoPhrase() = assertAnswer("NP-12", ask(request(false, 7), valid), expectOf("NP-12"))
@@ -109,13 +113,13 @@ class NativePrereadVectorsTest {
     @Test
     fun np13UntrustedBeforeTheFormatCheck() = assertAnswer("NP-13", ask(request(false, null), valid), expectOf("NP-13"))
 
-    /** The W-class check (59(1)(c)): a key-like field in a pre-read request is key_over_bridge_refused, with no echo. */
+    /** r8 (owner decision 9): a key-like field in a pre-read request is ignored; the reply echoes none of its value. */
     @Test
-    fun aCredentialFieldInThePreReadIsRefusedAndNothingIsEchoed() {
+    fun aCredentialFieldInThePreReadIsIgnoredAndNothingIsEchoed() {
         val body = request(true, 6).put("privateKeyHex", "0x" + "ab".repeat(32))
-        val got = ask(body, valid)
-        assertEquals(false, got.getBoolean("ok"))
-        assertEquals("key_over_bridge_refused", got.getString("error"))
+        val got = ask(body, absent)
+        assertEquals(true, got.getBoolean("ok"))
+        assertEquals("confirmed_missing", got.getJSONObject("result").getString("code"))
         assertFalse(got.toString().contains("ab".repeat(32)))
         assertFalse(got.toString().contains(phrase))
     }

@@ -3,23 +3,21 @@ package network.conet.chat.nativekey
 import org.json.JSONObject
 
 /**
- * The pwaWalletSync cipher sync (step (2)). Pure: the caller gives the envelope, the passcode (or
+ * The pwaWalletSync cipher sync (step (2)). Pure: the caller gives the cipher object, the account the request names (or null), the passcode (or
  * none) and a stage function for the two-state store; this function decides and writes nothing else.
  *
- * - Format first: an envelope that is not v3 or does not match its parameters is verify_failed, and nothing is decrypted or written.
- * - With a passcode: the envelope is opened first (a wrong passcode or a failed GCM tag is unlock_failed; another address is verify_failed); none
- *   of these writes. The passcode is used in memory only, never logged.
- * - The write: the stage writes a new version and reads it back; the pointer moves only at commit. A failed stage or commit is a write failure and
- *   the current set is not switched; the older sets stay.
- * - Without a passcode the answer is ok with decrypted=false; with one, decrypted=true. The answer carries stored, readback and decrypted in the
- *   result, beside the code (the position of stored/readback/decrypted is confirmed by the interface; write_failed's position is not fixed here).
+ * r8 (owner decisions 9, 10): the shell checks only the source. The cipher object is stored as the UI sent it, under the request's account (or the
+ * envelope's `eoa` when the request names none). A passcode is tried only to open the phrase for this call. A passcode that does not open it, an
+ * incomplete envelope and an envelope whose phrase belongs to another account are not refusals: the object is stored with decrypted=false and no
+ * session. The write: the stage writes a new version and reads it back; the pointer moves only at commit. A failed stage or commit is a write
+ * failure and the current set is not switched; the older sets stay. The passcode is used in memory only, never logged.
  */
 internal object PwaSyncCipher {
 
-    /** The outcome: ok with decrypted, or a failure code (the envelope error of the ack). */
+    /** The outcome: ok with decrypted (and the phrase when the passcode opened it), or a failure code (the envelope error of the ack). */
     sealed class Outcome {
-        /** [phrase] is set only when the passcode opened the envelope and the set was written; the caller derives the key and zeroes nothing else. */
-        class Ok(val decrypted: Boolean, val phrase: String? = null) : Outcome()
+        /** [eoa] is the account the object was stored under; [phrase] is set only when the passcode opened the envelope and the object was written. */
+        class Ok(val eoa: String, val decrypted: Boolean, val phrase: String? = null) : Outcome()
         class Fail(val code: String, val reason: String? = null) : Outcome()
     }
 
@@ -30,11 +28,11 @@ internal object PwaSyncCipher {
     }
 
     /**
-     * Stages the phrase of [eoa] in [store] before the vault write. The derived address must match [eoa] (bad_request, a format check); every
-     * stored state is written over (owner decisions 1, 4), so the only refusal left is that format check.
+     * Stages the plaintext [text] of the account [eoa] in [store] before the vault write (owner decisions 1, 4, 9). The store refuses only a key
+     * that cannot name a file (bad_request); every other state is written over.
      */
-    fun startPlain(store: MnemonicSetStore, eoa: String, phrase: String): PlainStart =
-        when (val st = store.stagePlain(eoa, phrase)) {
+    fun startPlain(store: MnemonicSetStore, eoa: String, text: String): PlainStart =
+        when (val st = store.stagePlain(eoa, text)) {
             is MnemonicSetStore.Stage.Ready -> PlainStart.Ready(st.staged)
             is MnemonicSetStore.Stage.Refused -> PlainStart.Fail(NativeSyncAck.BAD_REQUEST)
             is MnemonicSetStore.Stage.Failed -> PlainStart.Fail(NativeSyncAck.WRITE_FAILED, failedReason(st.reason))
@@ -44,7 +42,7 @@ internal object PwaSyncCipher {
     internal fun failedReason(stageReason: String): String =
         if (stageReason == "readback_mismatch") NativeSyncAck.INTERNAL_STATE else NativeSyncAck.STORAGE_WRITE
 
-    /** The envelope of the request's `cipher` object, or null when a field is missing. */
+    /** The envelope of the request's `cipher` object, or null when a field is missing. Used only to open the phrase for this call. */
     fun envelopeOf(c: JSONObject?): MnemonicCipherV3.Envelope? {
         if (c == null) return null
         return try {
@@ -58,41 +56,42 @@ internal object PwaSyncCipher {
     }
 
     /**
-     * The cipher sync decision and write (see the class comment). [passcode] is null when none was sent.
-     * r7 (owner decisions 1, 2): the UI checks its passcode, so a passcode that does not open the envelope is not refused: the envelope is stored
-     * as the UI sent it and made current, without a session ([Outcome.Ok] with decrypted=false). The format check and the check that the phrase
-     * opened from the envelope derives the envelope's own address stay (a structure or identity check, not a passcode check).
+     * The cipher sync decision and write (see the class comment). [requestEoa] is the request's `eoa` (null when none); [passcode] is null when none was
+     * sent. The account is the request's, else the envelope's; with neither there is nothing to store under and the answer is bad_request.
      */
-    fun run(env: MnemonicCipherV3.Envelope?, passcode: String?, stage: (MnemonicCipherV3.Envelope) -> MnemonicSetStore.Stage): Outcome {
-        if (env == null || !MnemonicCipherV3.formatOk(env)) return Outcome.Fail(NativeSyncAck.VERIFY_FAILED)
+    fun run(
+        cipher: JSONObject,
+        requestEoa: String?,
+        passcode: String?,
+        stage: (eoa: String, cipher: JSONObject) -> MnemonicSetStore.Stage,
+    ): Outcome {
+        val eoa = (requestEoa?.takeIf { it.isNotEmpty() } ?: cipher.optString("eoa", "").takeIf { it.isNotEmpty() })?.lowercase()
+            ?: return Outcome.Fail(NativeSyncAck.BAD_REQUEST)
         var decrypted = false
         var phrase: String? = null
         if (passcode != null) {
-            val opened = MnemonicCipherV3.open(env, passcode)
-            when (opened.code) {
-                MnemonicCipherV3.CODE_OK -> {
+            val env = envelopeOf(cipher)
+            if (env != null && MnemonicCipherV3.formatOk(env)) {
+                val opened = runCatching { MnemonicCipherV3.open(env, passcode) }.getOrNull()
+                if (opened != null && opened.code == MnemonicCipherV3.CODE_OK) {
                     decrypted = true
                     phrase = opened.phrase
                 }
-                MnemonicCipherV3.CODE_UNLOCK_FAILED -> Unit
-                else -> return Outcome.Fail(NativeSyncAck.VERIFY_FAILED)
             }
         }
-        return when (val st = stage(env)) {
-            is MnemonicSetStore.Stage.Ready -> {
-                when (st.staged.commitOutcome()) {
-                    MnemonicSetStore.Commit.OK -> Outcome.Ok(decrypted, phrase)
-                    MnemonicSetStore.Commit.READBACK_MISMATCH -> {
-                        st.staged.abort()
-                        Outcome.Fail(NativeSyncAck.WRITE_FAILED, NativeSyncAck.INTERNAL_STATE)
-                    }
-                    MnemonicSetStore.Commit.WRITE_FAILED -> {
-                        st.staged.abort()
-                        Outcome.Fail(NativeSyncAck.WRITE_FAILED, NativeSyncAck.STORAGE_WRITE)
-                    }
+        return when (val st = stage(eoa, cipher)) {
+            is MnemonicSetStore.Stage.Ready -> when (st.staged.commitOutcome()) {
+                MnemonicSetStore.Commit.OK -> Outcome.Ok(eoa, decrypted, phrase)
+                MnemonicSetStore.Commit.READBACK_MISMATCH -> {
+                    st.staged.abort()
+                    Outcome.Fail(NativeSyncAck.WRITE_FAILED, NativeSyncAck.INTERNAL_STATE)
+                }
+                MnemonicSetStore.Commit.WRITE_FAILED -> {
+                    st.staged.abort()
+                    Outcome.Fail(NativeSyncAck.WRITE_FAILED, NativeSyncAck.STORAGE_WRITE)
                 }
             }
-            is MnemonicSetStore.Stage.Refused -> Outcome.Fail(NativeSyncAck.VERIFY_FAILED)
+            is MnemonicSetStore.Stage.Refused -> Outcome.Fail(NativeSyncAck.BAD_REQUEST)
             is MnemonicSetStore.Stage.Failed -> Outcome.Fail(NativeSyncAck.WRITE_FAILED, failedReason(st.reason))
         }
     }

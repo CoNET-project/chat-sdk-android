@@ -40,13 +40,14 @@ class MnemonicSetStoreTest {
         assertEquals(phraseA, c.value)
     }
 
-    /** Negative: a phrase that does not derive the given EOA is refused and nothing is written (current stays Absent). */
+    /** r8 (owner decisions 9, 11): a phrase that does not derive the named account is stored under the account the UI named, as sent. */
     @Test
-    fun aPhraseThatDoesNotDeriveItsEoaIsRefusedAndNothingIsWritten() {
+    fun aPhraseThatDoesNotDeriveItsEoaIsStoredUnderTheRequestedAccount() {
         val s = store()
-        assertTrue(s.writePlain(eoaB, phraseA) is MnemonicSetStore.Write.Refused)
-        assertTrue(s.current() is MnemonicSetStore.Current.Absent)
-        assertFalse(dir().exists())
+        assertTrue(s.writePlain(eoaB, phraseA) is MnemonicSetStore.Write.Stored)
+        val c = s.current() as MnemonicSetStore.Current.Found
+        assertEquals(eoaB.lowercase(), c.eoa)
+        assertEquals(phraseA, c.value)
     }
 
     /** Negative: a different plain phrase for an EOA that already has one is refused, and the existing bytes do not change. */

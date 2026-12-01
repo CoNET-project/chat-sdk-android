@@ -75,7 +75,8 @@ class TrustedOriginContractTest {
         val sync = module.substring(module.indexOf("private fun pwaWalletSyncCommand("), module.indexOf("private fun pwaWalletSyncCipher("))
         val admitAt = sync.indexOf("NativeSyncAck.admit(body)")
         assertTrue("pwaWalletSync admits the trusted marker", admitAt >= 0)
-        assertTrue("admit precedes the credential check", admitAt < sync.indexOf("NativeSyncAck.credentialRefusal("))
+        // r8 (owner decision 9): the sync path has no credential check; admit is its refusal and still precedes the store write.
+        assertFalse("no credential check on the sync path (r8)", sync.contains("NativeSyncAck.credentialRefusal("))
         assertTrue("admit precedes the store write", admitAt < sync.indexOf("MnemonicSetStore(File("))
         val empty = module.substring(module.indexOf("private fun pwaEmptySignalCommand("), module.indexOf("private fun pwaEmptySignalCommand(") + 400)
         assertTrue("pwaEmptySignal admits first", empty.indexOf("NativeSyncAck.admit(body)") < empty.indexOf("credentialRefusal("))

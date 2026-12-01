@@ -17,6 +17,11 @@ import java.io.File
  * no_key; the create guard blocks; and a repeat of the same sync repairs the pointer. Synthetic data only.
  */
 class SetWithoutPointerTest {
+    /** r8: the cipher object of an envelope, as the UI sends it (the fields by name). */
+    private fun cipherOf(env: MnemonicCipherV3.Envelope): org.json.JSONObject = org.json.JSONObject()
+        .put("v", env.v).put("mode", env.mode).put("eoa", env.eoa).put("kdf", env.kdf)
+        .put("salt", env.saltB64).put("iv", env.ivB64).put("alg", env.alg).put("ct", env.ctB64)
+
 
     @get:Rule
     val tmp = TemporaryFolder()
@@ -238,7 +243,7 @@ class SetWithoutPointerTest {
         val s = store()
         val env = sealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
-        val out = PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) }
+        val out = PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) }
         assertTrue(out is PwaSyncCipher.Outcome.Ok)
         val c = store().current() as MnemonicSetStore.Current.Found
         assertEquals(MnemonicSetStore.Kind.V3, c.kind)
@@ -251,7 +256,7 @@ class SetWithoutPointerTest {
     fun aVerifiedReSealRepairsThePointerAsANewVersion() {
         v3WithoutPointer()
         val s = store()
-        assertTrue(PwaSyncCipher.run(sealed(), passcode) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(cipherOf(sealed()), null, passcode) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
         assertEquals(2, (store().current() as MnemonicSetStore.Current.Found).version)
         assertEquals(listOf("set.$eoa.v3.1.v1", "set.$eoa.v3.2.v1"), setFiles())
     }
@@ -263,7 +268,7 @@ class SetWithoutPointerTest {
     fun anUnverifiedDifferentEnvelopeIsStoredAsANewVersionAndRepairsThePointer() {
         v3WithoutPointer()
         val s = store()
-        val out = PwaSyncCipher.run(sealed(), null) { e -> s.stageEnvelope(e) }
+        val out = PwaSyncCipher.run(cipherOf(sealed()), null, null) { e, c -> s.stageCipher(e, c) }
         assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
         assertEquals(setOf("set.$eoa.v3.1.v1", "set.$eoa.v3.2.v1"), setFiles().toSet())
         assertEquals(2, (store().current() as MnemonicSetStore.Current.Found).version)
@@ -288,7 +293,7 @@ class SetWithoutPointerTest {
         val s = store()
         val env = sealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
-        assertTrue(PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
         val p = NativeSyncAck.prereadStorePayload(9, body(9), vault = { PrereadStoreAnswer.VaultSource.NoKey }) { store().current() }
         val r = p.getJSONObject("result")
         assertEquals("ok", r.getString("code"))
@@ -389,7 +394,7 @@ class SetWithoutPointerTest {
         val env = otherSealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
         touch(clearAt + 5_000, "set.$other.v3.1.v1")
-        assertTrue(PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
         assertFalse(File(dir(), MnemonicSetStore.IDENTITY_CLEARED).exists())
         val c = store().current() as MnemonicSetStore.Current.Found
         assertEquals(other, c.eoa)

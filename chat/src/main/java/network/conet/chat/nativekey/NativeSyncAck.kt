@@ -164,15 +164,7 @@ internal object NativeSyncAck {
         // r2.5.19 60(3), in this order; the first that matches answers. The phrase is returned only when all three pass.
         //  (a) trustedOrigin missing or not true: untrusted_source, nothing read.
         admit(body)?.let { return payload.put("ok", false).put("error", it) }
-        //  (b) the credential check (59(1)(c)): no key-like field; the pre-read has no field of its own besides seq.
-        credentialRefusal(body, allowedField = null)?.let { return payload.put("ok", false).put("error", it) }
-        // E6-4 NE-06 (E1): the phrase is a credential field of pwaWalletSync only; a pre-read request that carries it is refused before any read.
-        if (body.has("phrase")) return payload.put("ok", false).put("error", KEY_REFUSED)
-        //  (c) seq missing, not an integer literal, or above 2^53 - 1: bad_request.
-        if (seqOf(body) == null) return payload.put("ok", false).put("error", BAD_REQUEST)
-        //  (d) seq older than the newest accepted sequence: stale_seq, before the state is looked at. The pre-read compares only; it does not
-        //      move the ledger (60(4)).
-        if (seqOf(body)!! < MnemonicPreread.latestAcceptedSeq()) return payload.put("ok", false).put("error", STALE_SEQ)
+        // r8 (owner decisions 3, 9): the credential, phrase, sequence and stale checks are gone; the trusted origin is the only refusal here.
         //  (e) the state answer. valid carries eoa and phrase (59(2)(a)); absent and unknown carry only the state.
         return payload.put("ok", true).put("result", prereadResult(answer()))
     }
@@ -221,7 +213,7 @@ internal object NativeSyncAck {
 
     /**
      * The `nativeMnemonicPreread` reply from the two-state store (step (2), 2026-11-22). The same checks as [prereadPayload]
-     * (trusted origin, no credential field, no phrase in the request, a seq that is not stale); then the store's current record is returned as
+     * (r8: only the trusted origin; the sequence and the credential names are not refusals); then the store's current record is returned as
      * the code shape: `result {code: ok | confirmed_missing | read_error, ...}` (PrereadStoreAnswer). No passphrase, no unlock, no init wait.
      * A read that cannot be completed is read_error, never confirmed_missing. No state shape is returned.
      */
@@ -234,10 +226,6 @@ internal object NativeSyncAck {
     ): JSONObject {
         val payload = JSONObject().put("type", "ack").put("reqId", reqId ?: JSONObject.NULL)
         admit(body)?.let { return payload.put("ok", false).put("error", it) }
-        credentialRefusal(body, allowedField = null)?.let { return payload.put("ok", false).put("error", it) }
-        if (body.has("phrase")) return payload.put("ok", false).put("error", KEY_REFUSED)
-        if (seqOf(body) == null) return payload.put("ok", false).put("error", BAD_REQUEST)
-        if (seqOf(body)!! < MnemonicPreread.latestAcceptedSeq()) return payload.put("ok", false).put("error", STALE_SEQ)
         val result = try {
             val r = PrereadStoreAnswer.answerWithVault(current()) { try { vault() } catch (_: Exception) { PrereadStoreAnswer.VaultSource.Unreadable } }
             r.diag?.let(onDiag)

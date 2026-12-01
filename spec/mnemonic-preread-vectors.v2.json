@@ -129,8 +129,8 @@
     },
     {
       "id": "NP-06",
-      "title": "负例：序号过期：seq 4 小于最高序号 5，原生 valid：stale_seq，不回传 phrase",
-      "group": "negative",
+      "title": "r8（决定 3）：序号 4 小于最高序号 5，不再 stale_seq；原生 valid：ok，回传 state（同 NP-01）",
+      "group": "positive",
       "steps": [
         {
           "trusted": true,
@@ -141,15 +141,18 @@
       "highest": 5,
       "expect": [
         {
-          "ok": false,
-          "error": "stale_seq"
+          "ok": true,
+          "result": {
+            "code": "ok",
+            "mnemonic": "SYNTHETIC-TEST-PHRASE-NOT-A-WALLET"
+          }
         }
       ]
     },
     {
       "id": "NP-07",
-      "title": "负例：序号过期且原生 absent：stale_seq（过期先于状态判定）",
-      "group": "negative",
+      "title": "r8（决定 3）：序号 4 小于最高序号 5，原生 absent：confirmed_missing（过期不参与判定）",
+      "group": "positive",
       "steps": [
         {
           "trusted": true,
@@ -160,15 +163,17 @@
       "highest": 5,
       "expect": [
         {
-          "ok": false,
-          "error": "stale_seq"
+          "ok": true,
+          "result": {
+            "code": "confirmed_missing"
+          }
         }
       ]
     },
     {
       "id": "NP-08",
-      "title": "负例：缺 seq，原生 valid：bad_request，不回传 phrase",
-      "group": "negative",
+      "title": "r8（决定 3）：缺 seq，原生 valid：ok（序号只作对应，不拒绝），同 NP-01",
+      "group": "positive",
       "steps": [
         {
           "trusted": true,
@@ -178,15 +183,18 @@
       "highest": 5,
       "expect": [
         {
-          "ok": false,
-          "error": "bad_request"
+          "ok": true,
+          "result": {
+            "code": "ok",
+            "mnemonic": "SYNTHETIC-TEST-PHRASE-NOT-A-WALLET"
+          }
         }
       ]
     },
     {
       "id": "NP-09",
-      "title": "负例：缺 seq，原生 absent：bad_request（不因状态而放行）",
-      "group": "negative",
+      "title": "r8（决定 3）：缺 seq，原生 absent：confirmed_missing（不因缺序号拒绝）",
+      "group": "positive",
       "steps": [
         {
           "trusted": true,
@@ -196,15 +204,17 @@
       "highest": 5,
       "expect": [
         {
-          "ok": false,
-          "error": "bad_request"
+          "ok": true,
+          "result": {
+            "code": "confirmed_missing"
+          }
         }
       ]
     },
     {
       "id": "NP-10",
-      "title": "负例：seq 为 1.0（非整数字面）：bad_request，不回传 phrase",
-      "group": "negative",
+      "title": "r8（决定 3）：seq 为 1.0，原生 valid：ok（序号不作拒绝条件），同 NP-01",
+      "group": "positive",
       "steps": [
         {
           "trusted": true,
@@ -215,15 +225,18 @@
       "highest": 5,
       "expect": [
         {
-          "ok": false,
-          "error": "bad_request"
+          "ok": true,
+          "result": {
+            "code": "ok",
+            "mnemonic": "SYNTHETIC-TEST-PHRASE-NOT-A-WALLET"
+          }
         }
       ]
     },
     {
       "id": "NP-11",
-      "title": "负例：seq 为 2^53（超出范围）：bad_request，不回传 phrase",
-      "group": "negative",
+      "title": "r8（决定 3）：seq 为 2^53，原生 valid：ok（序号不作拒绝条件），同 NP-01",
+      "group": "positive",
       "steps": [
         {
           "trusted": true,
@@ -234,8 +247,11 @@
       "highest": 5,
       "expect": [
         {
-          "ok": false,
-          "error": "bad_request"
+          "ok": true,
+          "result": {
+            "code": "ok",
+            "mnemonic": "SYNTHETIC-TEST-PHRASE-NOT-A-WALLET"
+          }
         }
       ]
     },
@@ -283,5 +299,5 @@
   },
   "schema": " (v2: result.code shape; supersedes v1 for the state form)",
   "supersedes": "mnemonic-preread-vectors.v1.json",
-  "note": "v2: NP-01..05 rewritten to the code shape (ok with mnemonic, confirmed_missing, read_error). Synthetic values only. v1 kept unchanged (sha256 bcd439d4...)."
+  "note": "v2: NP-01..05 rewritten to the code shape (ok with mnemonic, confirmed_missing, read_error). Synthetic values only. v1 kept unchanged (sha256 bcd439d4...).  r8 (owner decisions 3, 9): NP-06..NP-11 rewritten; the sequence and the stale check are no longer refusals, only the trusted origin is (NP-12, NP-13 unchanged)."
 }

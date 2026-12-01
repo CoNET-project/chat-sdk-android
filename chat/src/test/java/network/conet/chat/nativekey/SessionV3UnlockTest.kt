@@ -18,6 +18,11 @@ import java.io.File
  * while the session is ready for its account; a wrong passcode leaves every set as it was.
  */
 class SessionV3UnlockTest {
+    /** r8: the cipher object of an envelope, as the UI sends it (the fields by name). */
+    private fun cipherOf(env: MnemonicCipherV3.Envelope): org.json.JSONObject = org.json.JSONObject()
+        .put("v", env.v).put("mode", env.mode).put("eoa", env.eoa).put("kdf", env.kdf)
+        .put("salt", env.saltB64).put("iv", env.ivB64).put("alg", env.alg).put("ct", env.ctB64)
+
 
     @get:Rule
     val tmp = TemporaryFolder()
@@ -132,9 +137,9 @@ class SessionV3UnlockTest {
     fun theCorrectPasscodeYieldsThePhraseOnlyInMemory() {
         val s = store()
         val env = MnemonicCipherV3.seal(eoa, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        val ok = PwaSyncCipher.run(env, passcode) { e -> s.stageEnvelope(e) } as PwaSyncCipher.Outcome.Ok
+        val ok = PwaSyncCipher.run(cipherOf(env), null, passcode) { e, c -> s.stageCipher(e, c) } as PwaSyncCipher.Outcome.Ok
         assertEquals(phrase, ok.phrase)
-        val none = PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } as PwaSyncCipher.Outcome.Ok
+        val none = PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } as PwaSyncCipher.Outcome.Ok
         assertNull(none.phrase)
     }
 
@@ -145,7 +150,7 @@ class SessionV3UnlockTest {
     fun aWrongPasscodeIsStoredAndTheSessionStaysLocked() {
         val s = store()
         val env = MnemonicCipherV3.seal(eoa, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        val out = PwaSyncCipher.run(env, "000000") { e -> s.stageEnvelope(e) }
+        val out = PwaSyncCipher.run(cipherOf(env), null, "000000") { e, c -> s.stageCipher(e, c) }
         assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
         assertFalse((out as PwaSyncCipher.Outcome.Ok).decrypted)
         assertTrue(s.current() is MnemonicSetStore.Current.Found)

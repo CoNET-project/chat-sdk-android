@@ -280,7 +280,8 @@ class VaultLockPerfTest {
         assertTrue(trigger.contains("KpgpUpgradeTrigger.snapshotOrSchedule("))
         assertFalse("the trigger task does not call the vault's state()", Regex("""\.vault\(ctxIn\)\.state\(\)|\.state\(\)""").containsMatchIn(trigger))
         val warm = module.substringAfter("ensurePreread(ctxIn, \"command\")").substringBefore("BeamioConetChatSignBroker.setEmit(emit)")
-        assertTrue("the first command warms the snapshots in order, with the trigger as the last step", warm.contains("VaultWarmUp.start(ctxIn, kpgpTriggerStep)"))
+        assertTrue("the trigger is a function reused by the command entry and the sync (r8)", module.contains("private fun kpgpTriggerFor(ctxIn: Context): () -> Unit {"))
+        assertTrue("the first command warms the snapshots in order, with the trigger as the last step", warm.contains("VaultWarmUp.start(ctxIn, kpgpTriggerFor(ctxIn))"))
     }
 
     // ---- the timing lines hold numbers and enumerated words only -------------------------------------------------------------------------

@@ -53,13 +53,13 @@ class CredentialFieldListTest {
         assertFalse("nothing echoed", (refusal ?: "").contains("cd".repeat(4)))
     }
 
+    /** r8 (owner decision 9): a key-like field in a pre-read request is ignored; the reply echoes none of its value. */
     @Test
-    fun eoaPrivateKeyIsRefusedByThePreReadWithoutAnEcho() {
+    fun eoaPrivateKeyIsIgnoredByThePreReadWithoutAnEcho() {
         val body = JSONObject().put("type", "nativeMnemonicPreread").put("reqId", "np").put("trustedOrigin", true).put("seq", 6)
             .put("eoaPrivateKey", secret)
         val got = NativeSyncAck.prereadPayload("np", body) { MnemonicPreread.Answer.Unknown }
-        assertEquals(false, got.getBoolean("ok"))
-        assertEquals("key_over_bridge_refused", got.getString("error"))
+        assertEquals(true, got.getBoolean("ok"))
         assertFalse("no value in the reply", got.toString().contains("cd".repeat(4)))
     }
 

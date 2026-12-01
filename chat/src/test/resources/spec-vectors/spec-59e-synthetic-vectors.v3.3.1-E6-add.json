@@ -143,7 +143,7 @@
     {
       "id": "NE-06",
       "kind": "negative",
-      "title": "请求含 phrase 字段（E1）→ key_over_bridge_refused，不读取预读结果",
+      "title": "请求含 phrase 字段（E1）→ 忽略该字段（r8 决定 9），正常读取预读结果，回传的是原生状态而非请求中的字段",
       "pre": {
         "pwa_local_mnemonic": "confirmed_empty",
         "native_state": "valid"
@@ -157,10 +157,12 @@
         "extra_field": "phrase"
       },
       "expect": {
-        "ok": false,
-        "error": "key_over_bridge_refused",
-        "has_phrase_field": false,
-        "read_performed": false
+        "ok": true,
+        "result": {
+          "state": "valid"
+        },
+        "read_performed": true,
+        "log_contains_phrase": false
       }
     },
     {

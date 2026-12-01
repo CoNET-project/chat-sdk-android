@@ -272,7 +272,7 @@ class SpecVectorRunnerTest {
 
     @Test fun e6_NE05_untrustedOriginIsUntrustedAndNotRead() = assertE6("NE-05")
 
-    @Test fun e6_NE06_aPhraseFieldInTheRequestIsRefusedAndNotRead() = assertE6("NE-06")
+    @Test fun e6_NE06_aPhraseFieldInTheRequestIsIgnoredAndTheReadIsAnswered() = assertE6("NE-06")
 
     /** NE-07: the log lines of the runs PE-01, NE-01, NE-02, NE-04, NE-05 carry no phrase and only the state (ok flag or refusal code). */
     @Test fun e6_NE07_logsCarryNoPhraseAndOnlyTheState() {

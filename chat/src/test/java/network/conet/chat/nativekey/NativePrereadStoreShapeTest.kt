@@ -64,15 +64,15 @@ class NativePrereadStoreShapeTest {
         assertFalse(p.toString().contains("confirmed_missing"))
     }
 
-    /** Negative: an untrusted request is refused before any read; a phrase in the request is refused. */
+    /** r8 (owner decisions 3, 9): an untrusted request is still refused and reads nothing; a phrase in a trusted pre-read is ignored and never echoed. */
     @Test
-    fun anUntrustedRequestAndAPhraseInTheRequestAreRefused() {
+    fun anUntrustedRequestIsRefusedAndAPhraseInTheRequestIsIgnored() {
         var read = false
         val untrusted = NativeSyncAck.prereadStorePayload(11, body(trusted = false)) { read = true; MnemonicSetStore.Current.Absent }
         assertFalse(untrusted.getBoolean("ok"))
         assertFalse("nothing is read for an untrusted request", read)
         val withPhrase = NativeSyncAck.prereadStorePayload(12, body().put("phrase", phrase)) { MnemonicSetStore.Current.Absent }
-        assertFalse(withPhrase.getBoolean("ok"))
+        assertTrue(withPhrase.toString(), withPhrase.getBoolean("ok"))
         assertFalse(withPhrase.toString().contains("fog spot"))
     }
 

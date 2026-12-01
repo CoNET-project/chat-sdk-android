@@ -435,20 +435,26 @@ class PasscodePreservingSyncTest {
     }
 
     // ---- MS-17 / MS-28: identity checks refuse and write nothing ----
+    /** MS-17, MS-28 (r8, owner decisions 9, 2): an identity mismatch is stored as the UI sent it; no session is made for an account its phrase does not derive. */
     @Test
-    fun ms17AndMs28AnIdentityCheckFailureWritesNothingOnEitherPath() {
+    fun ms17AndMs28AnIdentityMismatchIsStoredAsSentWithoutANewSession() {
         assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
-        val before = storeHash()
-        // passcode path: the declared eoa is not the envelope's
-        assertCode("verify_failed", syncCipher(envelopeB(), passcode, eoa = eoaA))
-        // passcode path: the envelope opens, but its phrase does not derive the envelope eoa
+        // passcode path: the declared eoa is not the envelope's; B's phrase opens but does not derive A, so nothing is unlocked for A
+        val r1 = syncCipher(envelopeB(), passcode, eoa = eoaA)
+        assertTrue(r1.toString(), r1.optBoolean("ok"))
+        assertEquals("$eoaA|v3|1", currentPointer())
+        // passcode path: the envelope opens, but its phrase does not derive the envelope eoa: stored as sent, not decrypted
         val liar = MnemonicCipherV3.seal(eoaB, passcode, phraseA, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
         val liarEnv = JSONObject().put("v", liar.v).put("mode", liar.mode).put("eoa", liar.eoa).put("kdf", liar.kdf).put("salt", liar.saltB64).put("iv", liar.ivB64).put("alg", liar.alg).put("ct", liar.ctB64)
-        assertCode("verify_failed", syncCipher(liarEnv, passcode, eoa = eoaB))
-        // no passcode path: the address derived from the phrase is not the declared eoa
-        assertCode("bad_request", syncPhrase(phraseB, eoaA))
-        assertEquals("nothing written", before, storeHash()); assertEquals("current unchanged", "$eoaA|plain|1", currentPointer())
-        assertTrue(signedBy(eoaA)); assertFalse(signedBy(eoaB))
+        val r2 = syncCipher(liarEnv, passcode, eoa = eoaB)
+        assertTrue(r2.toString(), r2.optBoolean("ok"))
+        assertFalse(r2.getJSONObject("result").getBoolean("decrypted"))
+        assertTrue(currentPointer().startsWith("$eoaB|v3|"))
+        // no passcode path: the phrase derives B, the request names A: stored under A as sent (the request names the account)
+        val r3 = syncPhrase(phraseB, eoaA)
+        assertTrue(r3.toString(), r3.optBoolean("ok"))
+        assertEquals("$eoaA|plain|2", currentPointer())
+        assertFalse(signedBy(eoaB))
     }
 
     // ---- MS-29 / MS-30 / MS-31: a switch touches nothing but the pointer and the new set ----
@@ -480,8 +486,9 @@ class PasscodePreservingSyncTest {
     }
 
     // ---- MS-08: invalid envelopes ----
+    /** MS-08 (r8, owner decisions 9, 2): an envelope that is not valid is stored as the UI sent it; the shell never decrypts it. */
     @Test
-    fun ms08InvalidEnvelopesAreNeverAcceptedAndWriteNothing() {
+    fun ms08InvalidEnvelopesAreStoredAsSentAndNeverDecrypted() {
         val bad = listOf(
             cipherOf(envelopeA).put("v", 2),
             cipherOf(envelopeA).put("mode", "none"),
@@ -491,12 +498,9 @@ class PasscodePreservingSyncTest {
         )
         for ((i, env) in bad.withIndex()) {
             for (p in listOf<String?>(null, passcode)) {
-                val before = storeHash()
                 val r = syncCipher(env, p)
-                if (i == 4) continue // a tampered ct is well formed: it is stored as sent (r7 decision 2), see ms08bATamperedCiphertextIsStoredAsSent
-                assertFalse("case $i passcode=${p != null}: accepted: $r", r.optBoolean("ok") && code(r) == "ok")
-                assertTrue("case $i: closed set, got ${code(r)}", code(r) in setOf("bad_request", "unlock_failed", "verify_failed"))
-                assertEquals("case $i: nothing written", before, storeHash())
+                assertTrue("case $i passcode=${p != null}: $r", r.optBoolean("ok"))
+                assertFalse("case $i: not decrypted", r.getJSONObject("result").getBoolean("decrypted"))
             }
         }
         assertFalse(signedBy(eoaA))
@@ -585,27 +589,24 @@ class PasscodePreservingSyncTest {
     }
 
     // ---- v3.2 order on the passcode path: shape, declared eoa, decryption, derived address ----
-    /** MS-37: the declared eoa is not the envelope's. verify_failed comes before the decryption, so a wrong passcode does not change the answer. */
+    /** MS-37 (r8, owner decisions 9, 2): the declared eoa is not the envelope's: stored under the declared account as sent, whatever the passcode. */
     @Test
-    fun ms37ADeclaredEoaThatIsNotTheEnvelopesIsVerifyFailedWhateverThePasscode() {
+    fun ms37ADeclaredEoaThatIsNotTheEnvelopesIsStoredUnderTheDeclaredAccountAsSent() {
         assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))
-        val before = storeHash()
         for (p in listOf(passcode, wrongPasscode, null)) {
             val r = syncCipher(envelopeA, p, eoa = eoaB) // A's envelope, B declared
-            assertCode("verify_failed", r)
+            assertTrue(r.toString(), r.optBoolean("ok"))
         }
-        assertEquals("nothing written", before, storeHash()); assertEquals("$eoaB|plain|1", currentPointer())
+        assertTrue(currentPointer().startsWith("$eoaB|v3|"))
     }
 
-    /** The shape comes first: an envelope that is not v3 is bad_request (not verify_failed, not unlock_failed), with or without a passcode. */
+    /** r8 (owner decisions 9, 2): a malformed envelope is stored as the UI sent it, with or without a passcode; the shell does not decrypt it. */
     @Test
-    fun aMalformedEnvelopeIsBadRequestBeforeAnythingElse() {
+    fun aMalformedEnvelopeIsStoredAsSentWithOrWithoutAPasscode() {
         for (p in listOf<String?>(null, passcode, wrongPasscode)) {
             for (bad in listOf(cipherOf(envelopeA).put("v", 2), cipherOf(envelopeA).put("alg", "AES-128-GCM"))) {
-                val before = storeHash()
                 val r = syncCipher(bad, p, eoa = eoaB)
-                assertFalse(r.toString(), r.optBoolean("ok")); assertEquals(r.toString(), "bad_request", r.optString("error"))
-                assertEquals(before, storeHash())
+                assertTrue(r.toString(), r.optBoolean("ok")); assertFalse(r.getJSONObject("result").getBoolean("decrypted"))
             }
         }
     }
@@ -697,7 +698,7 @@ class PasscodePreservingSyncTest {
 
     /** MS-42: with the correct passcode, different bytes that decrypt and derive the declared address are accepted as a new version. */
 
-    /** MS-42 (r7 decisions 2, 6): a re-sealed envelope is stored as sent; the identity check (another account's phrase inside) still refuses. */
+    /** MS-42 (r8, owner decisions 9, 2, 6): a re-sealed envelope is stored as sent; the right passcode opens it; a liar envelope is stored, not decrypted. */
     @Test
     fun ms42ARePasscodedEnvelopeWithTheCorrectNewPasscodeIsAcceptedAsANewVersion() {
         for (current in listOf("A", "B")) {
@@ -707,17 +708,18 @@ class PasscodePreservingSyncTest {
             assertTrue("$current: $r0", r0.optBoolean("ok")); assertFalse("$current: the old passcode does not open it", r0.getJSONObject("result").getBoolean("decrypted"))
             assertEquals("$current: the new version is current", "$eoaA|v3|2", currentPointer())
             assertEquals("$current: E1 byte-identical", e1Text, File(sets(), "set.$eoaA.v3.1.v1").readText())
-            // the correct passcode but the envelope holds another account's phrase: verify_failed, nothing written
-            val before = storeHash()
-            val liar = MnemonicCipherV3.seal(eoaA, passcode2, phraseB, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-            val liarEnv = JSONObject().put("v", liar.v).put("mode", liar.mode).put("eoa", liar.eoa).put("kdf", liar.kdf).put("salt", liar.saltB64).put("iv", liar.ivB64).put("alg", liar.alg).put("ct", liar.ctB64)
-            assertCode("verify_failed", syncCipher(liarEnv, passcode2, eoa = eoaA)); assertEquals(before, storeHash())
-            // the correct passcode for E2: decrypted, session ready, still two versions
+            // the correct passcode for E2: decrypted, session ready; E2 is already stored, so no new version
             val r = syncCipher(e2, passcode2, eoa = eoaA)
             assertTrue("$current: $r", r.optBoolean("ok")); assertTrue(r.getJSONObject("result").getBoolean("decrypted"))
             assertTrue("$current: session ready for A", signedBy(eoaA))
             assertEquals("$current: still two versions", 2, names().count { it.startsWith("set.$eoaA.v3.") })
             assertEquals("$current: current is E2", "$eoaA|v3|2", currentPointer())
+            // the correct passcode but the envelope holds another account's phrase: stored as sent (a third version), not decrypted
+            val liar = MnemonicCipherV3.seal(eoaA, passcode2, phraseB, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
+            val liarEnv = JSONObject().put("v", liar.v).put("mode", liar.mode).put("eoa", liar.eoa).put("kdf", liar.kdf).put("salt", liar.saltB64).put("iv", liar.ivB64).put("alg", liar.alg).put("ct", liar.ctB64)
+            val rl = syncCipher(liarEnv, passcode2, eoa = eoaA)
+            assertTrue("$current: $rl", rl.optBoolean("ok")); assertFalse(rl.getJSONObject("result").getBoolean("decrypted"))
+            assertEquals("$current: the liar is a third version", 3, names().count { it.startsWith("set.$eoaA.v3.") })
         }
     }
 
@@ -736,7 +738,8 @@ class PasscodePreservingSyncTest {
         assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))                  // a switch
         assertTrue(syncCipher(envelopeB(), passcode, eoa = eoaB).optBoolean("ok"))
         assertEquals("updated", syncPhrase(phraseA, eoaA).getJSONObject("result").getString("sync")) // a plaintext is stored as sent (r7 decision 1)
-        assertCode("verify_failed", syncCipher(envelopeA, passcode, eoa = eoaB))
+        val mismatch = syncCipher(envelopeA, passcode, eoa = eoaB) // r8: stored under the declared account as sent
+        assertTrue(mismatch.toString(), mismatch.optBoolean("ok"))
         restart(); walletStatus(); preread(); signedBy(eoaA); syncCipher(passcode = passcode)
         val lines = android.util.Log.captured()
         assertTrue("the run logged something at all", lines.isNotEmpty())

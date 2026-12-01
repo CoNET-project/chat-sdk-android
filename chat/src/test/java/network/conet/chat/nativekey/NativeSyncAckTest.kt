@@ -110,16 +110,13 @@ class NativeSyncAckTest {
             NativeSyncAck.eoaRefusal(JSONObject().put("eoa", JSONObject.NULL), derived))
     }
 
-    /** Wiring guard: the command checks eoa after the derivation and before the sequence is accepted, so a refusal advances nothing. */
+    /** r8 (owner decision 9): the sync path has no eoa check; the account is the request's, else the one the phrase derives. */
     @Test
-    fun theCommandChecksEoaBeforeTheSequenceIsAccepted() {
+    fun theSyncPathHasNoEoaCheck() {
         val src = java.io.File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText()
         val start = src.indexOf("private fun pwaWalletSyncCommand(")
         assertTrue("command found", start >= 0)
         val body = src.substring(start, src.indexOf("private fun pwaEmptySignalCommand(", start))
-        val check = body.indexOf("NativeSyncAck.eoaRefusal(body, eoa)")
-        val accept = body.indexOf("MnemonicPreread.recordSync(seq)")
-        assertTrue("eoa check present", check >= 0)
-        assertTrue("eoa check before accept", check in 0 until accept)
+        assertFalse("no eoa check on the sync path", body.contains("NativeSyncAck.eoaRefusal("))
     }
 }
