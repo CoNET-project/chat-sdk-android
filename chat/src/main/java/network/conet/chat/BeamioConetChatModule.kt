@@ -1880,7 +1880,10 @@ object BeamioConetChatModule {
         }
         val ctx = appContext ?: return writeFailedAck(reqId, NativeSyncAck.STORAGE_WRITE)
         if (body.has("cipher")) return pwaWalletSyncCipher(reqId, body, ctx)
-        val phrase = body.optString("phrase", "")
+        // r10 (review item 1, iOS testD9C): a plaintext needs a phrase. A missing, non-string or blank one is bad_request, and nothing is written
+        // (a blank text would name no account and would move the current set to an empty version).
+        val phrase = (body.opt("phrase") as? String)?.takeIf { it.isNotBlank() }
+            ?: return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
         val key = MnemonicDerivation.deriveKey(phrase)
         try {
             val derived = key?.let { WalletAddress.fromPrivateKey(it) }?.lowercase()
@@ -2126,7 +2129,12 @@ object BeamioConetChatModule {
                         vault.keyOnlyPreread()
                     })
                 }
-                is NativeWalletVault.State.Locked -> PrereadStoreAnswer.VaultSource.Unreadable
+                // r10 (decision 27): the lock is not a branch. A locked vault is read as a ready one is: the residue phrase that verifies at the fixed
+                // position (its account is the vault's when it is known), and the key-only test. An empty read is absent; a failed read is read_error.
+                is NativeWalletVault.State.Locked -> {
+                    val residue = vault.phraseOnly()
+                    PrereadStoreAnswer.VaultSource.Ready(residue?.first ?: "", { residue?.second }, { vault.keyOnlyPreread() })
+                }
             }
         } catch (_: Exception) {
             PrereadStoreAnswer.VaultSource.Unreadable

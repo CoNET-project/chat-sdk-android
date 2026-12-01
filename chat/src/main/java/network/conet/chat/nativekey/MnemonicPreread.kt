@@ -249,14 +249,8 @@ internal object MnemonicPreread {
             NativeWalletVault.PhraseVerdict.INVALID ->
                 if (vault.phraseVerdict() == NativeWalletVault.PhraseVerdict.INVALID) Answer.Absent else Answer.Unknown
         }
-        // B1 (review): a readable phrase with no key record is a valid account; any other lock is unknown.
-        is NativeWalletVault.State.Locked -> {
-            if (st.reason == NativeWalletVault.PHRASE_ONLY) {
-                vault.phraseOnly()?.let { Answer.Valid(it.first, it.second) } ?: Answer.Unknown
-            } else {
-                Answer.Unknown
-            }
-        }
+        // r10 (decision 27): the lock reason is not a branch. A phrase that verifies at the fixed position is the answer (a residue is one); otherwise unknown.
+        is NativeWalletVault.State.Locked -> vault.phraseOnly()?.let { Answer.Valid(it.first, it.second) } ?: Answer.Unknown
     }
 
     /** [vaultAnswer], or unknown when the read itself throws (B3: the publish always happens; an unreadable state is still unknown). */

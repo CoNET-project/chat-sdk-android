@@ -9,8 +9,9 @@ import org.json.JSONObject
  *    EOA differs from a Ready vault account is still returned; the mismatch is reported as the diagnostic code `store_vault_eoa_mismatch`, and the
  *    vault is not changed.
  * 2. An empty store (Absent) falls back to the old vault, read only (the vault is not removed or overwritten, and stays the read-only fallback):
- *    NoKey → confirmed_missing; Ready with a verified phrase → `ok` with the mnemonic; Ready without one, Locked (any reason), an unreadable vault,
- *    or a read that throws → read_error (retryable, nothing changed).
+ *    NoKey → confirmed_missing; a vault with a verified phrase → `ok` with the mnemonic; a vault without one whose key-only test holds →
+ *    confirmed_missing; any other vault without one, an unreadable vault, or a read that throws → read_error (retryable, nothing changed).
+ *    r10 (decision 27): a locked vault is not a separate case; it is read the same way (the module maps it to a [VaultSource.Ready]).
  * 3. An undetermined store (Unknown) → read_error.
  *
  * Pure: the vault is given as [VaultSource]; the module reads the vault, this function only maps.
@@ -51,7 +52,8 @@ internal object PrereadStoreAnswer {
 
     private fun answerWithVaultSource(current: MnemonicSetStore.Current, vault: () -> VaultSource): Result = when (current) {
         is MnemonicSetStore.Current.Found -> {
-            val diag = (vault() as? VaultSource.Ready)?.takeIf { !it.eoa.equals(current.eoa, ignoreCase = true) }
+            // An empty vault account is not known (no readable residue of a locked vault): nothing to compare, so no diagnostic.
+            val diag = (vault() as? VaultSource.Ready)?.takeIf { it.eoa.isNotEmpty() && !it.eoa.equals(current.eoa, ignoreCase = true) }
                 ?.let { DIAG_STORE_VAULT_EOA_MISMATCH }
             Result(answer(current), diag)
         }
