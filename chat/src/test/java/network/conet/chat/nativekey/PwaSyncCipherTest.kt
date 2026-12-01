@@ -1,6 +1,7 @@
 package network.conet.chat.nativekey
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -34,7 +35,7 @@ class PwaSyncCipherTest {
     @Test
     fun withoutPasscodeStoresAndDoesNotDecrypt() {
         val s = store()
-        val out = PwaSyncCipher.run(sealed(), null) { e, v -> s.stageEnvelope(e, v) }
+        val out = PwaSyncCipher.run(sealed(), null) { e -> s.stageEnvelope(e) }
         assertTrue(out is PwaSyncCipher.Outcome.Ok)
         assertFalse((out as PwaSyncCipher.Outcome.Ok).decrypted)
         val c = s.current() as MnemonicSetStore.Current.Found
@@ -46,28 +47,32 @@ class PwaSyncCipherTest {
     @Test
     fun withCorrectPasscodeStoresAndDecrypts() {
         val s = store()
-        val out = PwaSyncCipher.run(sealed(), passcode) { e, v -> s.stageEnvelope(e, v) }
+        val out = PwaSyncCipher.run(sealed(), passcode) { e -> s.stageEnvelope(e) }
         assertTrue((out as PwaSyncCipher.Outcome.Ok).decrypted)
         assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
     }
 
     /** Negative: a wrong passcode is unlock_failed and writes nothing (no set file, the store stays Absent). */
+
+    /** r7 owner decision 2: a passcode that does not open the envelope is stored as sent; nothing is decrypted and no phrase comes back. */
     @Test
-    fun wrongPasscodeIsUnlockFailedAndWritesNothing() {
+    fun wrongPasscodeIsStoredAsSentAndDoesNotDecrypt() {
         val s = store()
-        val out = PwaSyncCipher.run(sealed(), "000000") { e, v -> s.stageEnvelope(e, v) }
-        assertEquals("unlock_failed", (out as PwaSyncCipher.Outcome.Fail).code)
-        assertEquals(emptyList<String>(), setFiles())
-        assertTrue(s.current() is MnemonicSetStore.Current.Absent)
+        val out = PwaSyncCipher.run(sealed(), "000000") { e -> s.stageEnvelope(e) }
+        assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
+        assertFalse((out as PwaSyncCipher.Outcome.Ok).decrypted)
+        assertNull(out.phrase)
+        assertEquals(listOf("set.$eoa.v3.1.v1"), setFiles())
+        assertTrue(s.current() is MnemonicSetStore.Current.Found)
     }
 
     /** Negative: a format failure (version 2) and a missing envelope are verify_failed; nothing is decrypted or written. */
     @Test
     fun badFormatAndMissingEnvelopeAreVerifyFailedAndWriteNothing() {
         val s = store()
-        val bad = PwaSyncCipher.run(sealed().copy(v = 2), passcode) { e, v -> s.stageEnvelope(e, v) }
+        val bad = PwaSyncCipher.run(sealed().copy(v = 2), passcode) { e -> s.stageEnvelope(e) }
         assertEquals("verify_failed", (bad as PwaSyncCipher.Outcome.Fail).code)
-        val none = PwaSyncCipher.run(null, null) { e, v -> s.stageEnvelope(e, v) }
+        val none = PwaSyncCipher.run(null, null) { e -> s.stageEnvelope(e) }
         assertEquals("verify_failed", (none as PwaSyncCipher.Outcome.Fail).code)
         assertEquals(emptyList<String>(), setFiles())
         assertTrue(s.current() is MnemonicSetStore.Current.Absent)
@@ -78,7 +83,7 @@ class PwaSyncCipherTest {
     fun stageFailureIsWriteFailedAndNothingIsSwitched() {
         val blocker = File(tmp.root, MnemonicSetStore.DIRECTORY)
         blocker.writeText("not a directory", Charsets.UTF_8)
-        val out = PwaSyncCipher.run(sealed(), null) { e, v -> store().stageEnvelope(e, v) }
+        val out = PwaSyncCipher.run(sealed(), null) { e -> store().stageEnvelope(e) }
         assertEquals("write_failed", (out as PwaSyncCipher.Outcome.Fail).code)
         assertFalse(File(blocker, "current.v1").exists())
     }
@@ -90,7 +95,7 @@ class PwaSyncCipherTest {
     @Test
     fun failedCommitKeepsTheCurrentSet() {
         val s = store()
-        val first = PwaSyncCipher.run(sealed(), null) { e, v -> s.stageEnvelope(e, v) } as PwaSyncCipher.Outcome.Ok
+        val first = PwaSyncCipher.run(sealed(), null) { e -> s.stageEnvelope(e) } as PwaSyncCipher.Outcome.Ok
         assertTrue(first.decrypted.not())
         val before = s.current() as MnemonicSetStore.Current.Found
         val next = sealed()
@@ -105,6 +110,8 @@ class PwaSyncCipherTest {
     }
 
     /** Guard 1 (2026-11-22): after a switch to v3 the earlier PLAIN set and the earlier v3 versions stay, readable and byte-identical. */
+
+    /** r7 owner decisions 1, 2, 4: a v3 after a plaintext keeps both older sets; a v3 without a passcode is stored as a new version, never refused. */
     @Test
     fun olderSetsSurviveTheSwitchToV3() {
         val s = store()
@@ -112,17 +119,16 @@ class PwaSyncCipherTest {
         val plainFile = File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.plain.1.v1")
         val plainBefore = plainFile.readBytes()
         val first = sealed()
-        PwaSyncCipher.run(first, null) { e, v -> s.stageEnvelope(e, v) }
+        PwaSyncCipher.run(first, null) { e -> s.stageEnvelope(e) }
         assertTrue(s.current() is MnemonicSetStore.Current.Found && (s.current() as MnemonicSetStore.Current.Found).kind == MnemonicSetStore.Kind.V3)
         assertTrue(plainBefore.contentEquals(plainFile.readBytes()))
         val v3First = File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()
-        // M6 v3.3: different bytes without a passcode cannot be verified and are refused; with the correct passcode they are a new version.
-        val refused = PwaSyncCipher.run(sealed(), null) { e, v -> s.stageEnvelope(e, v) }
-        assertTrue(refused is PwaSyncCipher.Outcome.Fail && refused.code == NativeSyncAck.BAD_REQUEST)
-        assertEquals(1, (s.current() as MnemonicSetStore.Current.Found).version)
-        assertTrue(PwaSyncCipher.run(sealed(), passcode) { e, v -> s.stageEnvelope(e, v) } is PwaSyncCipher.Outcome.Ok)
-        assertTrue(v3First.contentEquals(File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()))
+        val stored = PwaSyncCipher.run(sealed(), null) { e -> s.stageEnvelope(e) }
+        assertTrue(stored.toString(), stored is PwaSyncCipher.Outcome.Ok)
         assertEquals(2, (s.current() as MnemonicSetStore.Current.Found).version)
+        assertTrue(PwaSyncCipher.run(sealed(), passcode) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(v3First.contentEquals(File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()))
+        assertEquals(3, (s.current() as MnemonicSetStore.Current.Found).version)
         assertTrue(plainBefore.contentEquals(plainFile.readBytes()))
     }
 
@@ -131,8 +137,8 @@ class PwaSyncCipherTest {
     fun identicalEnvelopeToCurrentIsIdempotent() {
         val s = store()
         val env = sealed()
-        assertTrue(PwaSyncCipher.run(env, null) { e, v -> s.stageEnvelope(e, v) } is PwaSyncCipher.Outcome.Ok)
-        assertTrue(PwaSyncCipher.run(env, null) { e, v -> s.stageEnvelope(e, v) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
         assertEquals(listOf("set.$eoa.v3.1.v1"), setFiles())
         assertEquals(1, (s.current() as MnemonicSetStore.Current.Found).version)
     }
@@ -142,10 +148,10 @@ class PwaSyncCipherTest {
     fun anotherAccountGetsItsOwnSetAndKeepsTheOld() {
         val s = store()
         val other = "0x1111111111111111111111111111111111111111"
-        PwaSyncCipher.run(sealed(), null) { e, v -> s.stageEnvelope(e, v) }
+        PwaSyncCipher.run(sealed(), null) { e -> s.stageEnvelope(e) }
         val oldBytes = File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()
         val otherEnv = MnemonicCipherV3.seal(other, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        assertTrue(PwaSyncCipher.run(otherEnv, null) { e, v -> s.stageEnvelope(e, v) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(otherEnv, null) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
         assertTrue(oldBytes.contentEquals(File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()))
         val c = s.current() as MnemonicSetStore.Current.Found
         assertEquals(other, c.eoa)

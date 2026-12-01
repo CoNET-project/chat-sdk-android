@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * DR cases of account-select-vectors.v2.json (sha256 a9b8d563…, original, not changed), with the DR override (sha256 f0f7f002…) laid over the
+ * DR cases of account-select-vectors.v2.json (sha256 a9b8d563… before r7; r7 changed only the sync entries AC-02, AC-05, SQ-02, SQ-04, SQ-05, LC-03, now sha256 13353d59…; the DR cases are not changed), with the DR override (sha256 f0f7f002…) laid over the
  * same ids: the override's new_expect replaces the original expect for DR-01, 06, 07, 09, 10. Read from test resources.
  *
  * The SDK holds one native account, so each case's native side is one key-only record (or one phrase account for DR-05). Its signal is derived

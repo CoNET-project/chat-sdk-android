@@ -110,6 +110,16 @@ internal object MnemonicPreread {
         true
     }
 
+    /**
+     * Records a sync transaction with [seq] (r7, owner decision 3): a sync is never refused for its sequence, the sequence is correlation only.
+     * The pre-read epoch moves to it (a cached pre-read of an older epoch is dropped); the newest sequence seen stays the pre-read's bar.
+     */
+    fun recordSync(seq: Long) = synchronized(lock) {
+        if (seq > latestSeq) latestSeq = seq
+        acceptedSeq = seq
+        cached = null
+    }
+
     /** The newest sequence of either command (read only). */
     fun latestAcceptedSeq(): Long = synchronized(lock) { latestSeq }
 

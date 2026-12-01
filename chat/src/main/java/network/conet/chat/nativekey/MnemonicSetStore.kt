@@ -118,17 +118,13 @@ internal class MnemonicSetStore(private val dir: File) {
         }
     }
 
-    /** The result of staging: a staged write, a refusal (a different phrase for the same plain EOA), or a failure. */
+    /**
+     * The result of staging: a staged write, a refusal (the phrase does not derive the EOA it names: a format check), or a failure.
+     * r7 (owner decisions 1, 2, 4): the state of the stored record and any saved v3 set never refuse a write.
+     */
     sealed class Stage {
         class Ready(val staged: Staged) : Stage()
         object Refused : Stage()
-        /** The account has a saved v3 set: a plaintext write never replaces its protection, so nothing is staged (the answer is `unchanged`). */
-        object V3Present : Stage()
-        /**
-         * An envelope that could not be verified (no passcode) differs from every v3 version the same account already has (a changed ct, or a legitimate
-         * re-seal): it is not staged, so nothing is written, no version is added and current does not move (M6 v3.3).
-         */
-        object Unverifiable : Stage()
         class Failed(val reason: String) : Stage()
     }
 
@@ -174,27 +170,23 @@ internal class MnemonicSetStore(private val dir: File) {
         }.maxOrNull() ?: 0
     }
 
-    /** Stages a validated phrase for [eoa]. The derived address must equal [eoa]; the same phrase again is idempotent; a different one is refused. */
+    /**
+     * Stages a validated phrase for [eoa]. The derived address must equal [eoa] (a format check, the only refusal). The same text as the newest
+     * stored version is reused (idempotent, the pointer moves); any other text is written as a new version beside the older ones (owner decisions
+     * 1, 4): a saved v3 set does not keep the plaintext out, and a damaged or unreadable stored record does not stop the write.
+     */
     fun stagePlain(eoa: String, phrase: String): Stage {
         val derived = MnemonicDerivation.deriveKey(phrase)?.let { WalletAddress.fromPrivateKey(it) }?.lowercase()
         if (derived == null || derived != eoa.lowercase()) return Stage.Refused
         return try {
             if (!dir.exists() && !dir.mkdirs()) return Stage.Failed("dir_unavailable")
             val e = eoa.lowercase()
-            // Any v3 set of this account, current or not, keeps the plaintext out: the passcode protection changes only through the passcode commands.
-            when (hasV3Set(e)) {
-                true -> return Stage.V3Present
-                null -> return Stage.Failed("write_failed")
-                false -> Unit
-            }
             val n = newest(e, Kind.PLAIN)
-            if (n > 0) {
-                if (plainFile(e, n).readText(Charsets.UTF_8) == phrase) {
-                    return Stage.Ready(Staged(e, Kind.PLAIN, n, null, plainFile(e, n), "$e|plain|$n", currentFile, phrase))
-                }
-                return Stage.Refused
+            val sameText = n > 0 && runCatching { plainFile(e, n).readText(Charsets.UTF_8) == phrase }.getOrDefault(false)
+            if (sameText) {
+                return Stage.Ready(Staged(e, Kind.PLAIN, n, null, plainFile(e, n), "$e|plain|$n", currentFile, phrase))
             }
-            Stage.Ready(stageNew(e, Kind.PLAIN, 1, phrase) { plainFile(e, it) })
+            Stage.Ready(stageNew(e, Kind.PLAIN, n + 1, phrase) { plainFile(e, it) })
         } catch (_: ReadbackMismatch) {
             Stage.Failed("readback_mismatch")
         } catch (_: IOException) {
@@ -203,13 +195,11 @@ internal class MnemonicSetStore(private val dir: File) {
     }
 
     /**
-     * Stages the v3 envelope [env]. An envelope byte-identical to a v3 version of the same EOA (current or older) adds nothing: idempotent, and only
-     * the pointer moves when that account is not current. Otherwise it is written as a new version and the pointer moves to it at commit; older sets
-     * are never removed. When [verified] is false (no passcode, so the envelope cannot be opened here) and the account already has a v3 version, an
-     * envelope with different bytes is not staged ([Stage.Unverifiable]): unverifiable material never replaces what is saved. An account with no set
-     * at all takes it as its first version. A verified envelope (the passcode opened it and the derived address matched) is added as a new version.
+     * Stages the v3 envelope [env] as the UI sent it (owner decisions 1, 2, 4). An envelope byte-identical to a v3 version of the same EOA (current or
+     * older) adds nothing: idempotent, and only the pointer moves. Any other envelope is written as a new version and the pointer moves to it at
+     * commit; older sets are never removed. The shell does not check a passcode or the stored state here: the UI is responsible for them.
      */
-    fun stageEnvelope(env: MnemonicCipherV3.Envelope, verified: Boolean = true): Stage {
+    fun stageEnvelope(env: MnemonicCipherV3.Envelope): Stage {
         val json = JSONObject()
             .put("v", env.v).put("mode", env.mode).put("eoa", env.eoa.lowercase()).put("kdf", env.kdf)
             .put("salt", env.saltB64).put("iv", env.ivB64).put("alg", env.alg).put("ct", env.ctB64)
@@ -226,16 +216,9 @@ internal class MnemonicSetStore(private val dir: File) {
                 val prefix = "set.$e.v3."
                 if (!name.startsWith(prefix) || !name.endsWith(".v1")) return@mapNotNull null
                 name.removePrefix(prefix).removeSuffix(".v1").toIntOrNull()
-            }.sorted().firstOrNull { v -> v3File(e, v).readText(Charsets.UTF_8) == json }
+            }.sorted().firstOrNull { v -> runCatching { v3File(e, v).readText(Charsets.UTF_8) == json }.getOrDefault(false) }
             if (older != null) {
                 return Stage.Ready(Staged(e, Kind.V3, older, null, v3File(e, older), "$e|v3|$older", currentFile, json))
-            }
-            if (!verified) {
-                when (hasV3Set(e)) {
-                    true -> return Stage.Unverifiable
-                    null -> return Stage.Failed("write_failed")
-                    false -> Unit
-                }
             }
             val n = newest(e, Kind.V3)
             Stage.Ready(stageNew(e, Kind.V3, n + 1, json) { v3File(e, it) })
@@ -260,8 +243,6 @@ internal class MnemonicSetStore(private val dir: File) {
     /** Stages and commits a plain phrase in one step (no other write to order). */
     fun writePlain(eoa: String, phrase: String): Write = when (val s = stagePlain(eoa, phrase)) {
         is Stage.Refused -> Write.Refused
-        is Stage.V3Present -> Write.Refused
-        is Stage.Unverifiable -> Write.Refused
         is Stage.Failed -> Write.Failed(s.reason)
         is Stage.Ready -> if (s.staged.commit()) Write.Stored(s.staged.eoa, Kind.PLAIN, s.staged.version) else Write.Failed("write_failed")
     }
@@ -269,8 +250,6 @@ internal class MnemonicSetStore(private val dir: File) {
     /** Stages and commits a v3 envelope in one step. */
     fun writeEnvelope(env: MnemonicCipherV3.Envelope): Write = when (val s = stageEnvelope(env)) {
         is Stage.Refused -> Write.Refused
-        is Stage.V3Present -> Write.Refused
-        is Stage.Unverifiable -> Write.Refused
         is Stage.Failed -> Write.Failed(s.reason)
         is Stage.Ready -> if (s.staged.commit()) Write.Stored(s.staged.eoa, Kind.V3, s.staged.version) else Write.Failed("write_failed")
     }

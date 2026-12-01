@@ -165,35 +165,37 @@ class MnemonicSetStoreTest {
      * Plain then v3 for one EOA keeps the older plain set; a plaintext set is then never written again for that EOA (M6 v3.2: passcode protection changes
      * only through the passcode commands), so the pointer stays on the v3 set and a later envelope adds a version.
      */
+
+    /** r7 owner decisions 1, 2: a plaintext after a v3, and a v3 after a plaintext, are both stored as sent and made current; nothing is deleted. */
     @Test
-    fun aPlainSetCanBeFollowedByV3ButNeverTheOtherWayRound() {
+    fun aPlainAndV3CanFollowEachOtherInBothDirections() {
         val s = store()
         assertTrue(s.writePlain(eoaA, phraseA) is MnemonicSetStore.Write.Stored)
         val plainV1 = File(dir(), "set.$eoaA.plain.1.v1").readBytes()
         val env1 = MnemonicCipherV3.seal(eoaA, "482913", phraseA, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
         assertTrue(s.writeEnvelope(env1) is MnemonicSetStore.Write.Stored)
         assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
-        assertEquals("a plaintext write for an account with a v3 set is refused", MnemonicSetStore.Write.Refused, s.writePlain(eoaA, phraseA))
-        assertEquals("the pointer stays on the v3 set", MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
+        assertTrue("a plaintext after a v3 is stored", s.writePlain(eoaA, phraseA) is MnemonicSetStore.Write.Stored)
+        assertEquals(MnemonicSetStore.Kind.PLAIN, (s.current() as MnemonicSetStore.Current.Found).kind)
         assertTrue("the plain set keeps its bytes", plainV1.contentEquals(File(dir(), "set.$eoaA.plain.1.v1").readBytes()))
+        assertTrue("the v3 set is kept", File(dir(), "set.$eoaA.v3.1.v1").isFile)
         val env2 = MnemonicCipherV3.seal(eoaA, "123456", phraseA, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
         assertTrue(s.writeEnvelope(env2) is MnemonicSetStore.Write.Stored)
         assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
-        assertTrue(File(dir(), "set.$eoaA.v3.1.v1").exists())
-        assertTrue(File(dir(), "set.$eoaA.v3.2.v1").exists())
-        assertFalse(dir().list()!!.any { it.endsWith(".tmp") })
     }
 
     /** Negative: a plaintext write for an account with a v3 set is refused (M6 v3.2); the v3 set keeps its bytes and stays current. */
+
+    /** r7 owner decision 1: a plaintext write for an account with a v3 set is stored and made current; the v3 bytes stay. */
     @Test
-    fun aV3SetIsKeptWhenAPlaintextWriteArrivesForTheSameAccount() {
+    fun aPlaintextWriteForAnAccountWithAV3StoresThePlaintextAndKeepsTheV3() {
         val s = store()
         val env = MnemonicCipherV3.seal(eoaA, "482913", phraseA, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
         s.writeEnvelope(env)
         val v3 = File(dir(), "set.$eoaA.v3.1.v1").readBytes()
-        assertEquals(MnemonicSetStore.Write.Refused, s.writePlain(eoaA, phraseA))
+        assertTrue(s.writePlain(eoaA, phraseA) is MnemonicSetStore.Write.Stored)
         assertTrue("the v3 version keeps its bytes", v3.contentEquals(File(dir(), "set.$eoaA.v3.1.v1").readBytes()))
-        assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
+        assertEquals(MnemonicSetStore.Kind.PLAIN, (s.current() as MnemonicSetStore.Current.Found).kind)
     }
 
     /** Positive (account switch): a second EOA's sync creates its own set and moves current; the first account's set is kept. */

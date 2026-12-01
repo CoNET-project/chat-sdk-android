@@ -7613,7 +7613,7 @@
   },
   {
    "id": "AC-02",
-   "title": "46(4) pwaWalletSync 旧序号：stale_seq",
+   "title": "46(4) pwaWalletSync 旧序号：不拒绝，写入生效（r7 决定 3）",
    "rule": "Y.163 46(4)",
    "input": {
     "op": "syncCode",
@@ -7627,7 +7627,7 @@
     }
    },
    "expect": {
-    "code": "stale_seq"
+    "code": "ok"
    }
   },
   {
@@ -7670,13 +7670,13 @@
   },
   {
    "id": "AC-05",
-   "title": "49(1) pwaWalletSync 应答闭集为五值（含 bad_request）",
+   "title": "49(1) pwaWalletSync 应答闭集为四值（r7 决定 3：同步不再产生 stale_seq；含 bad_request）",
    "rule": "Y.163 49(1)",
    "input": {
     "op": "closedSets"
    },
    "expect": {
-    "syncSet": "ok,stale_seq,write_failed,untrusted_source,bad_request"
+    "syncSet": "ok,write_failed,untrusted_source,bad_request"
    }
   },
   {
@@ -7711,7 +7711,7 @@
   },
   {
    "id": "SQ-02",
-   "title": "46(4) 序号较旧：stale_seq",
+   "title": "46(4) 序号较旧：不拒绝，写入生效（r7 决定 3）",
    "rule": "Y.163 46(4)",
    "input": {
     "op": "syncCode",
@@ -7725,7 +7725,7 @@
     }
    },
    "expect": {
-    "code": "stale_seq"
+    "code": "ok"
    }
   },
   {
@@ -7749,7 +7749,7 @@
   },
   {
    "id": "SQ-04",
-   "title": "46(4) stale_seq 时字节不被覆盖（旧应答不写入）",
+   "title": "46(4) 旧序号不拒绝：字节随写入改变（r7 决定 3）",
    "rule": "Y.163 46(4)、44(5)",
    "input": {
     "op": "stateStore",
@@ -7765,8 +7765,8 @@
     }
    },
    "expect": {
-    "code": "stale_seq",
-    "bytesAfter": "NEW"
+    "code": "ok",
+    "bytesAfter": "OLD"
    }
   },
   {
@@ -7958,7 +7958,7 @@
   },
   {
    "id": "LC-03",
-   "title": "48(3) 同一场景序号旧：stale_seq，原生不写入",
+   "title": "48(3) 同一场景序号旧：不拒绝，原生写入（r7 决定 3）",
    "rule": "Y.163 48(3)",
    "input": {
     "op": "bridgeGate",
@@ -7975,8 +7975,8 @@
     }
    },
    "expect": {
-    "code": "stale_seq",
-    "written": false
+    "code": "ok",
+    "written": true
    }
   },
   {
@@ -8502,7 +8502,7 @@
   },
   {
    "id": "SQ-05",
-   "title": "56(1) 先接受 pwaEmptySignal 序号 5，再来 pwaWalletSync 序号 4：stale_seq",
+   "title": "56(1) 先接受 pwaEmptySignal 序号 5，再来 pwaWalletSync 序号 4：不拒绝（r7 决定 3）",
    "rule": "Y.163 56(1)、",
    "input": {
     "op": "sharedSeq",
@@ -8520,9 +8520,9 @@
    "expect": {
     "sequence": [
      "ok",
-     "stale_seq"
+     "ok"
     ],
-    "last": "stale_seq"
+    "last": "ok"
    }
   },
   {

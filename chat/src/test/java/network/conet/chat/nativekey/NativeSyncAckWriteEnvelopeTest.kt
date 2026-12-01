@@ -42,6 +42,6 @@ class NativeSyncAckWriteEnvelopeTest {
         val sync = module.substring(start, end)
         assertFalse("no write failure is answered with the old ack reason form", sync.contains("error = NativeSyncAck.WRITE_FAILED, reason"))
         assertTrue("the write failures use writeFailedAck", sync.contains("writeFailedAck(reqId, NativeSyncAck.STORAGE_WRITE)"))
-        assertTrue("the cipher write failure uses the envelope too", module.substring(module.indexOf("private fun pwaWalletSyncCipher(")).contains("writeFailedAck(reqId, NativeSyncAck.INTERNAL_STATE)"))
+        assertTrue("the cipher write failure uses the envelope too", module.substring(module.indexOf("private fun pwaWalletSyncCipher(")).contains("writeFailedAck(reqId, out.reason ?: NativeSyncAck.STORAGE_WRITE)"))
     }
 }

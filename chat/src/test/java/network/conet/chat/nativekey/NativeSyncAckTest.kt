@@ -118,7 +118,7 @@ class NativeSyncAckTest {
         assertTrue("command found", start >= 0)
         val body = src.substring(start, src.indexOf("private fun pwaEmptySignalCommand(", start))
         val check = body.indexOf("NativeSyncAck.eoaRefusal(body, eoa)")
-        val accept = body.indexOf("MnemonicPreread.accept(seq)")
+        val accept = body.indexOf("MnemonicPreread.recordSync(seq)")
         assertTrue("eoa check present", check >= 0)
         assertTrue("eoa check before accept", check in 0 until accept)
     }

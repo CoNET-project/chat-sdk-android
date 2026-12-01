@@ -1912,30 +1912,25 @@ object BeamioConetChatModule {
     }
 
     /**
-     * `pwaWalletSync` (r2.4.2 42(1)): the PWA sends the recovery phrase it holds; the native side makes it the account phrase. The shell checks the
-     * source (trusted single ZIP) before it sends this. The phrase is never logged or returned; the log holds the outcome code only.
-     * Answers: ok with `result.sync` (`updated` or `idempotent`); otherwise `bad_request`, `not_ready`, `write_failed`, `readback_failed`,
-     * `rollback_pending`. An unknown state writes nothing (42(3)).
+     * `pwaWalletSync` (r2.4.2 42(1); r7 owner decisions 1–5). The UI sends the recovery phrase it holds and the shell makes it the current account,
+     * stored as sent. The shell does not check a passcode, the state of the stored record or the sequence (decisions 2–4); it refuses only the format
+     * and the source: the trusted origin, the credential names, and a phrase that does not derive the account it names. The SDK then prepares the
+     * session itself (decision 5). Answers: ok with `result.sync` (`updated` or `idempotent`); a write failure is `write_failed` with its reason.
      */
     private fun pwaWalletSyncCommand(body: JSONObject) {
         val reqId = echoId(body)
-        // B2 / R3 (r2.4.8): the gate lets this name through so that the handler checks the two conditions: the shell's trustedOrigin marker
-        // (checked before anything else, and nothing is written without it) and a current transaction sequence (below).
+        // B2 / R3 (r2.4.8): the gate lets this name through so that the handler checks the shell's trustedOrigin marker before anything else.
         NativeSyncAck.admit(body)?.let { code ->
             Log.i(TAG, NativeSyncAck.refusedLogLine(code))
             return ack(reqId, false, error = code)
         }
-        // 59(1)(c) and the cipher sync: phrase, cipher and passcode are the only credential-class names here; passcode only with cipher,
-        // and phrase and cipher are not sent together. Any other key-like field is key_over_bridge_refused.
         val hasCipher = body.has("cipher")
         if (body.has("passcode") && !hasCipher) return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
         if (hasCipher && body.has("phrase")) return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
         NativeSyncAck.credentialRefusal(body, setOf("phrase", "cipher", "passcode"))?.let { return ack(reqId, false, error = it) }
-        // r2.5.1 49(1): a missing context is a plain storage write failure (storage_write), not a mapped internal state.
         val ctx = appContext ?: return writeFailedAck(reqId, NativeSyncAck.STORAGE_WRITE)
         if (hasCipher) return pwaWalletSyncCipher(reqId, body, ctx)
         val phrase = body.optString("phrase", "")
-        // G1 (r2.4.9): bad_request only for a non-integer sequence or a phrase that does not derive; nothing is written.
         NativeSyncAck.formatError(body, phrase)?.let { return ack(reqId, false, error = it) }
         val key = MnemonicDerivation.deriveKey(phrase) ?: return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
         try {
@@ -1945,54 +1940,20 @@ object BeamioConetChatModule {
             // (3)(a), spec 59(1)(a): a request that carries eoa must name the address the phrase derives; nothing is written otherwise.
             NativeSyncAck.eoaRefusal(body, eoa)?.let { return ack(reqId, false, error = it) }
             val seq = NativeSyncAck.seqOf(body) ?: return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
-            // 44: a request not newer than the last accepted one is stale. It writes nothing and voids nothing.
-            if (!MnemonicPreread.accept(seq)) {
-                Log.i(TAG, NativeSyncAck.staleLogLine())
-                return ack(reqId, false, error = NativeSyncAck.STALE_SEQ)
-            }
-            val vault = try {
-                NativeWallet.vault(ctx)
-            } catch (_: Exception) {
-                null
-            } ?: return writeFailedAck(reqId, NativeSyncAck.STORAGE_WRITE)
-            // An unknown state writes nothing (42(3)): a current set that cannot be read is not replaced and the pointer does not move. The same
-            // answer as a failed write, and the pre-read is published under this sequence so it is not left stuck.
-            // pointer_missing (a set file, no pointer) is the one unknown this sync may go on from: a repeat of the same sync repairs the pointer.
-            if (storeCurrentOf(ctx).let { it is MnemonicSetStore.Current.Unknown && it.reason != MnemonicSetStore.POINTER_MISSING }) {
-                Log.i(TAG, "pwaWalletSync refused: current set unreadable")
-                MnemonicPreread.publishAfterSync(seq, MnemonicPreread.vaultAnswerOrUnknown(vault) { legacyReportOf(ctx) })
-                return writeFailedAck(reqId, NativeSyncAck.INTERNAL_STATE)
-            }
-            // A plaintext phrase never replaces the v3 ciphertext of the same account, whether that envelope is current or only saved: passcode
-            // protection changes only through the passcode commands. The store stays as it is (nothing is written, current does not move) and the
-            // answer says so. A directory that cannot be listed is an unknown state.
+            // r7 decision 3: the sequence is correlation only; the sync is never refused for its order.
+            MnemonicPreread.recordSync(seq)
+            val store = MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY))
+            // read only: the current set decides the answer label, it never refuses the write (decision 4)
             val currentSet = storeCurrentOf(ctx)
-            val v3Saved = try {
-                MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY)).hasV3Set(eoa)
-            } catch (_: Exception) {
-                null
-            }
-            if (v3Saved == null) {
-                MnemonicPreread.publishAfterSync(seq, MnemonicPreread.vaultAnswerOrUnknown(vault) { legacyReportOf(ctx) })
-                return writeFailedAck(reqId, NativeSyncAck.INTERNAL_STATE)
-            }
-            if (v3Saved) {
-                Log.i(TAG, NativeSyncAck.unchangedLogLine())
-                MnemonicPreread.publishAfterSync(seq, MnemonicPreread.vaultAnswerOrUnknown(vault) { legacyReportOf(ctx) })
-                return ack(reqId, true, result = JSONObject().put("sync", NativeSyncAck.SYNC_UNCHANGED).put("eoa", eoa))
-            }
-            // step (2)/(3): the store is the only write of a phrase sync (step 3); the vault is read only and is not written here.
-            val staged = when (val st = PwaSyncCipher.startPlain(MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY)), eoa, canonical)) {
+            val staged = when (val st = PwaSyncCipher.startPlain(store, eoa, canonical)) {
                 is PwaSyncCipher.PlainStart.Ready -> st.staged
-                is PwaSyncCipher.PlainStart.Unchanged -> {
-                    MnemonicPreread.publishAfterSync(seq, MnemonicPreread.vaultAnswerOrUnknown(vault) { legacyReportOf(ctx) })
-                    return ack(reqId, true, result = JSONObject().put("sync", NativeSyncAck.SYNC_UNCHANGED).put("eoa", eoa))
-                }
                 is PwaSyncCipher.PlainStart.Fail ->
-                    return if (st.code == NativeSyncAck.WRITE_FAILED) writeFailedAck(reqId, st.reason ?: NativeSyncAck.STORAGE_WRITE) else ack(reqId, false, error = st.code)
+                    return if (st.code == NativeSyncAck.WRITE_FAILED) {
+                        writeFailedAck(reqId, st.reason ?: NativeSyncAck.STORAGE_WRITE)
+                    } else {
+                        ack(reqId, false, error = st.code)
+                    }
             }
-            // A new staged file is UPDATED, and so is a pointer that moves (a legal switch, including back to an account whose set is saved); the same
-            // phrase already current is IDEMPOTENT (nothing is written and nothing moves).
             val pointerMoves = !(currentSet is MnemonicSetStore.Current.Found &&
                 "${currentSet.eoa.lowercase()}|${currentSet.kind.tag}|${currentSet.version}" == staged.pointerValue)
             val outcome = if (staged.isNew || pointerMoves) NativeWalletVault.SyncOutcome.UPDATED else NativeWalletVault.SyncOutcome.IDEMPOTENT
@@ -2000,10 +1961,12 @@ object BeamioConetChatModule {
             val commit = staged.commitOutcome()
             val storeCommitted = commit == MnemonicSetStore.Commit.OK
             if (!storeCommitted) staged.abort()
-            // B3 (r2.4.8): after the write, success or failure, re-read and publish under the current sequence. A failed write never leaves
-            // the pre-read stuck at unknown: the answer is the state the independent read finds.
-            MnemonicPreread.publishAfterSync(seq, MnemonicPreread.vaultAnswerOrUnknown(vault) { legacyReportOf(ctx) })
-            if (!storeCommitted) return writeFailedAck(reqId, if (commit == MnemonicSetStore.Commit.READBACK_MISMATCH) NativeSyncAck.INTERNAL_STATE else NativeSyncAck.STORAGE_WRITE)
+            // Decision 5: the phrase stored as current prepares the session in the SDK (the shell does not watch it).
+            if (storeCommitted) prepareSession(eoa, key)
+            publishAfterSync(seq, ctx)
+            if (!storeCommitted) {
+                return writeFailedAck(reqId, if (commit == MnemonicSetStore.Commit.READBACK_MISMATCH) NativeSyncAck.INTERNAL_STATE else NativeSyncAck.STORAGE_WRITE)
+            }
             ack(reqId, true, result = JSONObject().put("sync", NativeSyncAck.syncLabel(outcome)).put("eoa", eoa))
         } finally {
             key.fill(0)
@@ -2011,29 +1974,41 @@ object BeamioConetChatModule {
     }
 
     /**
-     * The cipher branch of `pwaWalletSync` (step (2)). Writes the store only; the vault is not touched. The sequence is
-     * checked as in the phrase branch. The envelope is format-checked, and with a passcode it is opened in memory (the passcode is never logged);
-     * a failure writes nothing. Success: ok with stored, readback (the staged temp file read back) and decrypted. The pointer moves only at commit;
-     * a failed commit leaves the current set and the older sets as they were.
+     * The SDK's own session preparation after a phrase is stored as current (owner decision 5): the signer takes a copy of the key and the session
+     * of [eoa] is ready. The caller zeroes its own key.
+     */
+    private fun prepareSession(eoa: String, key: ByteArray) {
+        BeamioConetChatSignBroker.setNativeSigner(key)
+        NativeSessionState.markReady(eoa)
+    }
+
+    /**
+     * The pre-read answer after a sync: the vault's independent read when the vault can be built, unknown otherwise. The store was written without it
+     * (r7 decision 4), so a vault that cannot be built never refuses a write.
+     */
+    private fun publishAfterSync(seq: Long, ctx: Context) {
+        val vault = try {
+            NativeWallet.vault(ctx)
+        } catch (_: Exception) {
+            null
+        }
+        val answer = vault?.let { MnemonicPreread.vaultAnswerOrUnknown(it) { legacyReportOf(ctx) } } ?: MnemonicPreread.Answer.Unknown
+        MnemonicPreread.publishAfterSync(seq, answer)
+    }
+
+    /**
+     * The cipher branch of `pwaWalletSync` (step (2); r7 owner decisions 1, 2, 5, 6). The envelope is stored as the UI sent it and made current, with
+     * or without a passcode; a passcode that does not open it is not refused (the session then stays as it is). The format check and the check that the
+     * request's `eoa` and the envelope's `eoa` agree stay. The passcode is used in memory only and is never stored.
      */
     private fun pwaWalletSyncCipher(reqId: Any?, body: JSONObject, ctx: Context): Unit {
         val seq = NativeSyncAck.seqOf(body) ?: return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
-        if (!MnemonicPreread.accept(seq)) {
-            Log.i(TAG, NativeSyncAck.staleLogLine())
-            return ack(reqId, false, error = NativeSyncAck.STALE_SEQ)
-        }
+        MnemonicPreread.recordSync(seq)
         val passcode: String? = if (body.has("passcode")) body.optString("passcode", "") else null
         val store = MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY))
-        // An unknown state writes nothing (42(3)): a current set that cannot be read is not replaced, the pointer does not move, and the session is
-        // not unlocked from this request.
+        // read only: the answer label only
         val before = storeCurrentOf(ctx)
-        if (before is MnemonicSetStore.Current.Unknown && before.reason != MnemonicSetStore.POINTER_MISSING) {
-            Log.i(TAG, "pwaWalletSync cipher refused: current set unreadable")
-            return writeFailedAck(reqId, NativeSyncAck.INTERNAL_STATE)
-        }
         val env = PwaSyncCipher.envelopeOf(body.optJSONObject("cipher"))
-        // Order (M6 v3.2): shape (bad_request), then the declared eoa against the envelope's (verify_failed, before any decryption, so a wrong passcode
-        // is not told apart from it), then the decryption (unlock_failed), then the derived address (verify_failed). Nothing is written before all pass.
         if (env == null || !MnemonicCipherV3.formatOk(env)) {
             Log.i(TAG, "pwaWalletSync cipher refused code=${NativeSyncAck.BAD_REQUEST}")
             return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
@@ -2042,22 +2017,22 @@ object BeamioConetChatModule {
             Log.i(TAG, "pwaWalletSync cipher refused code=${NativeSyncAck.VERIFY_FAILED}")
             return ack(reqId, true, result = JSONObject().put("code", NativeSyncAck.VERIFY_FAILED))
         }
-        return when (val out = PwaSyncCipher.run(env, passcode) { e, verified -> store.stageEnvelope(e, verified) }) {
+        return when (val out = PwaSyncCipher.run(env, passcode) { e -> store.stageEnvelope(e) }) {
             is PwaSyncCipher.Outcome.Ok -> {
-                // The in-session unlock (design in-session v3): only after the set is written, the held key derives the envelope's account.
+                // The in-session unlock (decision 5): only after the envelope is stored, the held key derives the envelope's account.
                 out.phrase?.let { phrase ->
                     val key = MnemonicDerivation.deriveKey(phrase)
                     val account = key?.let { WalletAddress.fromPrivateKey(it) }
-                    if (key != null && account != null && account.equals(env?.eoa, ignoreCase = true)) {
+                    if (key != null && account != null && account.equals(env.eoa, ignoreCase = true)) {
                         NativeSessionState.unlockWith(account, key)
+                        BeamioConetChatSignBroker.setNativeSigner(key)
                     }
                     key?.fill(0)
                 }
                 Log.i(TAG, "pwaWalletSync cipher stored decrypted=${out.decrypted}")
                 val result = JSONObject().put("code", NativeSyncAck.OK).put("stored", true).put("readback", "match").put("decrypted", out.decrypted)
-                // A legal account switch (the account of the page differs from the old current): the new account was saved as its own set and
-                // current moved to it after the read-back; the answer names the account and says updated.
-                if (before is MnemonicSetStore.Current.Found && env != null && !before.eoa.equals(env.eoa, ignoreCase = true)) {
+                // A switch of the current account: the new account was stored and made current; the answer names it and says updated.
+                if (before is MnemonicSetStore.Current.Found && !before.eoa.equals(env.eoa, ignoreCase = true)) {
                     result.put("eoa", env.eoa.lowercase()).put("sync", "updated")
                 }
                 ack(reqId, true, result = result)
@@ -2065,7 +2040,7 @@ object BeamioConetChatModule {
             is PwaSyncCipher.Outcome.Fail -> {
                 Log.i(TAG, "pwaWalletSync cipher refused code=${out.code}")
                 when (out.code) {
-                    // The refusals the page reads as a result code (M6 v3): a wrong passcode and an identity or format check that fails.
+                    // The refusals the page reads as a result code (M6 v3): an identity or format check that fails.
                     NativeSyncAck.UNLOCK_FAILED, NativeSyncAck.VERIFY_FAILED -> ack(reqId, true, result = JSONObject().put("code", out.code))
                     NativeSyncAck.WRITE_FAILED -> writeFailedAck(reqId, out.reason ?: NativeSyncAck.STORAGE_WRITE)
                     else -> ack(reqId, false, error = out.code)
@@ -2073,6 +2048,7 @@ object BeamioConetChatModule {
             }
         }
     }
+
 
     /**
      * `pwaEmptySignal` (r2.5.2 53): the PWA's read state with a sequence, on the lifecycle route. Refused without the shell's trustedOrigin;

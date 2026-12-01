@@ -127,22 +127,18 @@ class StoreStatusCommandsTest {
     }
 
     // ---- plain set (create / restore, store-only) ----
+
+    /** r7 owner decision 5: a plaintext sync prepares the session in the SDK; the plain account needs no passcode and is unlocked at once. */
     @Test
     fun aPlainSetIsAnAccountThatNeedsNoPasscode() {
         assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
-        // before the session is initialised: has, not initialised
         val ws = walletStatus()
-        assertEquals("not_ready", ws.getString("status")); assertEquals("g1_uninitialized", ws.getString("notReadyReason"))
+        assertEquals("unlocked", ws.getString("status")); assertEquals("$eoaA:default", ws.getString("accountKey"))
         val ps = passcodeStatus()
         assertTrue(ps.getBoolean("hasKey")); assertTrue("nativeLocked is a boolean", ps.get("nativeLocked") is Boolean)
-        assertFalse(ps.getBoolean("set")); assertFalse(ps.getBoolean("locked"))
+        assertFalse(ps.getBoolean("set")); assertFalse(ps.getBoolean("locked")); assertFalse(ps.getBoolean("nativeLocked"))
         val addr = walletEoaAddress()
         assertTrue(addr.toString(), addr.getBoolean("ok")); assertEquals(eoaA, addr.getJSONObject("result").getString("eoa"))
-        // once the session is ready for it: unlocked with its account key, and nativeLocked false
-        NativeSessionState.markReady(eoaA)
-        val ws2 = walletStatus()
-        assertEquals("unlocked", ws2.getString("status")); assertEquals("$eoaA:default", ws2.getString("accountKey"))
-        assertFalse(passcodeStatus().getBoolean("nativeLocked"))
     }
 
     @Test
@@ -176,12 +172,15 @@ class StoreStatusCommandsTest {
         assertEquals(eoaA, walletEoaAddress().getJSONObject("result").getString("eoa"))
     }
 
+
+    /** r7 owner decision 2: a wrong passcode with the same envelope is stored as sent (the bytes are already there); the session stays locked. */
     @Test
-    fun aWrongPasscodeLeavesTheV3SetLockedAndUnchanged() {
+    fun aWrongPasscodeIsStoredAsSentAndLeavesTheSessionLocked() {
         assertTrue(syncCipher().optBoolean("ok"))
         val before = storeHash()
         val wrong = syncCipher(wrongPasscode)
-        assertTrue(wrong.toString(), wrong.optBoolean("ok")); assertEquals("unlock_failed", wrong.getJSONObject("result").getString("code"))
+        assertTrue(wrong.toString(), wrong.optBoolean("ok")); assertEquals("ok", wrong.getJSONObject("result").getString("code"))
+        assertFalse(wrong.getJSONObject("result").getBoolean("decrypted"))
         assertEquals(before, storeHash())
         assertEquals("passcode_not_provided", walletStatus().getString("notReadyReason"))
         assertTrue(passcodeStatus().getBoolean("nativeLocked"))
@@ -210,26 +209,26 @@ class StoreStatusCommandsTest {
     }
 
     // ---- M4: pwaWalletSync writes nothing when the current set cannot be read ----
+
+    /** r7 owner decision 4: an unreadable current set does not refuse the phrase; the phrase is written and made current. */
     @Test
-    fun pwaWalletSyncWithAPhraseWritesNothingWhenTheCurrentSetCannotBeRead() {
+    fun pwaWalletSyncWithAPhraseWritesOverAnUnreadableCurrentSet() {
         assertTrue(syncCipher().optBoolean("ok"))
         breakCurrentSet(eoaA, "v3")
-        val before = storeHash()
         val ans = syncPhrase(phraseB, eoaB)
-        assertFalse(ans.toString(), ans.optBoolean("ok")); assertEquals("write_failed", ans.getString("error"))
-        assertEquals("internal_state", ans.optJSONObject("result")?.optString("reason") ?: ans.optString("reason"))
-        assertEquals("nothing written, the pointer did not move", before, storeHash())
+        assertTrue(ans.toString(), ans.optBoolean("ok"))
+        assertEquals(eoaB, ans.getJSONObject("result").getString("eoa"))
     }
 
+
+    /** r7 owner decisions 2, 4: an unreadable current set does not refuse a cipher; the envelope is stored and unlocks with its passcode. */
     @Test
-    fun pwaWalletSyncWithACipherWritesNothingAndDoesNotUnlockWhenTheCurrentSetCannotBeRead() {
+    fun pwaWalletSyncWithACipherWritesOverAnUnreadableCurrentSetAndUnlocks() {
         assertTrue(syncCipher().optBoolean("ok"))
         breakCurrentSet(eoaA, "v3")
-        val before = storeHash()
         val ans = syncCipher(passcode)
-        assertFalse(ans.toString(), ans.optBoolean("ok")); assertEquals("write_failed", ans.getString("error"))
-        assertEquals(before, storeHash())
-        assertFalse("the session was not unlocked by a refused sync", NativeSessionState.isReadyFor(eoaA))
+        assertTrue(ans.toString(), ans.optBoolean("ok")); assertTrue(ans.getJSONObject("result").getBoolean("decrypted"))
+        assertTrue("the session is unlocked by the passcode that opens the envelope", NativeSessionState.isReadyFor(eoaA))
     }
 
     @Test

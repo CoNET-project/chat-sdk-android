@@ -132,20 +132,23 @@ class SessionV3UnlockTest {
     fun theCorrectPasscodeYieldsThePhraseOnlyInMemory() {
         val s = store()
         val env = MnemonicCipherV3.seal(eoa, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        val ok = PwaSyncCipher.run(env, passcode) { e, v -> s.stageEnvelope(e, v) } as PwaSyncCipher.Outcome.Ok
+        val ok = PwaSyncCipher.run(env, passcode) { e -> s.stageEnvelope(e) } as PwaSyncCipher.Outcome.Ok
         assertEquals(phrase, ok.phrase)
-        val none = PwaSyncCipher.run(env, null) { e, v -> s.stageEnvelope(e, v) } as PwaSyncCipher.Outcome.Ok
+        val none = PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } as PwaSyncCipher.Outcome.Ok
         assertNull(none.phrase)
     }
 
     /** Negative: a wrong passcode is unlock_failed, writes no set, and the session is not ready. */
+
+    /** r7 owner decision 2: a wrong passcode is stored as sent; the session stays locked because nothing is decrypted. */
     @Test
-    fun aWrongPasscodeWritesNothingAndLeavesTheSessionLocked() {
+    fun aWrongPasscodeIsStoredAndTheSessionStaysLocked() {
         val s = store()
         val env = MnemonicCipherV3.seal(eoa, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        val out = PwaSyncCipher.run(env, "000000") { e, v -> s.stageEnvelope(e, v) }
-        assertEquals("unlock_failed", (out as PwaSyncCipher.Outcome.Fail).code)
-        assertTrue(s.current() is MnemonicSetStore.Current.Absent)
+        val out = PwaSyncCipher.run(env, "000000") { e -> s.stageEnvelope(e) }
+        assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
+        assertFalse((out as PwaSyncCipher.Outcome.Ok).decrypted)
+        assertTrue(s.current() is MnemonicSetStore.Current.Found)
         assertFalse(NativeSessionState.isReady())
         assertNull(SessionKeyHolder.keyFor(eoa))
     }

@@ -238,7 +238,7 @@ class SetWithoutPointerTest {
         val s = store()
         val env = sealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
-        val out = PwaSyncCipher.run(env, null) { e, v -> s.stageEnvelope(e, v) }
+        val out = PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) }
         assertTrue(out is PwaSyncCipher.Outcome.Ok)
         val c = store().current() as MnemonicSetStore.Current.Found
         assertEquals(MnemonicSetStore.Kind.V3, c.kind)
@@ -251,20 +251,22 @@ class SetWithoutPointerTest {
     fun aVerifiedReSealRepairsThePointerAsANewVersion() {
         v3WithoutPointer()
         val s = store()
-        assertTrue(PwaSyncCipher.run(sealed(), passcode) { e, v -> s.stageEnvelope(e, v) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(sealed(), passcode) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
         assertEquals(2, (store().current() as MnemonicSetStore.Current.Found).version)
         assertEquals(listOf("set.$eoa.v3.1.v1", "set.$eoa.v3.2.v1"), setFiles())
     }
 
     /** Negative: a re-sealed envelope without a passcode cannot be verified: refused, nothing written, the store stays unknown (no silent adoption). */
+
+    /** r7 owner decisions 2, 4: an unverified envelope with different bytes is stored as a new version, and the pointer is repaired. */
     @Test
-    fun anUnverifiedDifferentEnvelopeDoesNotRepairAndWritesNothing() {
+    fun anUnverifiedDifferentEnvelopeIsStoredAsANewVersionAndRepairsThePointer() {
         v3WithoutPointer()
         val s = store()
-        val out = PwaSyncCipher.run(sealed(), null) { e, v -> s.stageEnvelope(e, v) }
-        assertTrue(out is PwaSyncCipher.Outcome.Fail && out.code == NativeSyncAck.BAD_REQUEST)
-        assertEquals(listOf("set.$eoa.v3.1.v1"), setFiles())
-        assertEquals(MnemonicSetStore.POINTER_MISSING, (store().current() as MnemonicSetStore.Current.Unknown).reason)
+        val out = PwaSyncCipher.run(sealed(), null) { e -> s.stageEnvelope(e) }
+        assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
+        assertEquals(setOf("set.$eoa.v3.1.v1", "set.$eoa.v3.2.v1"), setFiles().toSet())
+        assertEquals(2, (store().current() as MnemonicSetStore.Current.Found).version)
     }
 
     /** Self-heal 3: the same plain phrase again moves the pointer to the saved plain set. */
@@ -286,7 +288,7 @@ class SetWithoutPointerTest {
         val s = store()
         val env = sealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
-        assertTrue(PwaSyncCipher.run(env, null) { e, v -> s.stageEnvelope(e, v) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
         val p = NativeSyncAck.prereadStorePayload(9, body(9), vault = { PrereadStoreAnswer.VaultSource.NoKey }) { store().current() }
         val r = p.getJSONObject("result")
         assertEquals("ok", r.getString("code"))
@@ -319,10 +321,12 @@ class SetWithoutPointerTest {
     }
 
     /** The bridge lets exactly this unknown through to the sync (plain and cipher), so the repair is not blocked; other unknowns still refuse. */
+
+    /** r7 owner decision 4: the sync handlers never refuse on the state of the current record; every unknown state is written over. */
     @Test
-    fun theSyncHandlersLetOnlyThePointerMissingUnknownThrough() {
+    fun theSyncHandlersLetEveryUnknownStateThrough() {
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8)
-        assertEquals(2, Regex("""reason != MnemonicSetStore\.POINTER_MISSING""").findAll(module).count())
+        assertEquals("no refusal on the current record in the sync handlers", 0, Regex("""reason != MnemonicSetStore\.POINTER_MISSING""").findAll(module).count())
     }
 
     // ---- identity_cleared: the marker is store-wide, so it must not hide a version written after the clear ----
@@ -385,7 +389,7 @@ class SetWithoutPointerTest {
         val env = otherSealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
         touch(clearAt + 5_000, "set.$other.v3.1.v1")
-        assertTrue(PwaSyncCipher.run(env, null) { e, v -> s.stageEnvelope(e, v) } is PwaSyncCipher.Outcome.Ok)
+        assertTrue(PwaSyncCipher.run(env, null) { e -> s.stageEnvelope(e) } is PwaSyncCipher.Outcome.Ok)
         assertFalse(File(dir(), MnemonicSetStore.IDENTITY_CLEARED).exists())
         val c = store().current() as MnemonicSetStore.Current.Found
         assertEquals(other, c.eoa)

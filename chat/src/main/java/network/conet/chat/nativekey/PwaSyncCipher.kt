@@ -27,17 +27,16 @@ internal object PwaSyncCipher {
     sealed class PlainStart {
         class Ready(val staged: MnemonicSetStore.Staged) : PlainStart()
         class Fail(val code: String, val reason: String? = null) : PlainStart()
-        /** The account has a saved v3 set: the plaintext is not written and the answer is `unchanged`. */
-        object Unchanged : PlainStart()
     }
 
-    /** Stages the phrase of [eoa] in [store] before the vault write: a different phrase for the same EOA is bad_request, a write failure is write_failed. */
+    /**
+     * Stages the phrase of [eoa] in [store] before the vault write. The derived address must match [eoa] (bad_request, a format check); every
+     * stored state is written over (owner decisions 1, 4), so the only refusal left is that format check.
+     */
     fun startPlain(store: MnemonicSetStore, eoa: String, phrase: String): PlainStart =
         when (val st = store.stagePlain(eoa, phrase)) {
             is MnemonicSetStore.Stage.Ready -> PlainStart.Ready(st.staged)
             is MnemonicSetStore.Stage.Refused -> PlainStart.Fail(NativeSyncAck.BAD_REQUEST)
-            is MnemonicSetStore.Stage.V3Present -> PlainStart.Unchanged
-            is MnemonicSetStore.Stage.Unverifiable -> PlainStart.Fail(NativeSyncAck.BAD_REQUEST)
             is MnemonicSetStore.Stage.Failed -> PlainStart.Fail(NativeSyncAck.WRITE_FAILED, failedReason(st.reason))
         }
 
@@ -58,8 +57,13 @@ internal object PwaSyncCipher {
         }
     }
 
-    /** The cipher sync decision and write (see the class comment). [passcode] is null when none was sent. */
-    fun run(env: MnemonicCipherV3.Envelope?, passcode: String?, stage: (MnemonicCipherV3.Envelope, Boolean) -> MnemonicSetStore.Stage): Outcome {
+    /**
+     * The cipher sync decision and write (see the class comment). [passcode] is null when none was sent.
+     * r7 (owner decisions 1, 2): the UI checks its passcode, so a passcode that does not open the envelope is not refused: the envelope is stored
+     * as the UI sent it and made current, without a session ([Outcome.Ok] with decrypted=false). The format check and the check that the phrase
+     * opened from the envelope derives the envelope's own address stay (a structure or identity check, not a passcode check).
+     */
+    fun run(env: MnemonicCipherV3.Envelope?, passcode: String?, stage: (MnemonicCipherV3.Envelope) -> MnemonicSetStore.Stage): Outcome {
         if (env == null || !MnemonicCipherV3.formatOk(env)) return Outcome.Fail(NativeSyncAck.VERIFY_FAILED)
         var decrypted = false
         var phrase: String? = null
@@ -70,12 +74,11 @@ internal object PwaSyncCipher {
                     decrypted = true
                     phrase = opened.phrase
                 }
-                MnemonicCipherV3.CODE_UNLOCK_FAILED -> return Outcome.Fail(NativeSyncAck.UNLOCK_FAILED)
+                MnemonicCipherV3.CODE_UNLOCK_FAILED -> Unit
                 else -> return Outcome.Fail(NativeSyncAck.VERIFY_FAILED)
             }
         }
-        // The second argument tells the store whether the envelope was verified: a passcode opened it and the derived address matched the envelope's.
-        return when (val st = stage(env, decrypted)) {
+        return when (val st = stage(env)) {
             is MnemonicSetStore.Stage.Ready -> {
                 when (st.staged.commitOutcome()) {
                     MnemonicSetStore.Commit.OK -> Outcome.Ok(decrypted, phrase)
@@ -90,9 +93,6 @@ internal object PwaSyncCipher {
                 }
             }
             is MnemonicSetStore.Stage.Refused -> Outcome.Fail(NativeSyncAck.VERIFY_FAILED)
-            is MnemonicSetStore.Stage.V3Present -> Outcome.Fail(NativeSyncAck.VERIFY_FAILED)
-            // M6 v3.3: unverifiable bytes that differ from every saved v3 version of the account: bad_request, nothing written.
-            is MnemonicSetStore.Stage.Unverifiable -> Outcome.Fail(NativeSyncAck.BAD_REQUEST)
             is MnemonicSetStore.Stage.Failed -> Outcome.Fail(NativeSyncAck.WRITE_FAILED, failedReason(st.reason))
         }
     }

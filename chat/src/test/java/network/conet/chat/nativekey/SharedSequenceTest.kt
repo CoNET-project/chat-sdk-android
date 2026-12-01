@@ -28,17 +28,18 @@ class SharedSequenceTest {
     /** Runs a sequence of (command, seq) steps and returns the answers: "ok" or "stale_seq", as the handlers answer them. */
     private fun run(steps: List<Pair<String, Long>>): List<String> = steps.map { (command, seq) ->
         val accepted = when (command) {
-            "pwaWalletSync" -> MnemonicPreread.accept(seq)
+            // r7 owner decision 3: the sync is never refused for its sequence; it only records it
+            "pwaWalletSync" -> { MnemonicPreread.recordSync(seq); true }
             "pwaEmptySignal" -> PwaEmptySignal.accept(seq, "explicit_empty")
             else -> error("unknown command $command")
         }
         if (accepted) "ok" else "stale_seq"
     }
 
-    /** SQ-05: a signal at 5, then a sync at 4: the sync is stale. */
+    /** SQ-05 (r7 owner decision 3): a signal at 5, then a sync at 4: the sync is not refused for its order. */
     @Test
-    fun sq05ASignalThenAnOlderSyncIsStale() {
-        assertEquals(listOf("ok", "stale_seq"), run(listOf("pwaEmptySignal" to 5L, "pwaWalletSync" to 4L)))
+    fun sq05ASignalThenAnOlderSyncIsNotRefused() {
+        assertEquals(listOf("ok", "ok"), run(listOf("pwaEmptySignal" to 5L, "pwaWalletSync" to 4L)))
     }
 
     /** SQ-06: a sync at 5, then a signal at 4: the signal is stale (the other way round). */

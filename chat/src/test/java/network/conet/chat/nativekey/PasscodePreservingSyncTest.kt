@@ -133,6 +133,14 @@ class PasscodePreservingSyncTest {
     private fun names(): List<String> = (sets().list() ?: emptyArray()).sorted()
     private fun hasPlainSet(eoa: String) = names().any { it.startsWith("set.$eoa.plain.") }
     private fun hasV3Set(eoa: String) = names().any { it.startsWith("set.$eoa.v3.") }
+    /** Only the passcodes must be absent from disk: a plaintext set is written by design when the UI sends a plaintext (r7 decision 1). */
+    private fun assertNoPasscodeOnDisk() {
+        val standalone = Regex("(?<![A-Za-z0-9+/=])(" + Regex.escape(passcode) + "|" + Regex.escape(wrongPasscode) + ")(?![A-Za-z0-9+/=])")
+        dir.walkTopDown().filter { it.isFile }.forEach { f ->
+            assertFalse("a passcode is in ${f.name}", standalone.containsMatchIn(String(f.readBytes(), Charsets.ISO_8859_1)))
+        }
+    }
+
     private fun breakCurrentV3(eoa: String) { val f = File(sets(), "set.$eoa.v3.1.v1"); assertTrue(f.delete()); assertTrue(f.mkdir()) }
 
     /**
@@ -178,19 +186,20 @@ class PasscodePreservingSyncTest {
     }
 
     // ---- MS-02: a plaintext phrase never replaces the ciphertext of the same account ----
+
+    /** r7 owner decision 1 (replaces MS-02 of 2026-11-29): a plaintext for an account whose v3 is saved means the UI removed its passcode. */
     @Test
-    fun ms02APlaintextPhraseDoesNotReplaceTheCiphertextOfTheSameAccount() {
+    fun ms02APlaintextPhraseBecomesCurrentAndKeepsTheV3() {
         assertTrue(syncCipher().optBoolean("ok"))
         assertTrue(syncCipher(passcode = passcode).optBoolean("ok"))
-        val before = storeHash()
+        val v3 = setBytes(eoaA, "v3")
         val r = syncPhrase(phraseA, eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("unchanged", r.getJSONObject("result").getString("sync")); assertEquals(eoaA, r.getJSONObject("result").getString("eoa"))
-        assertEquals("store bytes unchanged", before, storeHash())
-        assertTrue(hasV3Set(eoaA)); assertFalse(hasPlainSet(eoaA))
-        // also before any unlock, and after a restart
-        restart()
-        assertEquals("unchanged", syncPhrase(phraseA, eoaA).getJSONObject("result").getString("sync")); assertEquals(before, storeHash())
-        assertNoSecretOnDisk(phraseA)
+        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("updated", r.getJSONObject("result").getString("sync")); assertEquals(eoaA, r.getJSONObject("result").getString("eoa"))
+        assertTrue("the plaintext set is written", hasPlainSet(eoaA))
+        assertEquals("$eoaA|plain|1", currentPointer())
+        assertEquals("the v3 set is kept byte for byte", v3, setBytes(eoaA, "v3"))
+        assertTrue("the SDK prepared the session with the plaintext", signedBy(eoaA))
+        assertNoPasscodeOnDisk()
     }
 
     /** Counter-example: the phrase of ANOTHER account still takes the existing different-account rule (a new plaintext set for it). */
@@ -219,45 +228,50 @@ class PasscodePreservingSyncTest {
         assertNoSecretOnDisk(phraseA)
     }
 
+
+    /** r7 owner decision 2: on an empty store a wrong passcode is stored as sent; nothing is unlocked. */
     @Test
-    fun ms05AWrongPasscodeOnAnEmptyStoreWritesNothingAndStaysLocked() {
+    fun ms05AWrongPasscodeOnAnEmptyStoreIsStoredAsSentAndStaysLocked() {
         val r = syncCipher(passcode = wrongPasscode)
-        assertCode("unlock_failed", r)
-        assertTrue("nothing stored", names().isEmpty())
+        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("ok", code(r)); assertFalse(r.getJSONObject("result").getBoolean("decrypted"))
+        assertEquals("$eoaA|v3|1", currentPointer())
         assertFalse(signedBy(eoaA)); assertNotEquals("unlocked", walletStatus().optString("status"))
         assertNoSecretOnDisk(phraseA)
     }
 
     // ---- MS-04: wrong passcode, same envelope ----
+
+    /** r7 owner decision 2: a passcode that does not open the envelope is not refused; the envelope is stored as sent, without a session. */
     @Test
-    fun ms04AWrongPasscodeLeavesTheStoreUnchangedAndTheSessionLocked() {
+    fun ms04AWrongPasscodeIsStoredAsSentAndTheSessionStaysLocked() {
         assertTrue(syncCipher().optBoolean("ok"))
         val before = storeHash()
         val r = syncCipher(passcode = wrongPasscode)
-        assertCode("unlock_failed", r)
-        assertEquals(before, storeHash()); assertFalse(signedBy(eoaA)); assertTrue(passcodeStatus().getBoolean("nativeLocked"))
-        // and after an unlock a later wrong passcode does not lock or change anything either
+        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("ok", code(r)); assertFalse(r.getJSONObject("result").getBoolean("decrypted"))
+        assertEquals("the same envelope adds nothing", before, storeHash()); assertFalse(signedBy(eoaA)); assertTrue(passcodeStatus().getBoolean("nativeLocked"))
         assertTrue(syncCipher(passcode = passcode).optBoolean("ok"))
         val r2 = syncCipher(passcode = wrongPasscode)
-        assertCode("unlock_failed", r2); assertEquals(before, storeHash()); assertTrue("an unlocked session stays unlocked", signedBy(eoaA))
+        assertTrue(r2.optBoolean("ok")); assertFalse(r2.getJSONObject("result").getBoolean("decrypted"))
+        assertEquals(before, storeHash()); assertTrue("an unlocked session stays unlocked", signedBy(eoaA))
         assertNoSecretOnDisk(phraseA)
     }
 
     // ---- MS-06 / MS-23 / MS-26: an envelope of another account is a legal switch ----
+
+    /** MS-06 (r7 decisions 2, 5): an envelope of another account is stored as sent and becomes current; the session needs the passcode that opens it. */
     @Test
     fun ms06AnEnvelopeOfAnotherAccountIsSavedAsItsOwnSetAndBecomesCurrent() {
         assertTrue(syncCipher().optBoolean("ok"))
         val aBytes = setBytes(eoaA); val aNames = names().filter { it.startsWith("set.$eoaA.") }
         val b = envelopeB()
-        val before = storeHash()
-        // wrong passcode (MS-26): unlock_failed, nothing written, current stays A
         val wrong = syncCipher(b, wrongPasscode, eoa = eoaB)
-        assertCode("unlock_failed", wrong); assertEquals("nothing written", before, storeHash()); assertEquals("$eoaA|v3|1", currentPointer())
-        // correct passcode: B saved as its own v3 set, read back, then current moves
+        assertTrue(wrong.toString(), wrong.optBoolean("ok")); assertFalse(wrong.getJSONObject("result").getBoolean("decrypted"))
+        assertEquals("B is current as sent", "$eoaB|v3|1", currentPointer()); assertTrue(hasV3Set(eoaB))
+        assertFalse("no session for B without the passcode that opens it", signedBy(eoaB))
         val ok = syncCipher(b, passcode, eoa = eoaB)
-        assertTrue(ok.toString(), ok.optBoolean("ok")); assertEquals("updated", ok.getJSONObject("result").getString("sync")); assertEquals(eoaB, ok.getJSONObject("result").getString("eoa"))
-        assertTrue("B's own v3 set", hasV3Set(eoaB)); assertFalse("never a plaintext set", hasPlainSet(eoaB))
+        assertTrue(ok.toString(), ok.optBoolean("ok")); assertTrue(ok.getJSONObject("result").getBoolean("decrypted"))
         assertEquals("current is B", "$eoaB|v3|1", currentPointer())
+        assertFalse("never a plaintext set", hasPlainSet(eoaB))
         assertEquals("A's set is identical and still present", aBytes, setBytes(eoaA)); assertTrue(names().containsAll(aNames))
         assertTrue("ready for B", signedBy(eoaB))
         assertNoSecretOnDisk(phraseA, phraseB)
@@ -315,13 +329,13 @@ class PasscodePreservingSyncTest {
     fun aFailedSwitchLeavesTheCurrentRecordAndTheOldSetsUnchanged() {
         assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
         val before = storeHash()
-        assertTrue(File(sets(), "set.$eoaB.plain.1.v1").mkdir()) // the target name is taken by a directory: the new set cannot be put in place
+        assertTrue(File(sets(), "set.$eoaB.plain.1.v1.tmp").mkdir()) // the temporary name of the new set is taken by a directory: the new set cannot be staged
         val r = syncPhrase(phraseB, eoaB)
         assertFalse(r.toString(), r.optBoolean("ok")); assertEquals("write_failed", r.getString("error"))
         assertEquals("current did not move", "$eoaA|plain|1", File(sets(), "current.v1").readText().trim())
         assertTrue(File(sets(), "set.$eoaA.plain.1.v1").isFile)
         assertTrue("A still signs", signedBy(eoaA))
-        File(sets(), "set.$eoaB.plain.1.v1").delete()
+        File(sets(), "set.$eoaB.plain.1.v1.tmp").delete()
         assertEquals("only the blocking directory was ever added", before, storeHash())
     }
 
@@ -329,11 +343,11 @@ class PasscodePreservingSyncTest {
     @Test
     fun ms25AFailureAtAnyStepOfASwitchKeepsCurrentAndTheOldSet() {
         // (1) the new set cannot be put in place; (2) the pointer cannot be written
-        for (fault in listOf("set_target_taken", "pointer_tmp_blocked")) {
+        for (fault in listOf("set_tmp_blocked", "pointer_tmp_blocked")) {
             restart(); sets().deleteRecursively()
             assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
             val before = storeHash()
-            val blocker = if (fault == "set_target_taken") File(sets(), "set.$eoaB.plain.1.v1") else File(sets(), "current.v1.tmp")
+            val blocker = if (fault == "set_tmp_blocked") File(sets(), "set.$eoaB.plain.1.v1.tmp") else File(sets(), "current.v1.tmp")
             assertTrue(blocker.mkdir())
             val r = syncPhrase(phraseB, eoaB)
             assertFalse("$fault: $r", r.optBoolean("ok")); assertEquals(fault, "write_failed", r.getString("error"))
@@ -364,15 +378,17 @@ class PasscodePreservingSyncTest {
     // ---- MS-32 / MS-33: init and the silent selection follow current only ----
     // init answers from its own worker and reads the published PGP store (SharedPreferences), which the JVM cannot drive; the decision it takes
     // is the pure one below (what the current pointer names, and the session adoption for that account only), checked on real store files.
+
+    /** r7 owner decision 5: the SDK prepares the session of the plaintext account B only; a v3 current never adopts a session for A or B. */
     @Test
     fun ms32AV3CurrentIsNotSelectedForAnyOtherAccountAndNothingIsAdoptedForIt() {
-        assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))   // another account's set is present
+        assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))   // another account's plaintext set is present; the SDK prepares B
         assertTrue(syncCipher(envelopeA, null, eoaA).optBoolean("ok")) // current becomes A's v3 envelope
         val before = storeHash()
         val cur = MnemonicSetStore(sets()).current() as MnemonicSetStore.Current.Found
         assertEquals("the current pointer names A, and only A", eoaA, cur.eoa); assertEquals(MnemonicSetStore.Kind.V3, cur.kind)
         for (init in listOf(eoaA, eoaB)) assertNull("a v3 current never adopts a session in init ($init)", StoreSessionAdoption.plainAdoption(NativeWalletVault.State.NoKey, cur, init))
-        assertEquals("no session was made ready for any account", null, NativeSessionState.readyEoa())
+        assertEquals("the SDK's session is the plaintext account B, never A's v3", eoaB, NativeSessionState.readyEoa())
         assertEquals("not_ready with passcode_not_provided until it is unlocked", NoKeyGate.Gate.G1, NoKeyGate.commandGate(NativeWalletVault.State.NoKey, false, false, cur, null))
         assertEquals("no set was touched", before, storeHash())
     }
@@ -404,16 +420,18 @@ class PasscodePreservingSyncTest {
     }
 
     // ---- MS-27: the storage state is unknown ----
+
+    /** r7 owner decision 4: an unreadable pointer does not refuse a write, on either path. */
     @Test
-    fun ms27AnUnreadablePointerWritesNothingOnEitherPath() {
+    fun ms27AnUnreadablePointerIsOverwrittenOnBothPaths() {
         assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
         File(sets(), "current.v1").writeText("garbage", Charsets.UTF_8)
-        val before = storeHash()
-        for (r in listOf(syncPhrase(phraseB, eoaB), syncCipher(envelopeB(), passcode, eoa = eoaB))) {
-            assertFalse(r.toString(), r.optBoolean("ok")); assertEquals("write_failed", r.getString("error"))
-            assertEquals("internal_state", r.optString("reason"))
-        }
-        assertEquals(before, storeHash())
+        val r = syncPhrase(phraseB, eoaB)
+        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("$eoaB|plain|1", currentPointer())
+        File(sets(), "current.v1").writeText("garbage", Charsets.UTF_8)
+        val c = syncCipher(envelopeB(), passcode, eoa = eoaB)
+        assertTrue(c.toString(), c.optBoolean("ok")); assertEquals("$eoaB|v3|1", currentPointer())
+        assertTrue("A's plaintext set is kept", hasPlainSet(eoaA))
     }
 
     // ---- MS-17 / MS-28: identity checks refuse and write nothing ----
@@ -449,18 +467,16 @@ class PasscodePreservingSyncTest {
     }
 
     // ---- MS-07: a read fault ----
+
+    /** r7 owner decision 4: an unreadable current record does not refuse the write; the envelope is stored as a new version and unlocks with its passcode. */
     @Test
-    fun ms07AReadFaultWritesNothingAndDoesNotUnlock() {
+    fun ms07AReadFaultIsStoredAsANewVersionAndTheCorrectPasscodeUnlocks() {
         assertTrue(syncCipher().optBoolean("ok"))
         breakCurrentV3(eoaA)
-        val before = storeHash()
         val r = syncCipher(passcode = passcode)
-        assertFalse(r.optBoolean("ok")); assertEquals("write_failed", r.getString("error"))
-        assertEquals("internal_state", r.optString("reason"))
-        assertEquals(before, storeHash()); assertFalse(signedBy(eoaA))
-        // the status commands report unknown, never no_key
-        val ws = walletStatus(); assertEquals("not_ready", ws.getString("status")); assertEquals("unreadable", ws.getString("notReadyReason"))
-        val s = sign(); assertEquals("not_ready", s.getString("error"))
+        assertTrue(r.toString(), r.optBoolean("ok")); assertTrue(r.getJSONObject("result").getBoolean("decrypted"))
+        assertEquals("$eoaA|v3|2", currentPointer())
+        assertTrue(signedBy(eoaA))
     }
 
     // ---- MS-08: invalid envelopes ----
@@ -477,13 +493,27 @@ class PasscodePreservingSyncTest {
             for (p in listOf<String?>(null, passcode)) {
                 val before = storeHash()
                 val r = syncCipher(env, p)
-                if (p == null && i == 4) continue // a tampered ct without a passcode is only mirrored by shape; the format check cannot tell (covered below with a passcode)
+                if (i == 4) continue // a tampered ct is well formed: it is stored as sent (r7 decision 2), see ms08bATamperedCiphertextIsStoredAsSent
                 assertFalse("case $i passcode=${p != null}: accepted: $r", r.optBoolean("ok") && code(r) == "ok")
                 assertTrue("case $i: closed set, got ${code(r)}", code(r) in setOf("bad_request", "unlock_failed", "verify_failed"))
                 assertEquals("case $i: nothing written", before, storeHash())
             }
         }
         assertFalse(signedBy(eoaA))
+    }
+
+    /** r7 owner decision 2: a tampered ciphertext is well formed; the shell does not verify it, so it is stored as sent and made current, with or without a passcode. */
+    @Test
+    fun ms08bATamperedCiphertextIsStoredAsSentWithOrWithoutAPasscode() {
+        val tampered = cipherOf(envelopeA).put("ct", envelopeA.getString("ct").let { it.substring(0, it.length - 8) + "AAAAAAA=" })
+        for (p in listOf<String?>(null, passcode)) {
+            restart(); sets().deleteRecursively()
+            val r = syncCipher(tampered, p)
+            assertTrue("passcode=${p != null}: $r", r.optBoolean("ok")); assertEquals("ok", code(r))
+            assertFalse(r.getJSONObject("result").getBoolean("decrypted"))
+            assertEquals("$eoaA|v3|1", currentPointer())
+            assertFalse(signedBy(eoaA))
+        }
     }
 
     // ---- MS-09: no passcode with an envelope ----
@@ -515,32 +545,34 @@ class PasscodePreservingSyncTest {
 
     // ---- the same-account ciphertext that is saved but not current ----
     /** A saved v3 set of A, current switched to B: a plaintext sync for A changes nothing and does not move current (the passcode is not bypassed). */
+
+    /** r7 owner decision 1: a plaintext for A becomes current as A's plaintext set; A's saved v3 is kept. */
     @Test
-    fun aPlaintextSyncDoesNotReplaceASavedButNotCurrentCiphertextOfTheSameAccount() {
+    fun aPlaintextSyncBecomesCurrentAndKeepsTheSavedCiphertextOfTheSameAccount() {
         assertTrue(syncCipher(passcode = passcode).optBoolean("ok"))           // A's v3 envelope saved and current
         assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))                  // current switches to B (plain); A's v3 set stays saved
         assertEquals("$eoaB|plain|1", currentPointer()); assertTrue(hasV3Set(eoaA))
-        val before = storeHash()
+        val v3 = setBytes(eoaA, "v3")
         val r = syncPhrase(phraseA, eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("unchanged", r.getJSONObject("result").getString("sync"))
-        assertEquals("nothing was written", before, storeHash())
-        assertEquals("current did not move to a plaintext A", "$eoaB|plain|1", currentPointer())
-        assertFalse("no plaintext set of A exists", hasPlainSet(eoaA))
-        assertTrue("A cannot be signed for without its passcode", !signedBy(eoaA))
+        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("updated", r.getJSONObject("result").getString("sync"))
+        assertEquals("$eoaA|plain|1", currentPointer()); assertTrue(hasPlainSet(eoaA))
+        assertEquals("A's v3 set is kept", v3, setBytes(eoaA, "v3"))
     }
 
     /** MS-36: A (v3) became current through a legal switch, then B (v3) took over; an older page then sends A's plaintext: unchanged, A's v3 not downgraded. */
+
+    /** r7 owner decision 1: after a switch, an older plaintext of A arriving is stored as A's plaintext set and becomes current; A's v3 stays. */
     @Test
-    fun ms36AfterASwitchFromAV3AccountToAnotherOneAnOlderPlaintextForAIsUnchanged() {
-        assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))                       // B plaintext current
-        assertTrue(syncCipher(envelopeA, passcode, eoa = eoaA).optBoolean("ok"))     // MS-23: A's envelope and passcode, switch to A (v3)
-        assertTrue(syncCipher(envelopeB(), passcode, eoa = eoaB).optBoolean("ok"))   // switch to B, now as a v3 envelope
+    fun ms36AfterASwitchAnOlderPlaintextForAIsStoredAndTheV3IsKept() {
+        assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))
+        assertTrue(syncCipher(envelopeA, passcode, eoa = eoaA).optBoolean("ok"))
+        assertTrue(syncCipher(envelopeB(), passcode, eoa = eoaB).optBoolean("ok"))
         assertEquals("$eoaB|v3|1", currentPointer()); assertTrue(hasV3Set(eoaA))
-        val aBytes = setBytes(eoaA, "v3"); val before = storeHash()
+        val aBytes = setBytes(eoaA, "v3")
         val r = syncPhrase(phraseA, eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("unchanged", r.getJSONObject("result").getString("sync"))
-        assertEquals("A's v3 set is identical", aBytes, setBytes(eoaA, "v3")); assertFalse("no plaintext set of A was created", hasPlainSet(eoaA))
-        assertEquals("nothing written", before, storeHash()); assertEquals("B stays current", "$eoaB|v3|1", currentPointer())
+        assertTrue(r.toString(), r.optBoolean("ok")); assertEquals("updated", r.getJSONObject("result").getString("sync"))
+        assertEquals("$eoaA|plain|1", currentPointer())
+        assertEquals("A's v3 set is kept byte for byte", aBytes, setBytes(eoaA, "v3")); assertTrue(hasPlainSet(eoaA))
     }
 
     /** The saved v3 set of A and an A phrase when the directory cannot be listed: unknown, nothing written. */
@@ -578,16 +610,20 @@ class PasscodePreservingSyncTest {
         }
     }
 
-    /** MS-34 at the store: a v3 set of the account, current or not, keeps a plaintext set from being staged at all. */
+    /**
+     * MS-34 at the store (r7, owner decision 1, replaces the 2026-11-29 rule and MS-02): a plaintext arriving for an account whose v3 set is saved
+     * means the UI has removed its passcode; the store writes the plaintext set and makes it current, and the v3 set stays on disk (never deleted).
+     */
     @Test
-    fun ms34TheStoreItselfRefusesToStageAPlaintextSetForAnAccountWithAV3Set() {
+    fun ms34TheStoreStagesAPlaintextSetForAnAccountWithAV3SetAndKeepsTheV3() {
         val store = MnemonicSetStore(sets())
         assertTrue(store.writeEnvelope(MnemonicCipherV3.seal(eoaA, passcode, phraseA, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())) is MnemonicSetStore.Write.Stored)
-        assertTrue("current", store.stagePlain(eoaA, phraseA) is MnemonicSetStore.Stage.V3Present)
+        assertTrue("current: staged", store.stagePlain(eoaA, phraseA) is MnemonicSetStore.Stage.Ready)
         assertTrue(store.writePlain(eoaB, phraseB) is MnemonicSetStore.Write.Stored) // current moves to B
-        assertTrue("saved but not current", store.stagePlain(eoaA, phraseA) is MnemonicSetStore.Stage.V3Present)
-        assertEquals(MnemonicSetStore.Write.Refused, store.writePlain(eoaA, phraseA))
-        assertFalse(hasPlainSet(eoaA))
+        assertTrue("saved but not current: staged", store.stagePlain(eoaA, phraseA) is MnemonicSetStore.Stage.Ready)
+        assertTrue(store.writePlain(eoaA, phraseA) is MnemonicSetStore.Write.Stored)
+        assertTrue(hasPlainSet(eoaA))
+        assertTrue("the v3 set is kept", names().any { it.startsWith("set.$eoaA.v3.") })
     }
 
     // ---- M6 v3.3: an envelope that cannot be verified never replaces what the account already has ----
@@ -624,63 +660,64 @@ class PasscodePreservingSyncTest {
     private fun startStateReset(current: String) { restart(); sets().deleteRecursively(); startState(current) }
 
     /** MS-40: different bytes without a passcode (a changed ct, or a legitimate re-seal): bad_request, nothing written, current and session unchanged. */
+
+    /** r7 owner decisions 2, 4: different bytes without a passcode are stored as a new version, whatever the current account; no session is made. */
     @Test
-    fun ms40AStoreOnlyEnvelopeWithDifferentBytesIsRefusedWhateverTheCurrentAccount() {
+    fun ms40AStoreOnlyEnvelopeWithDifferentBytesIsStoredAsANewVersionWhateverTheCurrentAccount() {
         for (current in listOf("A", "B")) for ((name, env) in listOf("changed ct" to flippedE1(), "re-sealed under another passcode" to resealA(passcode2))) {
             startStateReset(current)
-            if (current == "A") assertTrue(syncCipher(passcode = passcode).optBoolean("ok")) // the session is ready for A before the refused sync
-            val before = storeHash(); val pointer = currentPointer(); val aBytes = setBytes(eoaA); val signed = signedBy(eoaA)
+            if (current == "A") assertTrue(syncCipher(passcode = passcode).optBoolean("ok"))
+            val e1 = File(sets(), "set.$eoaA.v3.1.v1").readBytes()
+            val signed = signedBy(eoaA)
             val r = syncCipher(env)
-            assertFalse("$current/$name: $r", r.optBoolean("ok")); assertEquals("$current/$name", "bad_request", r.optString("error"))
-            assertEquals("$current/$name: nothing written, no version added", before, storeHash())
-            assertEquals("$current/$name: current does not move", pointer, currentPointer())
-            assertEquals("$current/$name: E1 byte-identical", aBytes, setBytes(eoaA)); assertEquals(1, names().count { it.startsWith("set.$eoaA.v3.") })
+            assertTrue("$current/$name: $r", r.optBoolean("ok")); assertFalse("$current/$name: not decrypted", r.getJSONObject("result").getBoolean("decrypted"))
+            assertTrue("$current/$name: the new version is current", currentPointer().startsWith("$eoaA|v3|"))
+            assertTrue("$current/$name: the first version is byte-identical", e1.contentEquals(File(sets(), "set.$eoaA.v3.1.v1").readBytes()))
             assertEquals("$current/$name: the session is unchanged", signed, signedBy(eoaA))
         }
     }
 
     /** MS-41: an account with no set at all takes its first envelope store-only (locked); a later store-only with different bytes is refused as MS-40. */
+
+    /** r7 owner decision 2, 4: an account with no set takes its first envelope; later envelopes with different bytes are stored as new versions too. */
     @Test
-    fun ms41AnAccountWithNoSetTakesItsFirstEnvelopeStoreOnlyAndThenRefusesDifferentBytes() {
-        // an empty store
+    fun ms41AnAccountWithNoSetTakesItsFirstEnvelopeAndLaterDifferentBytesAreStoredToo() {
         val first = syncCipher()
         assertTrue(first.toString(), first.optBoolean("ok")); assertFalse(first.getJSONObject("result").getBoolean("decrypted"))
         assertTrue(hasV3Set(eoaA)); assertFalse("locked", signedBy(eoaA))
-        val before = storeHash()
-        assertEquals("bad_request", syncCipher(flippedE1()).optString("error")); assertEquals(before, storeHash())
-        // only another account's set exists
+        val flipped = syncCipher(flippedE1())
+        assertTrue(flipped.toString(), flipped.optBoolean("ok")); assertEquals("$eoaA|v3|2", currentPointer())
         restart(); sets().deleteRecursively()
         assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))
         val sw = syncCipher()
         assertTrue(sw.toString(), sw.optBoolean("ok")); assertTrue(hasV3Set(eoaA)); assertEquals("$eoaA|v3|1", currentPointer()); assertFalse("locked", signedBy(eoaA))
-        val before2 = storeHash()
-        assertEquals("bad_request", syncCipher(resealA(passcode2)).optString("error")); assertEquals(before2, storeHash())
+        val re = syncCipher(resealA(passcode2))
+        assertTrue(re.toString(), re.optBoolean("ok")); assertEquals("$eoaA|v3|2", currentPointer())
     }
 
     /** MS-42: with the correct passcode, different bytes that decrypt and derive the declared address are accepted as a new version. */
+
+    /** MS-42 (r7 decisions 2, 6): a re-sealed envelope is stored as sent; the identity check (another account's phrase inside) still refuses. */
     @Test
     fun ms42ARePasscodedEnvelopeWithTheCorrectNewPasscodeIsAcceptedAsANewVersion() {
         for (current in listOf("A", "B")) {
             startStateReset(current)
             val e1Text = File(sets(), "set.$eoaA.v3.1.v1").readText(); val e2 = resealA(passcode2)
-            // wrong passcode (the old one does not open E2): unlock_failed, nothing written
-            val before = storeHash(); val pointer = currentPointer()
-            assertCode("unlock_failed", syncCipher(e2, passcode, eoa = eoaA)); assertEquals(before, storeHash()); assertEquals(pointer, currentPointer())
-            // correct passcode but the envelope holds another account's phrase: verify_failed, nothing written
+            val r0 = syncCipher(e2, passcode, eoa = eoaA)
+            assertTrue("$current: $r0", r0.optBoolean("ok")); assertFalse("$current: the old passcode does not open it", r0.getJSONObject("result").getBoolean("decrypted"))
+            assertEquals("$current: the new version is current", "$eoaA|v3|2", currentPointer())
+            assertEquals("$current: E1 byte-identical", e1Text, File(sets(), "set.$eoaA.v3.1.v1").readText())
+            // the correct passcode but the envelope holds another account's phrase: verify_failed, nothing written
+            val before = storeHash()
             val liar = MnemonicCipherV3.seal(eoaA, passcode2, phraseB, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
             val liarEnv = JSONObject().put("v", liar.v).put("mode", liar.mode).put("eoa", liar.eoa).put("kdf", liar.kdf).put("salt", liar.saltB64).put("iv", liar.ivB64).put("alg", liar.alg).put("ct", liar.ctB64)
             assertCode("verify_failed", syncCipher(liarEnv, passcode2, eoa = eoaA)); assertEquals(before, storeHash())
-            // correct passcode, derived address matches: accepted
+            // the correct passcode for E2: decrypted, session ready, still two versions
             val r = syncCipher(e2, passcode2, eoa = eoaA)
-            assertTrue("$current: $r", r.optBoolean("ok")); assertEquals("ok", r.getJSONObject("result").getString("code")); assertTrue(r.getJSONObject("result").getBoolean("decrypted"))
-            if (current == "B") { assertEquals("updated", r.getJSONObject("result").getString("sync")); assertEquals(eoaA, r.getJSONObject("result").getString("eoa")) }
-            assertEquals("$current: E1 byte-identical", e1Text, File(sets(), "set.$eoaA.v3.1.v1").readText())
-            assertEquals("$current: the new version", 2, names().count { it.startsWith("set.$eoaA.v3.") })
-            assertEquals("$current: current is the new version", "$eoaA|v3|2", currentPointer())
+            assertTrue("$current: $r", r.optBoolean("ok")); assertTrue(r.getJSONObject("result").getBoolean("decrypted"))
             assertTrue("$current: session ready for A", signedBy(eoaA))
-            assertTrue("the first version file is E1 as it was", File(sets(), "set.$eoaA.v3.1.v1").readText().let { JSONObject(it).getString("ct") == envelopeA.getString("ct") })
-            // the same re-sealed envelope again, store only: it is now a saved version, so idempotent
-            val again = storeHash(); assertTrue(syncCipher(e2).optBoolean("ok")); assertEquals(again, storeHash())
+            assertEquals("$current: still two versions", 2, names().count { it.startsWith("set.$eoaA.v3.") })
+            assertEquals("$current: current is E2", "$eoaA|v3|2", currentPointer())
         }
     }
 
@@ -693,12 +730,12 @@ class PasscodePreservingSyncTest {
     fun aWholeRoundLeavesNoSecretInTheLogOrOnDisk() {
         android.util.Log.clear()
         assertTrue(syncCipher().optBoolean("ok"))
-        assertCode("unlock_failed", syncCipher(passcode = wrongPasscode))
+        assertTrue(syncCipher(passcode = wrongPasscode).optBoolean("ok"))   // stored as sent (r7 decision 2)
         assertTrue(syncCipher(passcode = passcode).optBoolean("ok"))
         walletStatus(); passcodeStatus(); walletEoaAddress(); preread(); signedBy(eoaA)
         assertTrue(syncPhrase(phraseB, eoaB).optBoolean("ok"))                  // a switch
         assertTrue(syncCipher(envelopeB(), passcode, eoa = eoaB).optBoolean("ok"))
-        assertEquals("unchanged", syncPhrase(phraseA, eoaA).getJSONObject("result").getString("sync")) // refused downgrade
+        assertEquals("updated", syncPhrase(phraseA, eoaA).getJSONObject("result").getString("sync")) // a plaintext is stored as sent (r7 decision 1)
         assertCode("verify_failed", syncCipher(envelopeA, passcode, eoa = eoaB))
         restart(); walletStatus(); preread(); signedBy(eoaA); syncCipher(passcode = passcode)
         val lines = android.util.Log.captured()
@@ -712,7 +749,7 @@ class PasscodePreservingSyncTest {
             assertFalse("a derived key is in the log", l.contains(key) || l.contains(keyB))
             assertFalse("an envelope ciphertext is in the log", l.contains(envelopeA.getString("ct")))
         }
-        assertNoSecretOnDisk(phraseA) // B has a plaintext set by design (no passcode): only the passcode-protected account's phrase must be absent
+        assertNoPasscodeOnDisk() // plaintext sets are written by design (r7 decision 1); the passcodes never are
     }
 
     // ---- no secret in logs ----
