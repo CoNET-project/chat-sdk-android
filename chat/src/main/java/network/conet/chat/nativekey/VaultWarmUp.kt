@@ -128,8 +128,16 @@ internal object VaultWarmUp {
      * Never blocks.
      */
     fun start(app: Context, kTrigger: (() -> Unit)? = null) {
+        startObserverForTests?.invoke(kTrigger != null)
         engineFor(app).start(kTrigger)
     }
+
+    /**
+     * Test seam only: observes each [start] call on the caller's thread, before the run is queued, with whether a K trigger was given
+     * (an observer; it changes no behaviour).
+     */
+    @Volatile
+    internal var startObserverForTests: ((hasKTrigger: Boolean) -> Unit)? = null
 
     private val identityPending: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
