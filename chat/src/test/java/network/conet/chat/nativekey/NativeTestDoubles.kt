@@ -42,6 +42,11 @@ internal class NativeTestWrap : KeyWrap {
         }
     }
 
+    /** What [keyPresent] answers: null (cannot tell, the default), or a confirmed true or false. */
+    var keyPresentAnswer: Boolean? = null
+
+    override fun keyPresent(): Boolean? = keyPresentAnswer
+
     override fun deleteKey(): Boolean {
         secret = newKey()
         return true

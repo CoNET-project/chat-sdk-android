@@ -1,6 +1,5 @@
 package network.conet.chat.nativekey
 
-import network.conet.chat.BuildConfig
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -9,9 +8,11 @@ internal class FirstIdentityStatus(val state: String, val reason: String? = null
 
 /**
  * The `firstIdentityStatus` event (SDK to page): `{type, state, reason?, attempt?, retryAfterMs?}`, those keys only. State is one of registering, registered,
- * retry_later, identity_pending, failed. No key, armor, fingerprint, signature, tag or password is ever in it. A terminal state (registered, failed) is not
- * overwritten later in the same process. Enabled only in a QA build (`-PchatIdentityStateEventsQa=true`); a production build emits nothing, and the QA
- * capability name `identity.first.status.v1` is declared only there.
+ * retry_later, identity_pending, failed. No key, armor, fingerprint, signature, tag or password is ever in it.
+ *
+ * 0.2.34: sent in every build (no switch) and declared with the capability `identity.first.status.v1` in the formal hello. A terminal state
+ * (registered, failed) is not overwritten later in the same process. The bounds on when retry_later and identity_pending are sent are in
+ * [FirstIdentityCoordinator] (the silence bound, the two retries, the debounce).
  */
 internal object FirstIdentityEvents {
     const val TYPE = "firstIdentityStatus"
@@ -19,15 +20,19 @@ internal object FirstIdentityEvents {
 
     val STATES: Set<String> = setOf("registering", "registered", "retry_later", "identity_pending", "failed")
 
-    /** The reasons the text lists; any other value is not sent. */
-    val REASONS: Set<String> = setOf("no_record_confirmed", "read_unavailable", "submit_5xx", "submit_4xx", "conflict_other_key", "readback_timeout")
+    /**
+     * The reasons the text lists; any other value is not sent. 0.2.34 adds: local_key_missing (no usable local key, the chain is not yet read),
+     * local_key_unreadable (the local key slot cannot be read yet), recovery_required (the chain holds a registration that is not recovered yet),
+     * awaiting_unlock (the passcode is not provided), rotated (a registration was replaced by a new key).
+     */
+    val REASONS: Set<String> = setOf(
+        "no_record_confirmed", "read_unavailable", "submit_5xx", "submit_4xx", "conflict_other_key", "readback_timeout",
+        "local_key_missing", "local_key_unreadable", "recovery_required", "awaiting_unlock", "rotated",
+    )
 
     /** The sink the module installs (its event channel). Null until installed. */
     @Volatile
     internal var sink: ((JSONObject) -> Unit)? = null
-
-    @Volatile
-    internal var enabled: Boolean = BuildConfig.IDENTITY_STATE_EVENTS_QA
 
     private val terminal: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -42,7 +47,7 @@ internal object FirstIdentityEvents {
 
     /** Sends [status] for [account] (the account only keys the terminal latch; it is never sent). */
     fun emit(account: String, status: FirstIdentityStatus) {
-        if (!enabled || status.state !in STATES) return
+        if (status.state !in STATES) return
         val out = sink ?: return
         val key = account.lowercase()
         if (key in terminal) return

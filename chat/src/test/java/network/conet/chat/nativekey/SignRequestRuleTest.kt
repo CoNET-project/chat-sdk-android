@@ -144,6 +144,7 @@ class SignRequestRuleTest {
         val android = d.getJSONObject("hello").getJSONObject("implementations").getJSONObject("android").getJSONArray("capabilities")
         val names = (0 until android.length()).map { android.getString(it) }
         assertFalse(names.contains("inbound.generation.v1"))
-        assertEquals("the live list is what the vector says", names.toSet(), BeamioConetChatProtocol.CAPABILITIES.toSet() - setOf("identity.native-keys.v1", "identity.kpresent.v1") + names.filter { it in setOf("identity.native-keys.v1", "identity.kpresent.v1") }.toSet())
+        assertEquals("the live list is what the vector says", names.toSet(), // identity.first.status.v1 (0.2.34) is declared by every build; the vector copy does not list it yet.
+        BeamioConetChatProtocol.CAPABILITIES.toSet() - setOf("identity.native-keys.v1", "identity.kpresent.v1", "identity.first.status.v1") + names.filter { it in setOf("identity.native-keys.v1", "identity.kpresent.v1") }.toSet())
     }
 }

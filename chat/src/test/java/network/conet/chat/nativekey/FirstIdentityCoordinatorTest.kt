@@ -519,14 +519,22 @@ class FirstIdentityCoordinatorTest {
         assertEquals("idempotent: the same key is not submitted twice", 1, w.posts.size)
     }
 
+    /**
+     * 0.2.34 (rewritten; the old answer was retry_later:pending_locked, forever). A pending record whose marker is missing is a dead slot, not a
+     * wait: no metadata was written for it, so it was never submitted. Since 0.2.34 the chain is read first. While the chain is unknown the answer is a
+     * retry and the slot is kept, and nothing is generated (the nothing-generated rule is unchanged). A trusted no-record would erase the dead slot and
+     * generate (see FirstIdentityPendingMatrixTest). The old permanent wait on a dead slot was the stall reported on 2026-12-02.
+     */
     @Test
     fun aLockedOrUnreadableSlotIsRetryNeverGenerate() {
         val w = World()
-        // A pending record whose marker is missing is a locked slot.
+        // A pending record whose marker is missing is a dead slot.
         w.dev.pending.put(account, RecKeys.generate(account, random).privateArmor, "")
         w.files.map.remove(NativePgpVault.markName(account, NativePgpVault.Slot.PENDING))
+        w.keyRead = RegisteredKeyRead.Unknown
         w.failOnGenerate = true
-        assertEquals("retry_later:pending_locked", w.coordinator().run().code)
+        assertEquals("retry_later:dead_slot_chain_unknown", w.coordinator().run().code)
+        assertTrue("the dead slot is kept while the chain is unknown", w.files.map.containsKey(NativePgpVault.recName(account, NativePgpVault.Slot.PENDING)))
     }
 
     @Test
@@ -682,7 +690,7 @@ class FirstIdentityCoordinatorTest {
         val coordinator = File("src/main/java/network/conet/chat/nativekey/FirstIdentityCoordinator.kt").readText()
         // The generation sits after the three checks (chain registered, legacy key, route) in the same function.
         val gen = coordinator.indexOf("val generated = generate()")
-        for (guard in listOf("is RegisteredKeyRead.Present -> return Result.Recovery", "legacyKeyPresent()", "is RouteChoice.None -> return Result.RetryLater(\"no_route\")")) {
+        for (guard in listOf("return Result.Recovery(\"registered\")", "legacyKeyPresent()", "is RouteChoice.None -> return Result.RetryLater(\"no_route\")")) {
             assertTrue("$guard comes before the generation", coordinator.indexOf(guard) in 0 until gen)
         }
         assertFalse("the creation does not generate", File("src/main/java/network/conet/chat/nativekey/NativeAccountCreate.kt").readText().contains("generate("))
@@ -925,15 +933,18 @@ class FirstIdentityCoordinatorTest {
     }
 
     @Test
-    fun theFullModeDoesNotTakeTheSnapshotPath() {
+    fun theFullModeTakesTheSnapshotPathOnlyWhenNothingIsPending() {
+        // 0.2.34 (item 7; was theFullModeDoesNotTakeTheSnapshotPath): an active key with no pending artifact is reconciled from the snapshot in the full
+        // mode too, so an existing account does not decrypt on every start. A pending artifact sends the run down the full path (see ExistingAccountFullModeNoDecryptTest).
         val (w, key) = activeWorld()
         PublicIdentitySnapshot.refresh(w.dev.active)
         w.chainHoldsOurKeyAfterPosts(0) { key.identity }
         w.wrap.opens = 0
         assertEquals("registered", w.coordinator(FirstIdentityCoordinator.Mode.FULL).run().code)
-        assertTrue("the full machine reads the slot itself: ${w.wrap.opens}", w.wrap.opens >= 1)
+        assertEquals("the snapshot answers, no decrypt", 0, w.wrap.opens)
         val src = java.io.File("src/main/java/network/conet/chat/nativekey/FirstIdentityCoordinator.kt").readText()
-        assertEquals("the snapshot is read in one place", 1, Regex("""activeIdentityFromSnapshot\(\)\?\.let""").findAll(src).count())
+        assertTrue("the snapshot path is guarded by the pending check", src.contains("if (!pendingArtifactsPresent()) {"))
+        assertEquals("the snapshot is read in two places: the full path's guarded start and the reconcile-only run", 2, Regex("""activeIdentityFromSnapshot\(\)\?\.let""").findAll(src).count())
         val runLocked = src.substringAfter("private fun runLocked(): Result {").substringBefore("val pendingState")
         assertTrue(runLocked.contains("if (mode == Mode.RECONCILE_ONLY) return runReconcileOnly()"))
         val only = src.substringAfter("private fun runReconcileOnly(): Result {").substringBefore("private fun activeIdentityFromSnapshot")

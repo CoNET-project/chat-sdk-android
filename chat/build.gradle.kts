@@ -7,7 +7,7 @@ group = "network.conet"
 // A QA-only artifact may carry a suffix (-PchatArtifactSuffix=qa-diag): its coordinates and VERSION_NAME then differ from the formal version.
 // Without the property the version is the formal one, unchanged.
 val chatArtifactSuffix: String? = project.findProperty("chatArtifactSuffix")?.toString()?.takeIf { it.isNotBlank() }
-version = if (chatArtifactSuffix == null) "0.2.33" else "0.2.33-$chatArtifactSuffix"
+version = if (chatArtifactSuffix == null) "0.2.34" else "0.2.34-$chatArtifactSuffix"
 
 android {
     namespace = "network.conet.chat"
@@ -37,15 +37,10 @@ android {
             "WALLET_CREDENTIAL_QA",
             (project.findProperty("chatWalletCredentialQa")?.toString() == "true").toString(),
         )
-        // QA-only: the first-identity state events (registering, registered, retry_later, identity_pending, failed) are emitted only in a build
-        // made with -PchatIdentityStateEventsQa=true. Without the property nothing is emitted (production unchanged).
-        buildConfigField(
-            "boolean",
-            "IDENTITY_STATE_EVENTS_QA",
-            (project.findProperty("chatIdentityStateEventsQa")?.toString() == "true").toString(),
-        )
+        // The first identity (generation, registration, recovery, rotation and its status events) is on in every build since 0.2.34
+        // (FIRST_IDENTITY in FirstIdentityCoordinator.kt). There is no build property and no switch for it.
         // accountCreateRegister is available in every build (0.2.32). Only -PchatAccountCreateRegister=false builds a candidate that answers it
-        // not_available. It is independent of IDENTITY_STATE_EVENTS_QA above, which keeps controlling the first-identity features alone.
+        // not_available.
         buildConfigField(
             "boolean",
             "ACCOUNT_CREATE_REGISTER",

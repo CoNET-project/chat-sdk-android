@@ -137,12 +137,13 @@ class AutoRecoveryTest {
     }
 
     @Test
-    fun aSingleEndpointRegistrationIsNotEnoughForTheAutomaticRecovery() {
+    fun aSingleEndpointRegistrationIsEnoughForTheAutomaticRecovery() {
+        // 0.2.34 (decision of 2026-12-02): the registration is read from ONE CoNET public node. A verified single read is a chain read like any other.
         val e = Env()
         val chain = RecChain(registered = registeredOf(own, account, source = RegisteredPgpKey.Source.SINGLE), backup = backupOf(own))
         val out = recover(e, chain, legacy = legacy(own), signer = loggingSigner(e))
-        assertEquals("pgp_migration_retry", out.expect.action)
-        assertZeroWrites(e)
+        assertEquals("upgraded_from_L", out.expect.action)
+        assertEquals("the verified key is mirrored once", 1, e.kBackend.puts)
     }
 
     @Test
@@ -352,7 +353,6 @@ class AutoRecoveryTest {
             "registration_unavailable" to RecChain(registered = RegisteredKeyRead.Unknown),
             "registration_missing" to RecChain(registered = RegisteredKeyRead.Absent),
             "vault_record:identity_mismatch" to registeredOther,
-            "vault_record:registration_unavailable" to RecChain(registered = registeredOf(own, account, source = RegisteredPgpKey.Source.SINGLE)),
         )
         for ((code, chain) in cases) {
             val e = Env()
@@ -395,7 +395,7 @@ class AutoRecoveryTest {
         val text = java.io.File("src/main/java/network/conet/chat/nativekey/KpgpUpgrade.kt").readText()
         val body = text.substringAfter("fun fromDevice(")
         // An existing K_pgp returns before any chain read.
-        assertTrue(body.indexOf("if (!kAbsent) return upgrade(") in 0 until body.indexOf("readAgreedTimed("))
+        assertTrue(body.indexOf("if (!kAbsent) return upgrade(") in 0 until body.indexOf("readSingleTimed("))
         // The Ready branch goes through the gate, not straight to the write.
         val ready = body.substringAfter("is NativePgpVault.State.Ready -> {").substringBefore("is NativePgpVault.State.Locked -> {")
         assertTrue(ready.contains("AutoRecovery.mirrorVault("))

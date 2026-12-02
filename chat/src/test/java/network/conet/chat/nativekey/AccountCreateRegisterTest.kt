@@ -262,9 +262,9 @@ class AccountCreateRegisterTest {
         // Its gate is its own switch, ahead of any work, and it no longer reads the first-identity QA flag.
         assertTrue(handler.indexOf("if (!BuildConfig.ACCOUNT_CREATE_REGISTER) return fail(\"not_available\")") in 0 until handler.indexOf("io.execute"))
         assertFalse("the command does not depend on the first-identity QA flag", handler.contains("IDENTITY_STATE_EVENTS_QA"))
-        // A production build: this command is on, the first-identity features stay off.
+        // A production build: this command is on, and the first-identity features are on too (0.2.34: no switch, FIRST_IDENTITY).
         assertEquals("a production build enables the command", true, network.conet.chat.BuildConfig.ACCOUNT_CREATE_REGISTER)
-        assertEquals("a production build keeps the first-identity features off", false, network.conet.chat.BuildConfig.IDENTITY_STATE_EVENTS_QA)
+        assertEquals("a production build has the first identity on", true, FIRST_IDENTITY)
         assertTrue(handler.contains("password.fill(0)"))
         assertFalse("the native layer never POSTs addUser", handler.contains("addUser") || handler.contains("HttpURLConnection") || handler.contains("httpPost"))
     }

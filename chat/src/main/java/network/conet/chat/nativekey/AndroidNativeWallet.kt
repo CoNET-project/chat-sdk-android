@@ -143,6 +143,13 @@ class AndroidKeyWrap(
         false
     }
 
+    /** Read only: the wrapping key is in the Keystore (true), confirmed missing (false), or cannot be asked (null). */
+    override fun keyPresent(): Boolean? = try {
+        keyStore().containsAlias(alias)
+    } catch (_: Exception) {
+        null
+    }
+
     companion object {
         const val KEY_ALIAS = "beamio.wallet.wrap.v1"
 
@@ -236,8 +243,31 @@ internal object KnownPlainMarkers {
     }
 }
 
+/**
+ * Syncs a directory entry to the device (open read only, fsync, close): a rename or a removal in [dir] is durable after it (0.2.34). A failure is an
+ * [IOException], so the caller treats the write as not done.
+ */
+internal fun fsyncDirectory(dir: File) {
+    val fd = try {
+        android.system.Os.open(dir.path, android.system.OsConstants.O_RDONLY, 0)
+    } catch (e: android.system.ErrnoException) {
+        throw IOException("vault directory cannot be opened for sync", e)
+    }
+    try {
+        android.system.Os.fsync(fd)
+    } catch (e: android.system.ErrnoException) {
+        throw IOException("vault directory sync failed", e)
+    } finally {
+        runCatching { android.system.Os.close(fd) }
+    }
+}
+
 /** Files under the app's private directory. Writes go to a temp file, are synced, then renamed. */
-class AndroidVaultFiles(private val dir: File) : VaultFiles {
+class AndroidVaultFiles(
+    private val dir: File,
+    /** Syncs the directory entry after a rename or a removal (0.2.34). Production: [fsyncDirectory]; a test replaces it to see the order. */
+    private val syncDirectory: (File) -> Unit = ::fsyncDirectory,
+) : VaultFiles {
     /**
      * The bytes of [name], or null only when the name is absent from a readable directory. A name present but not a regular file, or a directory
      * that exists but cannot be listed, is a read failure (throws): it is never taken for "no record", which would answer no_key (25.52Y.84).
@@ -270,6 +300,8 @@ class AndroidVaultFiles(private val dir: File) : VaultFiles {
             tmp.delete()
             throw IOException("vault rename failed")
         }
+        // The rename is durable only once the directory entry is synced (0.2.34). A failure is a failed write: the caller rolls back.
+        syncDirectory(dir)
     }
 
     override fun exists(name: String): Boolean = File(dir, name).exists()
@@ -291,6 +323,8 @@ class AndroidVaultFiles(private val dir: File) : VaultFiles {
         for (f in listOf(File(dir, name), File(dir, "$name.tmp"))) {
             if (f.exists() && !f.delete() && f.exists()) throw IOException("vault delete failed")
         }
+        // The removal is durable only once the directory entry is synced (0.2.34).
+        if (dir.isDirectory) syncDirectory(dir)
     }
 
     /**

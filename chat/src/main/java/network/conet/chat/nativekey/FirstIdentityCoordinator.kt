@@ -3,12 +3,25 @@ package network.conet.chat.nativekey
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The first identity is on in every build (decision of 2026-12-02, 0.2.34): generation, registration, recovery and rotation run without a switch and
+ * without a quiet period. The SDK keeps no kill switch; a regression is fixed by a new build.
+ */
+internal const val FIRST_IDENTITY: Boolean = true
 
 /**
  * The label of the native OpenPGP key generation for a new account, on the confirmed-no-record branch only. It is a
  * log label, not a switch: the global flag [PgpMigrationPolicy.OPENPGP_APPROVED] stays false and nothing else generates a key.
  */
 internal const val FIRST_IDENTITY_APPROVAL = "confirmed-no-record"
+
+/** The kind of a pending key's metadata: a key generated for a first identity (no registration on the chain). */
+internal const val PENDING_KIND_FIRST = "first"
+
+/** The kind of a pending key's metadata: a key generated to replace a registration the device cannot recover (0.2.34 rotation). */
+internal const val PENDING_KIND_ROTATE = "rotate"
 
 /**
  * The route a first identity was registered on and read back: `identityPublic` gives the route armor only from a route that
@@ -44,23 +57,29 @@ internal sealed class RouteChoice {
 internal enum class LockState { UNLOCKED, LOCKED, UNKNOWN }
 
 /**
- * The first identity of an account: the SDK checks the local PGP, reads the registry (both endpoints at one block), and only on
- * a confirmed "no record" generates a native OpenPGP key, keeps it pending, registers it (the existing EIP-191 route, one submission per account) and
- * reads it back before the key becomes the active identity. Nothing here overwrites a registered key.
+ * The first identity of an account (0.2.34). Order of the decision, each step read-only until it writes:
  *
- *  S0 local: an active key (not this coordinator's case), a pending key with its metadata (resume at S3, never regenerate), a locked or unreadable
- *     slot (retry), a K-only account (see S2). S1 chain: unreadable or divergent = retry; registered = recovery (the recovery flow, not here);
- *     no record = S2. S2 generate (only here): discard a K-only old key (never registered, never on the chain), generate, put it pending with its
- *     metadata. S3 before submit: read again; empty = continue, our key = S5, another key = conflict (pending erased, nothing submitted). S4 write the
- *     registering marker, sign and submit (one in flight per account). S5 read back (bounded poll) the key and the route. S6 activate (pending to
- *     active), mirror K, clear the marker and the pending key. The three reads (before generating, before submitting, after submitting) shrink the
- *     window in which another device could register the same account; the contract does not check existence, so this stays a client rule.
+ *  S0 local. An active key: reconciled with the same key (see [reconcileActive]). No active key: the pending slot is judged. A pending key with its
+ *     metadata resumes at S3 (never regenerated). A pending slot that cannot be used (record_missing, marker_missing, marker_mismatch,
+ *     account_mismatch, an unreadable one confirmed dead, or a key without metadata) is NOT waited on and NOT erased yet: it waits for S1.
+ *  S1 chain. One read of AddressPGP on the one CoNET public node. Unknown (an error, a timeout, an empty answer, a wrong chain id) is retry, and
+ *     nothing is erased or generated. Registered is the recovery (the caller's AutoRecovery; a dead slot is erased first). Not registered (trusted) is
+ *     the generation path: the dead slot is erased, the legacy and route checks run, and a key is generated.
+ *  S2 generate (only here, after S1 said not registered, or in [Mode.ROTATE] after S1 said registered and the recovery failed): the key is put in
+ *     the pending slot (record, read back, marker) and its metadata is written last.
+ *  S3 before submit: read again. Ours = S6. Another key = conflict (erased), unless the pending metadata is a rotation (then the other key is the
+ *     one being replaced, and the submission goes on). Empty = S4.
+ *  S4 the registering marker, then the submission (one in flight per account).
+ *  S5 read back (bounded poll) the key and the route.
+ *  S6 activate (pending to active), mirror K, clear the marker and the pending key.
+ *
+ * The status events: see [statusOf] and [retryStatus] (the silence bound, two retries, identity_pending, the debounce).
  */
 internal class FirstIdentityCoordinator(
     private val eoa: String,
     private val dev: PgpRestoreDevice,
     private val k: AccountPgpK,
-    /** The authoritative read of the registered key (both endpoints at one block). */
+    /** The authoritative read of the registered key (one node). */
     private val readKey: () -> RegisteredKeyRead,
     /** The chain identity (key and route) for the readback. */
     private val readIdentity: () -> ChainIdentityRead,
@@ -85,16 +104,15 @@ internal class FirstIdentityCoordinator(
     private val submitTimeoutMs: Int = 12_000,
     /** The lock of the account's key now. Checked before every generation, decision, submission and activation write. */
     private val lockState: () -> LockState = { LockState.UNLOCKED },
-    /** What this run may do. The default build runs [Mode.RECONCILE_ONLY]; the full first-identity machine is a QA build's ([Mode.FULL]). */
+    /** What this run may do. [Mode.FULL] is the first-identity machine; [Mode.RECONCILE_ONLY] reconciles an active key only (no generation, no pending
+     *  key, no K-only discard, no activation); [Mode.ROTATE] replaces a registration this device cannot recover (see [AutoRecovery.Outcome.definitive]). */
     private val mode: Mode = Mode.FULL,
 ) {
     /**
-     * [FULL]: every step below (S0 to S6): pending resume, generation, discard of a K-only key, submission, activation.
-     * [RECONCILE_ONLY] (the default build): only an ACTIVE key's registration is reconciled with the same key
-     * (S0 for an active key, [reconcileActive]); a run with no active key is [Result.NotApplicable] and reads or writes nothing: no generation, no
-     * pending key, no K-only discard, no activation, no cleanup of a pending key.
+     * [FULL]: every step below (S0 to S6). [RECONCILE_ONLY]: only an active key's registration is reconciled with the same key. [ROTATE]: the
+     * registration a device cannot recover is replaced by a new key (S1 must show a registration; a missing one is the normal generation).
      */
-    enum class Mode { FULL, RECONCILE_ONLY }
+    enum class Mode { FULL, RECONCILE_ONLY, ROTATE }
 
     sealed class Result(val code: String) {
         /** Not this coordinator's case: the vault already holds an active key, or the chain holds a registration (the recovery takes over). */
@@ -107,6 +125,12 @@ internal class FirstIdentityCoordinator(
     }
 
     private val account = eoa.lowercase()
+
+    /** This run did first-identity work (a registering was sent, or a key was activated): only then does the run send `registered`. */
+    private var announced = false
+
+    /** This run replaces a registration the device could not recover: the `registered` carries the reason rotated. */
+    private var rotated = false
 
     /** null when the account is unlocked; otherwise the retry answer (nothing may be generated, written or submitted). */
     private fun notUnlocked(): Result.RetryLater? = when (lockState()) {
@@ -122,39 +146,33 @@ internal class FirstIdentityCoordinator(
             Result.RetryLater("exception:" + e.javaClass.simpleName)
         }
         log(result.code)
-        statusOf(result)?.let { emit(it) }
-        if (result is Result.Registered) attempts.remove(account)
-        return result
-    }
-
-    /**
-     * The status the page sees for a run's result. A run that stopped because the material is unavailable (passcode package,
-     * unreadable storage) or because another registration is in flight sends nothing. A readback that did not show the key in the window is retry_later
-     * (readback_timeout) twice, then identity_pending (the pending key is kept, never regenerated); a read that failed is retry_later (read_unavailable).
-     */
-    private fun statusOf(result: Result): FirstIdentityStatus? = when (result) {
-        is Result.Registered -> FirstIdentityStatus("registered")
-        is Result.Conflict -> FirstIdentityStatus("failed", "conflict_other_key")
-        is Result.Failed -> FirstIdentityStatus("failed", "submit_4xx")
-        is Result.RetryLater -> when (result.reason) {
-            "passcode_not_provided", "not_ready", "busy", "vault_locked", "pending_locked" -> null
-            else -> {
-                val n = attempts.merge(account, 1) { a, b -> a + b } ?: 1
-                when (result.reason) {
-                    "not_confirmed_in_window" ->
-                        if (n >= IDENTITY_PENDING_AFTER) FirstIdentityStatus("identity_pending", "readback_timeout", n)
-                        else FirstIdentityStatus("retry_later", "readback_timeout", n, KpgpUpgradeTrigger.delayMs(n))
-                    "chain_unreadable", "route_check_failed" -> FirstIdentityStatus("retry_later", "read_unavailable", n, KpgpUpgradeTrigger.delayMs(n))
-                    "network_unavailable" -> FirstIdentityStatus("retry_later", "submit_5xx", n, KpgpUpgradeTrigger.delayMs(n))
-                    else -> FirstIdentityStatus("retry_later", null, n, KpgpUpgradeTrigger.delayMs(n))
-                }
+        val status = when (result) {
+            is Result.Registered -> {
+                clearCounters(account)
+                if (announced) FirstIdentityStatus("registered", if (rotated) "rotated" else null) else null
             }
+            is Result.Conflict -> FirstIdentityStatus("failed", "conflict_other_key")
+            is Result.Failed -> FirstIdentityStatus("failed", "submit_4xx")
+            is Result.RetryLater -> retryStatus(account, result.reason, nowMs())
+            else -> null
         }
-        else -> null
+        status?.let { publish(account, it, emit) }
+        return result
     }
 
     private fun runLocked(): Result {
         if (mode == Mode.RECONCILE_ONLY) return runReconcileOnly()
+        // ---- 0.2.34 performance: an account with no pending artifact is reconciled from the public snapshot (no StrongBox decrypt when it is valid).
+        if (!pendingArtifactsPresent()) {
+            activeIdentityFromSnapshot()?.let { return reconcileActive(it.fingerprint, it) }
+            val read = dev.active.readOnce(wantArmor = false)
+            PublicIdentitySnapshot.store(dev.active.account, read)
+            when (val st = read.state) {
+                is NativePgpVault.State.Ready -> return reconcileActive(st.fingerprint, read.identity ?: return Result.RetryLater("active_unreadable"))
+                is NativePgpVault.State.Locked -> return Result.RetryLater("vault_locked")
+                is NativePgpVault.State.NoKey -> Unit
+            }
+        }
         // ---- S0: the local state --------------------------------------------------------------------------------------------------------------
         val active = dev.active.state()
         val pendingState = dev.pending.state()
@@ -168,34 +186,49 @@ internal class FirstIdentityCoordinator(
             return reconcileActive(active.fingerprint)
         }
         if (active is NativePgpVault.State.Locked) return Result.RetryLater("vault_locked")
-        var meta: PendingMeta? = null
+        // The pending slot. A usable key with its metadata resumes; an unusable one is judged against the chain before it is erased.
+        var dead: String? = null
         when (pendingState) {
-            is NativePgpVault.State.Locked -> return Result.RetryLater("pending_locked")
-            is NativePgpVault.State.Ready -> {
-                meta = try { dev.pendingMeta() } catch (_: Exception) { return Result.RetryLater("pending_meta_unreadable") }
-                if (meta == null) {
-                    // A pending key without its metadata is an orphan (a failed erase): never used, erased first.
-                    if (!dev.clearPending()) return Result.RetryLater("orphan_erase_failed")
+            is NativePgpVault.State.Locked -> {
+                if (pendingState.reason == "unreadable") {
+                    // Possibly transient: counted across starts, and dead only when the wrapping key is confirmed gone (0.2.34).
+                    val runs = dev.pendingUnreadableRuns() + 1
+                    dev.setPendingUnreadableRuns(runs)
+                    if (runs < UNREADABLE_RUNS_BEFORE_DEAD || dev.wrapKeyPresent() != false) return Result.RetryLater("local_key_unreadable")
                 }
+                dead = pendingState.reason
             }
-            is NativePgpVault.State.NoKey -> Unit
+            is NativePgpVault.State.Ready -> {
+                dev.clearPendingUnreadableRuns()
+                // A pending key without its metadata is an orphan (a failed erase, or a crash before the metadata): never submitted, judged at S1.
+                val meta = try { dev.pendingMeta() } catch (_: Exception) { null }
+                if (meta != null) {
+                    if (dev.pendingDisabled()) return Result.RetryLater("pending_disabled")
+                    return submitFlow(meta, resume = true)
+                }
+                dead = "orphan"
+            }
+            is NativePgpVault.State.NoKey -> dev.clearPendingUnreadableRuns()
         }
-        if (meta != null && dev.pendingDisabled()) return Result.RetryLater("pending_disabled")
 
-        if (meta != null) return submitFlow(meta, resume = true)
-
-        // ---- S1: the authoritative chain read -----------------------------------------------------------------------------------------------
+        // ---- S1: the authoritative chain read (one node) --------------------------------------------------------------------------------------
         val kOnly = try { k.existsFor(account, PgpMigrationPolicy.WORKSPACE) } catch (_: Exception) { return Result.RetryLater("k_unreadable") }
-        when (readKey()) {
-            is RegisteredKeyRead.Unknown -> return Result.RetryLater("chain_unreadable")
-            is RegisteredKeyRead.Present -> return Result.Recovery("registered")
-            is RegisteredKeyRead.Absent -> Unit
+        val chain = readKey()
+        if (chain is RegisteredKeyRead.Unknown) return Result.RetryLater(if (dead != null) "dead_slot_chain_unknown" else "chain_unreadable")
+        if (chain is RegisteredKeyRead.Present && mode != Mode.ROTATE) {
+            clearDead(dead)?.let { return it }
+            return Result.Recovery("registered")
         }
-        // A key an older build left in the SDK store is not replaced by a generated one (local PGP, unknown, or present: no generation).
-        when (legacyKeyPresent()) {
-            null -> return Result.RetryLater("legacy_unreadable")
-            true -> return Result.RetryLater("legacy_key_present")
-            false -> Unit
+        // The chain has answered: the unusable pending slot is erased now (an account mismatch is isolated, not deleted).
+        clearDead(dead)?.let { return it }
+        val rotating = chain is RegisteredKeyRead.Present
+        if (!rotating) {
+            // A key an older build left in the SDK store is not replaced by a generated one (local PGP, unknown, or present: no generation).
+            when (legacyKeyPresent()) {
+                null -> return Result.RetryLater("legacy_unreadable")
+                true -> return Result.RetryLater("legacy_key_present")
+                false -> Unit
+            }
         }
         when (chooseRoute()) {
             is RouteChoice.Ok -> Unit
@@ -208,17 +241,34 @@ internal class FirstIdentityCoordinator(
         // The old K-only key was never registered and is not on the chain (the read above): it is discarded, not adopted.
         if (kOnly && !k.discard(account, PgpMigrationPolicy.WORKSPACE)) return Result.RetryLater("k_discard_failed")
         val generated = generate()
-        log("generate approval=$FIRST_IDENTITY_APPROVAL")
+        log("generate approval=$FIRST_IDENTITY_APPROVAL" + if (rotating) " rotate" else "")
         val put = dev.pending.put(account, generated.privateArmor, "")
         if (put != NativePgpVault.Put.OK) return Result.RetryLater("pending_put_" + put.code)
-        val newMeta = PendingMeta(newIdemKey(), 0L, "first")
+        val newMeta = PendingMeta(newIdemKey(), 0L, if (rotating) PENDING_KIND_ROTATE else PENDING_KIND_FIRST)
         try {
             dev.writePendingMeta(newMeta)
         } catch (_: Exception) {
             dev.clearPending()
             return Result.RetryLater("pending_meta_write_failed")
         }
+        if (rotating) log("rotate: the chain holds a registration that cannot be recovered; a new key replaces it")
         return submitFlow(newMeta, resume = false)
+    }
+
+    /** Erases a pending slot that cannot be used, after the chain has answered. An account mismatch is renamed aside (kept), never deleted. */
+    private fun clearDead(reason: String?): Result.RetryLater? {
+        if (reason == null) return null
+        val ok = if (reason == "account_mismatch") dev.quarantinePending(nowMs()) else dev.clearPending()
+        if (!ok) return Result.RetryLater("pending_clear_failed")
+        dev.clearPendingUnreadableRuns()
+        return null
+    }
+
+    /** True when any pending artifact is on disk (a record, its metadata, the unreadable count, or a registering marker): that account takes the full path. */
+    private fun pendingArtifactsPresent(): Boolean = try {
+        dev.pending.hasRecord() || dev.pendingMetaPresent() || dev.registeringMarked() || dev.pendingUnreadableRuns() > 0
+    } catch (_: Exception) {
+        true
     }
 
     /**
@@ -226,7 +276,7 @@ internal class FirstIdentityCoordinator(
      * for this (`state()`, then `identity()`: two StrongBox decrypts, ~4 s each on the S25). Now: the public identity snapshot when it has a valid entry
      * (the record and marker files still have the signature they had when it was read: no decrypt at all), else ONE read ([NativePgpVault.readOnce]),
      * which also fills the snapshot. A snapshot entry without both the fingerprint and the key id, or one that does not say READY, is not used. Only
-     * public values are taken from it; signing a registration (a missing route) still opens the key, as before. The full mode never takes this path.
+     * public values are taken from it; signing a registration (a missing route) still opens the key, as before.
      */
     private fun runReconcileOnly(): Result {
         activeIdentityFromSnapshot()?.let { return reconcileActive(it.fingerprint, it) }
@@ -250,8 +300,9 @@ internal class FirstIdentityCoordinator(
     }
 
     /**
-     * S0 for an active key: the same key's registration is reconciled, never replaced. Done = our key and a route on the chain. A missing route or no
-     * record submits this key once; another key is a conflict (nothing written). The lock is checked before the decision and before the submission.
+     * S0 for an active key: the same key's registration is reconciled, never replaced. Done = our key and a route on the chain (no event: nothing was
+     * done). A missing route or no record submits this key once; another key is a conflict (nothing written). The lock is checked before the decision
+     * and before the submission.
      */
     private fun reconcileActive(activeFingerprint: String, known: PgpIdentity? = null): Result {
         val identity = known ?: (try { dev.active.identity() } catch (_: Exception) { null }) ?: return Result.RetryLater("active_unreadable")
@@ -284,7 +335,7 @@ internal class FirstIdentityCoordinator(
         notUnlocked()?.let { return it }
         if (!flightEnter(account)) return Result.RetryLater("busy")
         try {
-            emit(FirstIdentityStatus("registering"))
+            announce(null)
             val key = eoaKey() ?: return Result.RetryLater("account_key_unavailable")
             val outcome = try {
                 submit(key, identity, routeKeyId, expected, dev.active)
@@ -309,6 +360,12 @@ internal class FirstIdentityCoordinator(
         null
     }
 
+    /** The registering status: this run has begun a registration, so a `registered` after it is this run's. */
+    private fun announce(reason: String?) {
+        announced = true
+        emit(FirstIdentityStatus("registering", reason))
+    }
+
     // ---- S3 to S5 ----------------------------------------------------------------------------------------------------------------------------
     private fun submitFlow(meta: PendingMeta, resume: Boolean): Result {
         notUnlocked()?.let { return it }
@@ -318,9 +375,11 @@ internal class FirstIdentityCoordinator(
             is RouteChoice.None -> return Result.RetryLater("no_route")
             is RouteChoice.Unreadable -> return Result.RetryLater("route_check_failed")
         }
-        val expected = RegistrationReadback.Expected(pendingIdentity.fingerprint, pendingIdentity.subkeyKeyId, routeKeyId)
+        // A rotation replaces the registration that is on the chain: the other key is not a conflict for it (0.2.34).
+        val rotating = meta.kind == PENDING_KIND_ROTATE
+        val expected = RegistrationReadback.Expected(pendingIdentity.fingerprint, pendingIdentity.subkeyKeyId, routeKeyId, overwrite = rotating)
         // S3: read again before signing.
-        when (val before = RegistrationReadback.verdict(expected, readIdentity())) {
+        when (RegistrationReadback.verdict(expected, readIdentity())) {
             ChainState.UNKNOWN -> return Result.RetryLater("chain_unreadable")
             ChainState.CONFLICT -> return conflict()
             ChainState.MATCH -> { FirstIdentityRegistered.record(account, routeKeyId); return activate(meta) }
@@ -332,8 +391,8 @@ internal class FirstIdentityCoordinator(
         try {
             // S4: the registering marker is written before the submission and cleared only after the active key is written.
             runCatching { dev.markRegistering(null) }.onFailure { return Result.RetryLater("marker_write_failed") }
-            // A key generated in this run follows a confirmed no-record read; a resumed key does not say so.
-            emit(FirstIdentityStatus("registering", if (resume) null else "no_record_confirmed"))
+            // A key generated in this run follows a confirmed no-record read; a resumed key does not say so, and neither does a rotation.
+            announce(if (resume || rotating) null else "no_record_confirmed")
             val key = eoaKey() ?: return Result.RetryLater("account_key_unavailable")
             val outcome = try {
                 submit(key, pendingIdentity, routeKeyId, expected)
@@ -444,6 +503,8 @@ internal class FirstIdentityCoordinator(
         runCatching { dev.setCompletedIdem(meta.idemKey) }
         runCatching { dev.clearRegistering() }
         if (!dev.clearPending()) return Result.RetryLater("pending_clear_failed")
+        announced = true
+        if (meta.kind == PENDING_KIND_ROTATE) rotated = true
         return Result.Registered
     }
 
@@ -451,8 +512,78 @@ internal class FirstIdentityCoordinator(
         /** After this many windows without a readback the status is identity_pending instead of retry_later. */
         const val IDENTITY_PENDING_AFTER = 3
 
-        private val attempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        /** A silent wait (a passcode not provided, not ready, busy) sends nothing for this long, then one identity_pending (0.2.34: no quiet period). */
+        const val SILENT_PENDING_AFTER_MS = 4 * 60_000L
 
-        internal fun resetAttemptsForTests() = attempts.clear()
+        /** An unreadable pending slot is dead only after this many runs in a row, and only on a confirmed absence of its wrapping key (0.2.34). */
+        const val UNREADABLE_RUNS_BEFORE_DEAD = 3
+
+        /** The reasons that are a silent wait: nothing is sent for them until [SILENT_PENDING_AFTER_MS]. */
+        private val SILENT_REASONS = setOf("passcode_not_provided", "not_ready", "busy", "vault_locked")
+
+        private val attempts = ConcurrentHashMap<String, Int>()
+        private val silentSince = ConcurrentHashMap<String, Long>()
+
+        /** Accounts that have had their identity_pending: no retry_later follows until the registration completes (debounce). */
+        private val pendingSent: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Reports a retry that happened outside the coordinator (the recovery path of the module), with the same bounds. */
+        internal fun reportRetry(eoa: String, reason: String, nowMs: Long, emit: (FirstIdentityStatus) -> Unit) {
+            val account = eoa.lowercase()
+            retryStatus(account, reason, nowMs)?.let { publish(account, it, emit) }
+        }
+
+        /**
+         * The status of a retry with [reason]. A silent reason sends nothing, then one identity_pending after [SILENT_PENDING_AFTER_MS]. A counting
+         * reason sends retry_later for the first [IDENTITY_PENDING_AFTER] - 1 windows (with its attempt and delay), then identity_pending. After an
+         * identity_pending nothing is sent for the account (debounce).
+         */
+        private fun retryStatus(account: String, reason: String, nowMs: Long): FirstIdentityStatus? {
+            if (reason in SILENT_REASONS) {
+                val since = silentSince.putIfAbsent(account, nowMs) ?: nowMs
+                return if (nowMs - since >= SILENT_PENDING_AFTER_MS && account !in pendingSent) {
+                    FirstIdentityStatus("identity_pending", "awaiting_unlock")
+                } else {
+                    null
+                }
+            }
+            silentSince.remove(account)
+            if (account in pendingSent) return null
+            val n = attempts.merge(account, 1) { a, b -> a + b } ?: 1
+            val why = eventReasonOf(reason)
+            return if (n >= IDENTITY_PENDING_AFTER) {
+                FirstIdentityStatus("identity_pending", why, n)
+            } else {
+                FirstIdentityStatus("retry_later", why, n, KpgpUpgradeTrigger.delayMs(n))
+            }
+        }
+
+        /** The event reason of a retry code (null: none is sent with it). */
+        private fun eventReasonOf(code: String): String? = when (code) {
+            "not_confirmed_in_window" -> "readback_timeout"
+            "chain_unreadable", "route_check_failed" -> "read_unavailable"
+            "network_unavailable" -> "submit_5xx"
+            "dead_slot_chain_unknown" -> "local_key_missing"
+            "local_key_unreadable" -> "local_key_unreadable"
+            "recovery_required" -> "recovery_required"
+            else -> null
+        }
+
+        private fun publish(account: String, status: FirstIdentityStatus, emit: (FirstIdentityStatus) -> Unit) {
+            if (status.state == "identity_pending") pendingSent.add(account)
+            emit(status)
+        }
+
+        private fun clearCounters(account: String) {
+            attempts.remove(account)
+            silentSince.remove(account)
+            pendingSent.remove(account)
+        }
+
+        internal fun resetAttemptsForTests() {
+            attempts.clear()
+            silentSince.clear()
+            pendingSent.clear()
+        }
     }
 }

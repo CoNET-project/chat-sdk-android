@@ -8,10 +8,12 @@ import network.conet.chat.BeamioChatPgpStore
  *
  *  - K_pgp already there: kept.
  *  - The native PGP vault holds a record (L, ready): K_pgp is written from it, and L is never deleted (the original path, unchanged).
- *  - The vault slot is empty: [AutoRecovery]: the registered public key is read, a candidate (the old key in the SDK store, then the chain
- *    backup) signs a fresh challenge that the registered key verifies, and only then is the vault written, then K_pgp mirrored.
- *  - Anything else, or a source that does not verify: pgp_migration_retry, never a silent new key. A new key is generated only on the user's
- *    explicit click; this function does not generate it.
+ *  - The vault slot is empty: [AutoRecovery]: the registered public key is read (one CoNET public node, 0.2.34), a candidate (the old key in the SDK
+ *    store, then the chain backup) signs a fresh challenge that the registered key verifies, and only then is the vault written, then K_pgp mirrored.
+ *  - A registration this device cannot recover (no backup, a backup it cannot open, or one that does not verify): the first identity replaces it with a
+ *    new key (rotation, 0.2.34), read back before it becomes the active identity.
+ *  - Anything else, or a source that does not verify: pgp_migration_retry, never a silent new key. A new key is generated only by the first identity
+ *    (no registration on the chain), or by the rotation above; this function does not generate it by a click.
  */
 internal object KpgpUpgrade {
     /** The native PGP record of the account: its private armor and its subkey keyId, as the vault reports them. */
@@ -47,7 +49,9 @@ internal object KpgpUpgrade {
                     val result = if (candidates == null) {
                         RouteChoice.Unreadable
                     } else {
-                        val rpc = RouteRecorded.failover(AddressPgpConfig.default.endpoints.map { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) })
+                        // 0.2.34: the route is checked on the same one CoNET public node as the identity read (no second node).
+                        val node = AddressPgpConfig.default.endpoints[0]
+                        val rpc = AddressPgpRead.HttpRpc(node.url, node.timeoutMs)
                         RouteRecorded.pick(candidates, { id -> RouteRecorded.isRecorded(id, rpc) })
                     }
                     // An unreadable check is not remembered: the next ask (a retry) checks again.
@@ -61,7 +65,7 @@ internal object KpgpUpgrade {
             eoa = eoa,
             dev = dev,
             k = store,
-            readKey = { readAgreedTimed(eoa).registeredKey() },
+            readKey = { readSingleTimed(eoa).registeredKey() },
             readIdentity = { ProductionIdentityRead.read(eoa) },
             legacyKeyPresent = {
                 try {
@@ -124,10 +128,13 @@ internal object KpgpUpgrade {
     /** The registration endpoint bases (the same as the page's `chatRouteRegister`). */
     internal val FIRST_IDENTITY_BASES: List<String> = listOf("https://beamio.ca")
 
-    /** The two-endpoint read, with its duration and the sub-reason of a failure logged as a code (the SDK log only). */
-    private fun readAgreedTimed(eoa: String): AddressPgpChain {
+    /**
+     * The chain read of the account (0.2.34): ONE CoNET public node, the same one for the first identity, the recovery and the route. Its duration and
+     * the sub-reason of a failure are logged as codes (the SDK log only).
+     */
+    private fun readSingleTimed(eoa: String): AddressPgpChain {
         val t = DiagTiming.now()
-        val chain = AddressPgpChain.readAgreed(eoa) { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }
+        val chain = AddressPgpChain.readSingle(eoa, rpcFor = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) })
         DiagTiming.log("autorecovery.chainread", t, chain.registeredKeyFailure() ?: "ok")
         return chain
     }
@@ -182,11 +189,9 @@ internal object KpgpUpgrade {
         )
     }
 
-    /**
-     * The device wrapper. K_pgp present: kept. A ready vault record: the original path. An empty vault slot: [AutoRecovery] with the account's key
-     * (a Ready wallet vault, or [storeAccount] of a vault with no record) used only in native code to open the chain backup. A locked slot is left
-     * alone. [DiagTiming] gets reason codes only.
-     */
+    /** The device wrapper. K_pgp present: kept. A ready vault record: the original path. An empty vault slot: [AutoRecovery] with the account's key
+     *  (a Ready wallet vault, or [storeAccount] of a vault with no record) used only in native code to open the chain backup. A locked slot is left
+     *  alone. [DiagTiming] gets reason codes only. */
     fun fromDevice(
         app: Context,
         eoa: String,
@@ -197,7 +202,6 @@ internal object KpgpUpgrade {
     ): KpgpPolicy.Expect {
         val store = AccountPgpK.forDevice(app)
         return orchestrate(
-            firstIdentityEnabled = network.conet.chat.BuildConfig.IDENTITY_STATE_EVENTS_QA,
             vaultNow = { vaultStateNow(app, eoa) },
             runFirst = { mode -> firstIdentity(app, eoa, store, storeAccount, nowSec, mode) },
             base = { fromDeviceBase(app, eoa, userClick, nowSec, nativeConfirm, storeAccount, store) },
@@ -222,48 +226,51 @@ internal object KpgpUpgrade {
         null
     }
 
+    /** The action of the module for a first-identity result: a registration settles, anything else is released with a delay. */
+    private fun firstIdentityExpect(result: FirstIdentityCoordinator.Result): KpgpPolicy.Expect = when (result) {
+        is FirstIdentityCoordinator.Result.Registered -> KpgpPolicy.Expect(FIRST_IDENTITY_REGISTERED, emptyList(), emptyList(), FIRST_IDENTITY_REGISTERED)
+        else -> KpgpPolicy.Expect(FIRST_IDENTITY_RETRY, emptyList(), emptyList(), FIRST_IDENTITY_RETRY, rollback = true)
+    }
+
     /**
      * The order of [fromDevice], with the steps as seams so it can be tested without a device.
      *
-     * The first-identity machine (generate a key, register it, discard a K-only key, resume a pending one, activate) runs ONLY when
-     * [firstIdentityEnabled] (a QA build; production builds enable it only after acceptance).
-     * In the default build it is never started for an account with no vault key: that account takes the recovery ([base]) as before.
+     * 0.2.34: the first-identity machine runs in every build ([FIRST_IDENTITY]; there is no switch). An account with no vault key goes through it first:
+     * a pending key resumes, a confirmed no-record chain generates and registers, and a registration the device can recover is the recovery below
+     * (a registration it cannot recover is replaced inside that recovery).
      *
-     * Not part of that switch, and run in every build: the recovery and the reconciliation of an ACTIVE key's registration with the same key
-     * ([FirstIdentityCoordinator.Mode.RECONCILE_ONLY]: no generation, no pending key, no K-only discard).
+     * An active key's registration is reconciled with the same key, once per process (the trigger settles on the base answer). A missing route or
+     * no record submits that key; another key on the chain is a conflict and is left alone (no retry loop). Every build.
      */
     internal fun orchestrate(
-        firstIdentityEnabled: Boolean,
         vaultNow: () -> NativePgpVault.State?,
         runFirst: (FirstIdentityCoordinator.Mode) -> FirstIdentityCoordinator.Result,
         base: () -> KpgpPolicy.Expect,
     ): KpgpPolicy.Expect {
         val state = vaultNow()
-        // An account with no vault key goes through the first-identity coordinator first (a pending key resumes, a
-        // confirmed no-record chain generates and registers; a registered chain is the recovery below).
-        if (firstIdentityEnabled && state is NativePgpVault.State.NoKey) {
+        if (FIRST_IDENTITY && state is NativePgpVault.State.NoKey) {
             when (val first = runFirst(FirstIdentityCoordinator.Mode.FULL)) {
-                is FirstIdentityCoordinator.Result.Registered ->
-                    return KpgpPolicy.Expect(FIRST_IDENTITY_REGISTERED, emptyList(), emptyList(), FIRST_IDENTITY_REGISTERED)
+                is FirstIdentityCoordinator.Result.Registered -> return firstIdentityExpect(first)
                 is FirstIdentityCoordinator.Result.RetryLater, is FirstIdentityCoordinator.Result.Failed, is FirstIdentityCoordinator.Result.Conflict ->
-                    return KpgpPolicy.Expect(FIRST_IDENTITY_RETRY, emptyList(), emptyList(), FIRST_IDENTITY_RETRY, rollback = true)
+                    return firstIdentityExpect(first)
                 else -> Unit
             }
         }
         val result = base()
-        // An active key (restored or older): its registration is reconciled with the same key, once per process (the trigger settles on the base
-        // answer). A missing route or no record submits that key; another key on the chain is a conflict and is left alone (no retry loop). Every build.
         if (state is NativePgpVault.State.Ready && result.action in SETTLED_ACTIONS) {
-            val mode = if (firstIdentityEnabled) FirstIdentityCoordinator.Mode.FULL else FirstIdentityCoordinator.Mode.RECONCILE_ONLY
-            val rec = runFirst(mode)
+            val rec = runFirst(FirstIdentityCoordinator.Mode.FULL)
             if (rec is FirstIdentityCoordinator.Result.RetryLater || rec is FirstIdentityCoordinator.Result.Failed) {
-                return KpgpPolicy.Expect(FIRST_IDENTITY_RETRY, emptyList(), emptyList(), FIRST_IDENTITY_RETRY, rollback = true)
+                return firstIdentityExpect(rec)
             }
         }
         return result
     }
 
     private val SETTLED_ACTIONS = setOf("keep_existing", "upgraded_from_L", "upgraded_from_chain")
+
+    /** The status reason of a recovery retry (0.2.34): a lock is a silent wait; any other retry is a counted recovery_required. */
+    private fun recoveryRetryReason(code: String): String =
+        if (code == "passcode_not_provided" || code == "not_ready" || code == "vault_locked") code else "recovery_required"
 
     private fun fromDeviceBase(
         app: Context,
@@ -299,7 +306,7 @@ internal object KpgpUpgrade {
                 // Hardening: the vault key is held to the same challenge before it is mirrored into K_pgp (K_pgp was absent, so this is the
                 // one chain read of an account that has none). A refusal mirrors nothing; the vault key itself is not touched.
                 if (record == null) return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
-                val chainRead = readAgreedTimed(eoa)
+                val chainRead = readSingleTimed(eoa)
                 val t = DiagTiming.now()
                 val outcome = AutoRecovery.mirrorVault(eoa, record, store, chainRead, nowSec, lock = { lockStateOf(app, eoa, storeAccount) })
                 DiagTiming.log("autorecovery", t, outcome.logCode)
@@ -311,8 +318,8 @@ internal object KpgpUpgrade {
             }
             is NativePgpVault.State.NoKey -> Unit
         }
-        // One chain read (both endpoints at one block) gives the registered key and the backup of the same snapshot.
-        val chainRead = readAgreedTimed(eoa)
+        // One chain read (one CoNET node, 0.2.34) gives the registered key and the backup of the same snapshot.
+        val chainRead = readSingleTimed(eoa)
         val vault = NativeWallet.vault(app)
         val forms: () -> List<String>? = {
             val key = if (storeAccount == null) vault.unlock() else StoreAwareAccount.keyOf(app, storeAccount)
@@ -331,6 +338,15 @@ internal object KpgpUpgrade {
         val t0 = DiagTiming.now()
         val outcome = AutoRecovery.recover(eoa, pgp, store, chainRead, legacy, forms, nowSec, lock = { lockStateOf(app, eoa, storeAccount) })
         DiagTiming.log("autorecovery", t0, outcome.logCode)
+        // 0.2.34: a registration this device cannot recover is replaced by a new key (rotation, read back before it becomes active).
+        if (outcome.definitive) {
+            DiagTiming.log("autorecovery", DiagTiming.now(), "rotate")
+            return firstIdentityExpect(firstIdentity(app, eoa, store, storeAccount, nowSec, FirstIdentityCoordinator.Mode.ROTATE))
+        }
+        if (outcome.expect.action == "pgp_migration_retry") {
+            // The page sees a retry of the recovery with the same bounds as the first identity's (a lock is silent, the rest counted).
+            FirstIdentityCoordinator.reportRetry(eoa, recoveryRetryReason(outcome.logCode), nowSec * 1000L) { FirstIdentityEvents.emit(eoa, it) }
+        }
         if (outcome.expect.action == "pgp_migration_retry" && userClick && nativeConfirm) {
             return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
         }

@@ -21,6 +21,12 @@ interface KeyWrap {
     fun deleteKey(): Boolean
 
     /**
+     * Whether the wrapping key is present now (read only): true, false (confirmed gone), or null when it cannot be told. A wrap that cannot say is
+     * never taken as gone (0.2.34: an unreadable pending slot is judged dead only on a confirmed absence).
+     */
+    fun keyPresent(): Boolean? = null
+
+    /**
      * The presence of the wrapping key (25.52Y.122 第 1 項). [WrapKeyPresence.CONFIRMED_ABSENT] only when the keystore enumeration succeeded and
      * the alias is not in it. The default is unknown, so a wrap that cannot tell never reads as absent.
      */

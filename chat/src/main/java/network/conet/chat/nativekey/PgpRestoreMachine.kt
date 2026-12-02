@@ -144,7 +144,7 @@ internal const val RETRY_WRITE = "retry_write"
 internal data class PendingMeta(val idemKey: String, val observedVersion: Long, val kind: String)
 
 /** One device: its own files and wrapping key, its vaults for the account, and its in-memory UI and crash flag. */
-internal class PgpRestoreDevice(val id: String, val account: String, wrap: KeyWrap, val files: VaultFiles) {
+internal class PgpRestoreDevice(val id: String, val account: String, private val wrap: KeyWrap, val files: VaultFiles) {
     val active = NativePgpVault(wrap, files, account)
     val pending = NativePgpVault(wrap, files, account, NativePgpVault.Slot.PENDING)
     val old = NativePgpVault(wrap, files, account, NativePgpVault.Slot.OLD)
@@ -186,6 +186,41 @@ internal class PgpRestoreDevice(val id: String, val account: String, wrap: KeyWr
 
     /** True when an erase of this device's pending key failed and the key is disabled (a flag only; no key material). */
     fun pendingDisabled(): Boolean = runCatching { files.read(disabledName()) != null }.getOrDefault(true)
+
+    /** True when the pending metadata file is present (read only; an unreadable one throws). */
+    fun pendingMetaPresent(): Boolean = files.read(NativePgpVault.pendingMetaName(account)) != null
+
+    /** Whether the wrapping key of the vault is present now (read only): true, false (confirmed gone), or null (cannot be told). */
+    fun wrapKeyPresent(): Boolean? = wrap.keyPresent()
+
+    private fun unreadableRunsName(): String = "pgp.v1.pending.${account.lowercase().removePrefix("0x")}.unreadable"
+
+    /**
+     * How many runs in a row found the pending slot unreadable (0.2.34, across process starts). A count only; no key material.
+     */
+    fun pendingUnreadableRuns(): Int = files.read(unreadableRunsName())?.let { String(it, Charsets.UTF_8).trim().toIntOrNull() } ?: 0
+
+    fun setPendingUnreadableRuns(runs: Int) {
+        files.write(unreadableRunsName(), runs.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    /** Forgets the unreadable count once the slot reads again (or is cleared). */
+    fun clearPendingUnreadableRuns() {
+        if (files.read(unreadableRunsName()) != null) runCatching { files.delete(unreadableRunsName()) }
+    }
+
+    /**
+     * An account mismatch in the pending slot (0.2.34): the record and its marker are renamed under a quarantine name with [stamp], never deleted, and
+     * the metadata is erased. The renamed files are kept for a later look; nothing is returned from them. True when all of that is done.
+     */
+    fun quarantinePending(stamp: Long): Boolean {
+        var ok = true
+        for (name in listOf(NativePgpVault.recName(account, NativePgpVault.Slot.PENDING), NativePgpVault.markName(account, NativePgpVault.Slot.PENDING))) {
+            if (files.read(name) == null) continue
+            if (!runCatching { files.rename(name, "quarantine.$stamp.$name") }.isSuccess) ok = false
+        }
+        return eraseChecked(files, NativePgpVault.pendingMetaName(account)) && ok
+    }
 
     private fun disabledName(): String = "pgp.v1.disabled.${account.lowercase().removePrefix("0x")}.pending"
 

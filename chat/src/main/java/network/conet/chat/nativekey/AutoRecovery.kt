@@ -19,14 +19,25 @@ import java.security.SecureRandom
  * and no old file is changed or removed.
  */
 internal object AutoRecovery {
-    /** The result and the reason code (for the SDK log only; it never reaches the page). */
-    class Outcome(val expect: KpgpPolicy.Expect, val logCode: String)
+    /**
+     * The result and the reason code (for the SDK log only; it never reaches the page). [definitive] (0.2.34): the chain holds a registration of this
+     * account that this device cannot recover, for a decided reason: no backup, a backup that does not open or holds no private key, or a backup key
+     * that does not verify against the registration. A read that could not be made, a lock, or a write fault is never definitive.
+     */
+    class Outcome(val expect: KpgpPolicy.Expect, val logCode: String, val definitive: Boolean = false)
+
+    /** The refusals of the chain backup's key that decide it (the key is not this account's, does not match, or does not verify). */
+    private val DEFINITIVE_REFUSALS = setOf(
+        RecoveryChallengeGate.Failure.ACCOUNT_MISMATCH,
+        RecoveryChallengeGate.Failure.IDENTITY_MISMATCH,
+        RecoveryChallengeGate.Failure.VERIFY_FAILED,
+    )
 
     /** `registration_unavailable`, with the sub-reason of the chain read when it has one (the SDK log only, never the bridge). */
     private fun unavailableCode(chain: PgpRestoreChain): String =
         RecoveryChallengeGate.Failure.REGISTRATION_UNAVAILABLE.wire + (chain.registeredKeyFailure()?.let { ":$it" } ?: "")
 
-    private fun retry(code: String) = Outcome(KpgpPolicy.decide(KpgpPolicy.Input(kind = "upgrade")), code)
+    private fun retry(code: String, definitive: Boolean = false) = Outcome(KpgpPolicy.decide(KpgpPolicy.Input(kind = "upgrade")), code, definitive)
 
     fun recover(
         eoa: String,
@@ -54,8 +65,10 @@ internal object AutoRecovery {
         }
         var lastReason = "no_candidate"
         var verified: VerifiedRecoveryKey? = null
+        var definitive = false
         fun tryGate(origin: RecoveryChallengeGate.Origin, armor: String): Boolean {
-            val allowed = setOf(RegisteredPgpKey.Source.AGREED)
+            // 0.2.34: the registration may come from one node (SINGLE) or from two agreeing ones (AGREED); both are a verified chain read.
+            val allowed = setOf(RegisteredPgpKey.Source.AGREED, RegisteredPgpKey.Source.SINGLE)
             val r = RecoveryChallengeGate.verify(eoa, RecoveryChallengeGate.Purpose.AUTO_RECOVERY, origin, armor, registered, allowed, random, signer)
             return when (r) {
                 is RecoveryChallengeGate.Result.Verified -> {
@@ -64,6 +77,7 @@ internal object AutoRecovery {
                 }
                 is RecoveryChallengeGate.Result.Refused -> {
                     lastReason = "${origin.wire}:${r.reason.wire}"
+                    if (origin == RecoveryChallengeGate.Origin.CHAIN_BACKUP && r.reason in DEFINITIVE_REFUSALS) definitive = true
                     false
                 }
             }
@@ -77,12 +91,19 @@ internal object AutoRecovery {
         if (verified == null) {
             when (val c = ChainBackupRestore.candidate(chain, passwordForms)) {
                 is ChainBackupRestore.Candidate.Present -> tryGate(RecoveryChallengeGate.Origin.CHAIN_BACKUP, c.armor)
-                is ChainBackupRestore.Candidate.NoBackup -> if (lastReason == "no_candidate") lastReason = "backup_missing"
+                // A readable registration with no backup, or a backup this account's key does not open, is decided (0.2.34).
+                is ChainBackupRestore.Candidate.NoBackup -> {
+                    definitive = true
+                    if (lastReason == "no_candidate") lastReason = "backup_missing"
+                }
                 is ChainBackupRestore.Candidate.Unreadable -> lastReason = "backup_unreadable"
-                is ChainBackupRestore.Candidate.Undecryptable -> lastReason = "backup_undecryptable"
+                is ChainBackupRestore.Candidate.Undecryptable -> {
+                    definitive = true
+                    lastReason = "backup_undecryptable"
+                }
             }
         }
-        val key = verified ?: return retry(lastReason)
+        val key = verified ?: return retry(lastReason, definitive)
         // The chain read and the gate took time: a lock since then writes nothing (passcode_not_provided, or not_ready when it cannot be told).
         when (lock()) {
             LockState.UNLOCKED -> Unit
@@ -121,7 +142,7 @@ internal object AutoRecovery {
         }
         val gate = RecoveryChallengeGate.verify(
             eoa, RecoveryChallengeGate.Purpose.AUTO_RECOVERY, RecoveryChallengeGate.Origin.VAULT_RECORD, record.privateArmor,
-            registered, setOf(RegisteredPgpKey.Source.AGREED), random, signer,
+            registered, setOf(RegisteredPgpKey.Source.AGREED, RegisteredPgpKey.Source.SINGLE), random, signer,
         )
         if (gate is RecoveryChallengeGate.Result.Refused) return retry("vault_record:${gate.reason.wire}")
         when (lock()) {

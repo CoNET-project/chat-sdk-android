@@ -32,7 +32,11 @@ internal sealed class ChainIdentityRead {
  * (the same rule as [RegisteredArmor]), never the raw stored text, and compares the route too.
  */
 internal object RegistrationReadback {
-    class Expected(val fingerprint: String, val subkeyKeyId: String, val routeKeyId: String)
+    /**
+     * What this device submitted. [overwrite] is set only for a rotation (0.2.34): the registration on the chain is the one being replaced, so another
+     * key on the chain is "not yet replaced" (absent), never a conflict.
+     */
+    class Expected(val fingerprint: String, val subkeyKeyId: String, val routeKeyId: String, val overwrite: Boolean = false)
 
     /** Waits between readbacks after an accepted submission: 2+4+8+16+30+30 = 90 s (the project default; after it the state is retry_later). */
     val POLL_DELAYS_MS: LongArray = longArrayOf(2_000, 4_000, 8_000, 16_000, 30_000, 30_000)
@@ -44,7 +48,7 @@ internal object RegistrationReadback {
             val v = read.view
             when {
                 !v.fingerprint.equals(expected.fingerprint, ignoreCase = true) || !v.subkeyKeyId.equals(expected.subkeyKeyId, ignoreCase = true) ->
-                    ChainState.CONFLICT
+                    if (expected.overwrite) ChainState.ABSENT else ChainState.CONFLICT
                 expected.routeKeyId.isNotBlank() && v.routeKeyId?.equals(expected.routeKeyId, ignoreCase = true) != true -> ChainState.ABSENT
                 else -> ChainState.MATCH
             }
@@ -90,12 +94,15 @@ internal object RegistrationReadback {
     }
 }
 
-/** The production chain read of an account's identity: both endpoints at one block for the key, and the route key id of the same account. */
+/**
+ * The production chain read of an account's identity (0.2.34): the key and the route key id, both from ONE CoNET public node (the same node as the
+ * recovery read). An unreadable key is unknown, never absent.
+ */
 internal object ProductionIdentityRead {
     fun read(
         eoa: String,
         keyRead: (String) -> RegisteredKeyRead = { a ->
-            AddressPgpChain.readAgreed(a) { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }.registeredKey()
+            AddressPgpChain.readSingle(a, rpcFor = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }).registeredKey()
         },
         routeRead: (String) -> BeamioOwnRouteCheck.ChainRoute = { a ->
             BeamioOwnRouteCheck.readChainRoute(AddressPgpConfig.default.endpoints[0].url, a)

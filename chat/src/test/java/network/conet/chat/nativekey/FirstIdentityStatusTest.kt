@@ -10,8 +10,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * `firstIdentityStatus`: the five keys at most, the five states, the listed reasons, a terminal state not
- * overwritten, a failed read as retry_later (never a generation), and the QA-only capability name. (N-11 to N-13.)
+ * `firstIdentityStatus` (0.2.34): the keys at most, the five states, the listed reasons, a terminal state not overwritten, and the capability name
+ * declared in every build (there is no switch). (N-11 to N-13.)
  */
 class FirstIdentityStatusTest {
     private val sent = ArrayList<JSONObject>()
@@ -21,13 +21,11 @@ class FirstIdentityStatusTest {
         FirstIdentityEvents.resetForTests()
         FirstIdentityCoordinator.resetAttemptsForTests()
         sent.clear()
-        FirstIdentityEvents.enabled = true
         FirstIdentityEvents.sink = { sent += it }
     }
 
     @After
     fun restore() {
-        FirstIdentityEvents.enabled = network.conet.chat.BuildConfig.IDENTITY_STATE_EVENTS_QA
         FirstIdentityEvents.sink = null
         FirstIdentityEvents.resetForTests()
     }
@@ -52,7 +50,13 @@ class FirstIdentityStatusTest {
         sent.clear()
         FirstIdentityEvents.emit("0x" + "ef".repeat(20), FirstIdentityStatus("retry_later", "secret detail", 1, 1))
         assertFalse(sent.single().has("reason"))
-        assertEquals(setOf("no_record_confirmed", "read_unavailable", "submit_5xx", "submit_4xx", "conflict_other_key", "readback_timeout"), FirstIdentityEvents.REASONS)
+        assertEquals(
+            setOf(
+                "no_record_confirmed", "read_unavailable", "submit_5xx", "submit_4xx", "conflict_other_key", "readback_timeout",
+                "local_key_missing", "local_key_unreadable", "recovery_required", "awaiting_unlock", "rotated",
+            ),
+            FirstIdentityEvents.REASONS,
+        )
     }
 
     @Test
@@ -81,18 +85,19 @@ class FirstIdentityStatusTest {
     }
 
     @Test
-    fun aDisabledBuildSendsNothing() {
-        FirstIdentityEvents.enabled = false
+    fun theEventIsSentInEveryBuildWithNoSwitch() {
         FirstIdentityEvents.emit("0x" + "33".repeat(20), FirstIdentityStatus("registered"))
-        assertTrue(sent.isEmpty())
-        assertEquals("a production build has the events off", false, network.conet.chat.BuildConfig.IDENTITY_STATE_EVENTS_QA)
+        assertEquals(listOf("registered"), sent.map { it.getString("state") })
+        val src = File("src/main/java/network/conet/chat/nativekey/FirstIdentityEvents.kt").readText()
+        assertFalse("no enable flag in the events object", src.contains("var enabled"))
     }
 
     @Test
-    fun theQaCapabilityNameIsDeclaredOnlyInAQaBuild() {
+    fun theCapabilityNameIsDeclaredInEveryBuild() {
         assertEquals("identity.first.status.v1", FirstIdentityEvents.CAPABILITY)
-        assertFalse("not declared in this (production) build", network.conet.chat.BeamioConetChatProtocol.CAPABILITIES.contains(FirstIdentityEvents.CAPABILITY))
+        assertTrue("declared in this build", network.conet.chat.BeamioConetChatProtocol.CAPABILITIES.contains(FirstIdentityEvents.CAPABILITY))
         val src = File("src/main/java/network/conet/chat/BeamioConetChatProtocol.kt").readText()
-        assertTrue(src.contains("FirstIdentityEvents.CAPABILITY.takeIf { BuildConfig.IDENTITY_STATE_EVENTS_QA }"))
+        assertTrue(src.contains("listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY)"))
+        assertFalse(src.contains("IDENTITY_STATE_EVENTS_QA"))
     }
 }

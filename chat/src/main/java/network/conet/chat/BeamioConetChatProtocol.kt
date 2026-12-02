@@ -18,7 +18,7 @@ object BeamioConetChatProtocol {
 
     /** Version of this library (keep equal to `chat/build.gradle.kts` `version`). */
     /** The artifact version (spec 25.52Y.45); it must equal chat/build.gradle.kts `version` in the same commit (a test checks it). */
-    const val SDK_VERSION = "0.2.33"
+    const val SDK_VERSION = "0.2.34"
 
     /**
      * The inbound-generation capability. Not implemented in this build: the module sends no `inboundGeneration`
@@ -52,10 +52,11 @@ object BeamioConetChatProtocol {
         // The delivery-receipt capability: declared only by a build that has the whole receipt implementation (the check runs
         // the pure rules once). It follows the shared hello vector's Android list and comes before the QA-only names.
         listOfNotNull(SenderReceipt.CAPABILITY.takeIf { SenderReceipt.implementationComplete() }) +
+        // The first-identity status event (0.2.34, decision of 2026-12-02): declared by every build, so it follows the receipt name in the production
+        // list. The shared hello vector is a copy of the spec and does not list it yet; the conformance test appends it until the spec is updated.
+        listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) +
         listOfNotNull(
             WALLET_CREDENTIAL_CAPABILITY.takeIf { BuildConfig.WALLET_CREDENTIAL_QA },
-            // QA only: the first-identity status event. Not in the shared hello vector.
-            network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY.takeIf { BuildConfig.IDENTITY_STATE_EVENTS_QA },
         )
 
     /**
