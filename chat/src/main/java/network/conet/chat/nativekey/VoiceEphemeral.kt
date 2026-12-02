@@ -23,20 +23,50 @@ internal object VoiceEphemeral {
     const val UNKNOWN_SID = "unknown_sid"
     const val DECRYPT_FAILED = "decrypt_failed"
 
-    /** The bridge fields of voiceEphemeralPrepare and voiceEphemeralForget (envelope fields included). Not registered as bridge names yet. */
+    /** The bridge fields of voiceEphemeralPrepare and voiceEphemeralForget (envelope fields included). */
     val PREPARE_FIELDS: Set<String> = setOf("type", "reqId", "role", "sid", "needPgp")
     val FORGET_FIELDS: Set<String> = setOf("type", "reqId", "sid")
 
     private val ROLES = setOf("caller", "callee")
-    private val SID_RE = Regex("^[A-Za-z0-9_-]{1,128}$")
+    private val SID_RE = Regex("^[0-9a-f]{32}$")
     private const val KEY_ATTEMPTS = 8
 
     /** Temporary PGP private armor by sid, in memory only. Removed by forget. */
     private val tempPgp = HashMap<String, String>()
+    private val ownerBySid = HashMap<String, String>()
 
     /** Test seam: whether a temporary PGP private key is held for [sid]. Never returns the key. */
     @Synchronized
     internal fun holdsPgpFor(sid: String): Boolean = tempPgp.containsKey(sid)
+
+    @Synchronized
+    fun isAccountBoundSid(sid: String): Boolean = ownerBySid.containsKey(sid)
+
+    /** Process/account teardown. The private PGP material is only held in this process. */
+    @Synchronized
+    fun clearAll() {
+        tempPgp.clear()
+        ownerBySid.clear()
+        VoiceChannelKeys.clear()
+    }
+
+    /** Account-bound entry used by both the page bridge and the native host. */
+    @Synchronized
+    fun prepareForAccount(owner: String, role: Any?, sid: Any?, needPgp: Any?): JSONObject {
+        if (!Regex("^0x[0-9a-f]{40}$").matches(owner)) return fail(NOT_READY)
+        val result = prepare(role, sid, needPgp)
+        if (result.optBoolean("ok")) ownerBySid[sid as String] = owner
+        return result
+    }
+
+    /** A late Forget from a previous account cannot erase the current account's sid. */
+    @Synchronized
+    fun forgetForAccount(owner: String?, sid: Any?): JSONObject {
+        if (sid !is String || !SID_RE.matches(sid)) return fail(BAD_REQUEST)
+        if (ownerBySid[sid] != null && ownerBySid[sid] != owner) return JSONObject().put("ok", true)
+        if (ownerBySid[sid] == null) return JSONObject().put("ok", true)
+        return forget(sid)
+    }
 
     /**
      * The shell's prepare (v105 §112.3). Returns `{ok:true, channel:{sid, key, wk, temp, tempPgpFpr?, tempPgpArmor?}}` or `{ok:false, error}`.
@@ -53,6 +83,14 @@ internal object VoiceEphemeral {
         if (role !is String || role !in ROLES) return fail(BAD_REQUEST)
         if (sid !is String || !SID_RE.matches(sid)) return fail(BAD_REQUEST)
         if (needPgp !is Boolean) return fail(BAD_REQUEST)
+        // Do not generate or replace any key if this sid is already occupied. This object is synchronized,
+        // so concurrent Prepare calls have exactly one winner.
+        val existing = VoiceChannelKeys.lookup(sid)
+        if (existing != null) {
+            existing.fill(0)
+            return fail(BAD_REQUEST)
+        }
+        if (tempPgp.containsKey(sid)) return fail(BAD_REQUEST)
         // The temporary wallet key: CSPRNG bytes, retried until they are a valid scalar. Never derived.
         var key: ByteArray? = null
         var address: String? = null
@@ -87,11 +125,15 @@ internal object VoiceEphemeral {
                 .put("key", java.util.Base64.getEncoder().encodeToString(channelKey))
                 .put("wk", java.util.Base64.getEncoder().encodeToString(wk))
                 .put("temp", temp)
+            channel.put("tempPgpFpr", pgp?.fingerprint ?: "")
             if (pgp != null) {
-                channel.put("tempPgpFpr", pgp.fingerprint)
                 channel.put("tempPgpArmor", pgp.publicArmor)
             }
             return JSONObject().put("ok", true).put("channel", channel)
+        } catch (_: Exception) {
+            VoiceChannelKeys.forget(sid)
+            tempPgp.remove(sid)
+            return fail(KEYGEN_FAILED)
         } finally {
             tk.fill(0)
             wk.fill(0)
@@ -108,6 +150,7 @@ internal object VoiceEphemeral {
         if (sid !is String || !SID_RE.matches(sid)) return fail(BAD_REQUEST)
         VoiceChannelKeys.forget(sid)
         tempPgp.remove(sid)
+        ownerBySid.remove(sid)
         return JSONObject().put("ok", true)
     }
 

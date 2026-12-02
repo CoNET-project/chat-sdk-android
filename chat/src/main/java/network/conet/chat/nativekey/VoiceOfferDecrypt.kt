@@ -2,6 +2,7 @@ package network.conet.chat.nativekey
 
 import android.content.Context
 import network.conet.chat.BeamioConetChatCallSignal
+import network.conet.chat.VoiceV4Wire
 
 /**
  * The narrow decrypt the shell uses to resolve an incoming call offer (2026-11-20, plan B: a call is recognised while the wallet is locked).
@@ -24,6 +25,7 @@ object VoiceOfferDecrypt {
 
     /** The store could not be read, or the decrypt threw. Unknown, never a success. */
     const val STORE_UNREADABLE = "store_unreadable"
+    const val INVALID_V4_OFFER = "invalid_v4_offer"
 
     private const val OFFER_TYPE = "voice_call_offer_v1"
 
@@ -60,6 +62,27 @@ object VoiceOfferDecrypt {
 
         /** [code] is a fixed word: a decrypt refusal (for example `not_recipient`), [NOT_VOICE_OFFER] or [STORE_UNREADABLE]. */
         class Fail(val code: String) : Result()
+    }
+
+    sealed class V4Result {
+        class Verified(val offer: org.json.JSONObject, val callId: String, val sessionId: String, val from: String) : V4Result()
+        class Fail(val code: String) : V4Result()
+    }
+
+    /**
+     * The locked-screen entry must use this result for V4 ringing. Both the outer EIP-191
+     * envelope and the inner offer signatures are checked before returning a caller identity.
+     */
+    fun decryptVerifiedV4Offer(app: Context, armoredCiphertext: String, localEoa: String, nowMs: Long): V4Result =
+        verifyV4(decryptVoiceOffer(app, armoredCiphertext), localEoa, nowMs)
+
+    internal fun verifyV4(result: Result, localEoa: String, nowMs: Long): V4Result {
+        if (result !is Result.Ok) return V4Result.Fail((result as Result.Fail).code)
+        val offer = runCatching { org.json.JSONObject(result.signalJson) }.getOrNull() ?: return V4Result.Fail(INVALID_V4_OFFER)
+        val sender = VoiceV4Wire.recover(result.envelopeText, result.envelopeSignMessage)
+        if (sender == null || sender != result.envelopeFrom || sender != offer.optString("from") ||
+            VoiceV4Wire.verifyOffer(offer, localEoa, nowMs) != null) return V4Result.Fail(INVALID_V4_OFFER)
+        return V4Result.Verified(offer, offer.getString("callId"), offer.getString("sessionId"), sender)
     }
 
     /** Decrypts [armoredCiphertext] with the device PGP record and returns the offer payload, or a failure code. */

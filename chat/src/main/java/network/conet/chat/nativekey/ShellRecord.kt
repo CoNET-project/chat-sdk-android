@@ -814,7 +814,7 @@ internal class DeviceFlagFiles(private val files: VaultFiles, private val report
         }
         files.write(ADDRESS, eoa.lowercase().toByteArray(Charsets.UTF_8))
         if (previous == null || !previous.equals(eoa, ignoreCase = true)) {
-            VoiceChannelKeys.clear()
+            VoiceEphemeral.clearAll()
             AccountPointerEvents.notifyChanged()
         }
     }

@@ -120,7 +120,7 @@ object NoKeyGate {
      * `not_ready` itself (never `no_key`), and it reads the vault directly, not the session.
      */
     private val PASS_THROUGH: Set<String> =
-        setOf("hello", "pause", "resume", "destroy", "nativeRecoveryOpen", "nativeAccountCreateOpen", "accountCreateRegister", "nativeMnemonicPreread", "nativeIdentityCheck", "uiLockState", "passcodeProvision", "passcodeUnlock")
+        setOf("hello", "pause", "resume", "destroy", "voiceEphemeralPrepare", "voiceEphemeralForget", "nativeRecoveryOpen", "nativeAccountCreateOpen", "accountCreateRegister", "nativeMnemonicPreread", "nativeIdentityCheck", "uiLockState", "passcodeProvision", "passcodeUnlock")
 
     /** Where a name goes before the gate is applied. The name is the only input. */
     fun route(command: String): Route = when {
@@ -299,7 +299,7 @@ object NoKeyGate {
     val PAGE_OPEN: Set<String> = setOf("nativeAccountCreateOpen", "nativeRecoveryOpen")
 
     /** Lifecycle names answer before the gate and are never decided here (25.52Y.88 A). */
-    private val LIFECYCLE: Set<String> = setOf("hello", "pause", "resume", "destroy")
+    private val LIFECYCLE: Set<String> = setOf("hello", "pause", "resume", "destroy", "voiceEphemeralForget")
 
     /**
      * 25.52Y.88: the answer for [command] while the snapshot is unknown ([state] null) or the store is storage-derived Locked. Null means the

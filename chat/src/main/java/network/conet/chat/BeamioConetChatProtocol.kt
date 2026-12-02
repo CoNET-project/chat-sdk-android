@@ -55,6 +55,9 @@ object BeamioConetChatProtocol {
         // The first-identity status event (0.2.34, decision of 2026-12-02): declared by every build, so it follows the receipt name in the production
         // list. The shared hello vector is a copy of the spec and does not list it yet; the conformance test appends it until the spec is updated.
         listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) +
+        // V4 is the eighteenth Release name. The host must still gate each call using its
+        // installed PackageManager version and its own completed V4 channel implementation.
+        listOf(VOICE_CALL_V4_CAPABILITY) +
         listOfNotNull(
             WALLET_CREDENTIAL_CAPABILITY.takeIf { BuildConfig.WALLET_CREDENTIAL_QA },
         )
@@ -72,6 +75,8 @@ object BeamioConetChatProtocol {
      * updates the vector.
      */
     const val NATIVE_KEYS_CAPABILITY = "identity.native-keys.v1"
+
+    const val VOICE_CALL_V4_CAPABILITY = "voiceCallV4"
 
     /**
      * The window-channel capability for walletCredential (spec 25.52Y.38 第 2 项 (e), 25.52Y.44). Declared only in a QA build

@@ -40,13 +40,14 @@ class ChatDaemonConformanceTest {
         // it is added here only when this build is a QA build.
         // identity.first.status.v1 (0.2.34, decision of 2026-12-02) is declared by every build. The shared vector is a copy of the spec and does not list it
         // yet (the copy is never edited here): it is appended, as native-keys was before the vector had it, until the spec and the copy are updated.
-        val expected = strings(android.getJSONArray("capabilities")) + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) +
+        val expected = strings(android.getJSONArray("capabilities")) + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) +
             (if (BuildConfig.WALLET_CREDENTIAL_QA) listOf("wallet.credential.v1") else emptyList())
         assertEquals(expected, strings(result.getJSONArray("capabilities")))
         for (cap in BeamioConetChatProtocol.CAPABILITIES) {
             // The only name outside the shared vector's top-level union is the QA-only wallet.credential.v1.
             if (cap == BeamioConetChatProtocol.WALLET_CREDENTIAL_CAPABILITY) continue
             if (cap == network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) continue
+            if (cap == BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) continue
             assertTrue("$cap is not a spec capability", cap in all)
         }
         // spec 25.52Y.45: hello.sdkVersion is this build's artifact version, not a vector literal. A suffixed QA artifact (-PchatArtifactSuffix)

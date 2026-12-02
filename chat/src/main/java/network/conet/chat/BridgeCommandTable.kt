@@ -31,7 +31,7 @@ internal object BridgeCommandTable {
         "issueGroupRoster", "issueGroupTombstone", "mailboxCommand", "nativeAccountCreateOpen",
         "nativeRecoveryOpen", "nodesResponse", "nativeMnemonicPreread", "pwaEmptySignal", "pwaWalletSync", "ownMailboxCommand", "pause", "pgpIdentityCreate", "pgpRestore",
         "accountCleanupOld", "pgpRestoreEvaluate", "pgpUpgradeRetry", "provisionIdentity", "queryNativeWake", "queryPresence", "resume", "send", "chatRouteRegister",
-        "sendGroup", "setNodes", "setRoutes", "voiceFrame", "voiceListen", "voiceUnlisten", "walletAddress",
+        "sendGroup", "setNodes", "setRoutes", "voiceEphemeralPrepare", "voiceEphemeralForget", "voiceFrame", "voiceListen", "voiceUnlisten", "walletAddress",
         "nativeIdentityCheck", "uiLockState", "passcodeProvision", "passcodeUnlock",
     )
 

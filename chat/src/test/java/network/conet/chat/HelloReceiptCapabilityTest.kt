@@ -24,7 +24,7 @@ class HelloReceiptCapabilityTest {
         val names = BeamioConetChatProtocol.CAPABILITIES
         assertEquals("identity.native-keys.v1", names[names.indexOf("receipt.delivery.v1") - 1])
         val after = names.drop(names.indexOf("receipt.delivery.v1") + 1)
-        assertTrue("only QA names may follow: $after", after.all { it == "wallet.credential.v1" || it.contains("identity.state") || it.contains("first") })
+        assertTrue("only later production or QA names may follow: $after", after.all { it == "wallet.credential.v1" || it == "voiceCallV4" || it.contains("identity.state") || it.contains("first") })
     }
 
     @Test

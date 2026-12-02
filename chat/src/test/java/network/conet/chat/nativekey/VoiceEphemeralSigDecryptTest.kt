@@ -28,7 +28,7 @@ import org.junit.Test
  * needs an encrypted vector (env-var suite).
  */
 class VoiceEphemeralSigDecryptTest {
-    private val sid = "sid-sig-decrypt-0001"
+    private val sid = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
     private fun recoverAddress(text: String, sig: String): String {
         val raw = sig.removePrefix("0x")
@@ -43,7 +43,7 @@ class VoiceEphemeralSigDecryptTest {
 
     @Test
     fun theSignatureRecoversTheTemporaryWalletAddressOfTheSid() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         val prepared = VoiceEphemeral.prepare("caller", sid, false, SecureRandom())
         val temp = prepared.getJSONObject("channel").getString("temp")
         val text = "voice_listen-text-0001"
@@ -53,41 +53,41 @@ class VoiceEphemeralSigDecryptTest {
         assertTrue(Regex("^0x[0-9a-f]{130}$").matches(sig))
         assertEquals(temp, recoverAddress(text, sig))
         VoiceEphemeral.forget(sid)
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     @Test
     fun tempSigRefusesAnUnknownSidAndBadInput() {
-        VoiceChannelKeys.clear()
-        assertEquals("unknown_sid", VoiceEphemeral.tempSig("sid-never-prepared", "text").getString("error"))
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
+        assertEquals("unknown_sid", VoiceEphemeral.tempSig("ffffffffffffffffffffffffffffffff", "text").getString("error"))
+        VoiceEphemeral.clearAll()
         VoiceEphemeral.prepare("caller", sid, false, SecureRandom())
         assertEquals("bad_request", VoiceEphemeral.tempSig(sid, "").getString("error"))
         assertEquals("bad_request", VoiceEphemeral.tempSig(null, "text").getString("error"))
         VoiceEphemeral.forget(sid)
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     @Test
     fun tempSigAfterForgetIsUnknownSid() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         VoiceEphemeral.prepare("caller", sid, false, SecureRandom())
         VoiceEphemeral.forget(sid)
         assertEquals("unknown_sid", VoiceEphemeral.tempSig(sid, "text").getString("error"))
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     @Test
     fun decryptInnerRefusesAnUnknownSidAndGarbage() {
-        VoiceChannelKeys.clear()
-        assertEquals("unknown_sid", VoiceEphemeral.decryptInner("sid-never-prepared", "-----BEGIN PGP MESSAGE-----").getString("error"))
+        VoiceEphemeral.clearAll()
+        assertEquals("unknown_sid", VoiceEphemeral.decryptInner("ffffffffffffffffffffffffffffffff", "-----BEGIN PGP MESSAGE-----").getString("error"))
         VoiceEphemeral.prepare("callee", sid, true, SecureRandom())
         // A non-PGP text, and a PGP-shaped text that is not a message for this key, both give decrypt_failed.
         assertEquals("decrypt_failed", VoiceEphemeral.decryptInner(sid, "not an armor").getString("error"))
         assertEquals("decrypt_failed", VoiceEphemeral.decryptInner(sid, "-----BEGIN PGP MESSAGE-----\nAAAA\n-----END PGP MESSAGE-----").getString("error"))
         assertEquals("bad_request", VoiceEphemeral.decryptInner(sid, "").getString("error"))
         VoiceEphemeral.forget(sid)
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     /** Encrypts [plain] to the public armor of a temporary PGP key (the same key the SDK holds for the sid), as an ASCII-armored message. */
@@ -111,7 +111,7 @@ class VoiceEphemeralSigDecryptTest {
     /** The positive path: a message encrypted to the sid's temporary PGP key decrypts to its plaintext; a message to another sid's key is decrypt_failed. */
     @Test
     fun decryptInnerReturnsThePlaintextOfAMessageToTheSidsTemporaryKey() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         val prepared = VoiceEphemeral.prepare("callee", sid, true, SecureRandom())
         val publicArmor = prepared.getJSONObject("channel").getString("tempPgpArmor")
         val inner = "inner-plaintext-0001"
@@ -120,29 +120,29 @@ class VoiceEphemeralSigDecryptTest {
         assertTrue(ok.getBoolean("ok"))
         assertEquals(inner, ok.getString("plaintext"))
 
-        val otherSid = "sid-other-decrypt-0002"
+        val otherSid = "99999999999999999999999999999999"
         val other = VoiceEphemeral.prepare("callee", otherSid, true, SecureRandom())
         val otherArmor = other.getJSONObject("channel").getString("tempPgpArmor")
         assertEquals("decrypt_failed", VoiceEphemeral.decryptInner(sid, encryptTo(otherArmor, inner)).getString("error"))
         VoiceEphemeral.forget(sid)
         VoiceEphemeral.forget(otherSid)
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     @Test
     fun decryptInnerAfterForgetIsUnknownSid() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         VoiceEphemeral.prepare("callee", sid, true, SecureRandom())
         VoiceEphemeral.forget(sid)
         assertFalse(VoiceEphemeral.holdsPgpFor(sid))
         assertEquals("unknown_sid", VoiceEphemeral.decryptInner(sid, "-----BEGIN PGP MESSAGE-----").getString("error"))
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     /** v155 §175.4: text is non-empty, valid UTF-8 and at most 4096 bytes; the grammar is the shell's, not checked here. */
     @Test
     fun tempSigTextBoundsAreTheUtf8ByteLimit() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         VoiceEphemeral.prepare("caller", sid, false, SecureRandom())
         assertTrue("4096 bytes is accepted", VoiceEphemeral.tempSig(sid, "a".repeat(4096)).getBoolean("ok"))
         assertEquals("4097 bytes is refused", "bad_request", VoiceEphemeral.tempSig(sid, "a".repeat(4097)).getString("error"))
@@ -151,6 +151,6 @@ class VoiceEphemeralSigDecryptTest {
         assertEquals("bad_request", VoiceEphemeral.tempSig(sid, "\u4e2d".repeat(1366)).getString("error"))
         assertEquals("an unpaired surrogate is not valid UTF-8", "bad_request", VoiceEphemeral.tempSig(sid, "x\uD800y").getString("error"))
         VoiceEphemeral.forget(sid)
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 }

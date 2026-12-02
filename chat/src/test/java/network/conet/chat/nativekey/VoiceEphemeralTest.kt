@@ -13,11 +13,11 @@ import org.junit.Test
  * forget removes it and is idempotent; bad input and generation failures give the stated codes. The phrase and the main wallet are not inputs.
  */
 class VoiceEphemeralTest {
-    private val sid = "sid-ephemeral-0001"
+    private val sid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
     @Test
     fun prepareWithoutPgpReturnsPublicFieldsOnlyAndHoldsTheKeyBySid() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         val r = VoiceEphemeral.prepare("caller", sid, false, SecureRandom())
         assertTrue(r.getBoolean("ok"))
         val c = r.getJSONObject("channel")
@@ -27,14 +27,15 @@ class VoiceEphemeralTest {
         assertTrue(Regex("^[A-Za-z0-9+/]{43}=$").matches(c.getString("key")))
         assertTrue(Regex("^[A-Za-z0-9+/]{43}=$").matches(c.getString("wk")))
         assertEquals(32, java.util.Base64.getDecoder().decode(c.getString("key")).size)
-        assertFalse("no PGP fields without needPgp", c.has("tempPgpArmor") || c.has("tempPgpFpr"))
+        assertEquals("", c.getString("tempPgpFpr"))
+        assertFalse("no PGP armor without needPgp", c.has("tempPgpArmor"))
         assertTrue("the temporary wallet key is held", VoiceChannelKeys.lookup(sid) != null)
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     @Test
     fun prepareWithPgpReturnsThePublicArmorAndKeepsThePrivateInside() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         val r = VoiceEphemeral.prepare("callee", sid, true, SecureRandom())
         val c = r.getJSONObject("channel")
         assertTrue(c.getString("tempPgpArmor").contains("BEGIN PGP PUBLIC KEY"))
@@ -42,18 +43,18 @@ class VoiceEphemeralTest {
         assertTrue(c.getString("tempPgpFpr").isNotEmpty())
         assertTrue(VoiceEphemeral.holdsPgpFor(sid))
         VoiceEphemeral.forget(sid)
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
     }
 
     @Test
     fun twoPreparesGiveIndependentTemporaryAddresses() {
-        VoiceChannelKeys.clear()
-        val a = VoiceEphemeral.prepare("caller", "sid-indep-0001", false, SecureRandom()).getJSONObject("channel").getString("temp")
-        val b = VoiceEphemeral.prepare("caller", "sid-indep-0002", false, SecureRandom()).getJSONObject("channel").getString("temp")
+        VoiceEphemeral.clearAll()
+        val a = VoiceEphemeral.prepare("caller", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", false, SecureRandom()).getJSONObject("channel").getString("temp")
+        val b = VoiceEphemeral.prepare("caller", "cccccccccccccccccccccccccccccccc", false, SecureRandom()).getJSONObject("channel").getString("temp")
         assertNotEquals(a, b)
-        VoiceEphemeral.forget("sid-indep-0001")
-        VoiceEphemeral.forget("sid-indep-0002")
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.forget("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        VoiceEphemeral.forget("cccccccccccccccccccccccccccccccc")
+        VoiceEphemeral.clearAll()
     }
 
     @Test
@@ -66,7 +67,7 @@ class VoiceEphemeralTest {
 
     @Test
     fun aGenerationFailureIsKeygenFailedAndNothingIsHeld() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         val r = VoiceEphemeral.prepare("caller", sid, true, SecureRandom()) { _, _ -> throw IllegalStateException("injected") }
         assertEquals("keygen_failed", r.getString("error"))
         assertNull(VoiceChannelKeys.lookup(sid))
@@ -75,12 +76,12 @@ class VoiceEphemeralTest {
 
     @Test
     fun forgetRemovesTheMaterialAndIsIdempotent() {
-        VoiceChannelKeys.clear()
+        VoiceEphemeral.clearAll()
         VoiceEphemeral.prepare("caller", sid, true, SecureRandom())
         assertTrue(VoiceEphemeral.forget(sid).getBoolean("ok"))
         assertNull(VoiceChannelKeys.lookup(sid))
         assertFalse(VoiceEphemeral.holdsPgpFor(sid))
         assertTrue("forget again is ok", VoiceEphemeral.forget(sid).getBoolean("ok"))
-        assertTrue("forget of an unknown sid is ok", VoiceEphemeral.forget("sid-unknown-0001").getBoolean("ok"))
+        assertTrue("forget of an unknown sid is ok", VoiceEphemeral.forget("dddddddddddddddddddddddddddddddd").getBoolean("ok"))
     }
 }

@@ -271,7 +271,7 @@ object BeamioConetChatModule {
     internal val REPLY_ONLY_COMMANDS: Set<String> = setOf(
         "pwaWalletSync", "nativeMnemonicPreread", "pwaEmptySignal",
         "passcodeProvision", "passcodeUnlock", "passcodeChange", "passcodeDisable", "nativeRepairProvide", "passcodeStatus",
-        "shellRecordRead", "shellRecordWrite",
+        "shellRecordRead", "shellRecordWrite", "voiceEphemeralPrepare", "voiceEphemeralForget",
     )
 
     /** The commands whose Keystore time is logged per call ([VaultPerf]). Names only. */
@@ -693,6 +693,8 @@ object BeamioConetChatModule {
                 currentSession()?.let { body.put("routerArmoredPublicKey", it.ownRouteArmoredPublicKey) }
                 handleMailboxCommand(body)
             }
+            "voiceEphemeralPrepare" -> handleVoiceEphemeral(body, prepare = true)
+            "voiceEphemeralForget" -> handleVoiceEphemeral(body, prepare = false)
             "voiceFrame" -> handleVoiceFrame(body)
             "voiceListen" -> handleVoiceListen(body)
             "voiceUnlisten" -> handleVoiceUnlisten(body)
@@ -811,6 +813,10 @@ object BeamioConetChatModule {
         val attach = running != null && idEoa.isNotEmpty() && running.eoa == idEoa && listen.isActive()
         val s = if (attach) running!! else Session()
         if (!attach) {
+            if (running != null && running.eoa != idEoa) {
+                network.conet.chat.nativekey.VoiceEphemeral.clearAll()
+                VoiceV4CallStage.clear()
+            }
             // The native unlock persists across a UI lock and a hot restore (supplement 2026-11-20). Only a different account clears it.
             val nativeEoa = NativeSessionState.readyEoa()
             if (nativeEoa != null && idEoa.isNotEmpty() && nativeEoa != idEoa.lowercase()) NativeSessionState.reset()
@@ -3103,25 +3109,37 @@ object BeamioConetChatModule {
      * Shell call API (not a bridge command, 2026-11-21): forgets the temporary channel key of [sid] when a call ends. The shell calls it once for
      * each channel sid it holds when its ActiveCall ends. Idempotent; a sid with no key is a no-op. Long-term keys are not touched.
      */
-    fun forgetVoiceChannel(sid: String) = network.conet.chat.nativekey.VoiceChannelKeys.forget(sid)
+    fun forgetVoiceChannel(sid: String) {
+        if (!network.conet.chat.nativekey.VoiceEphemeral.isAccountBoundSid(sid))
+            network.conet.chat.nativekey.VoiceChannelKeys.forget(sid)
+    }
 
     /**
      * Shell call API (v105 §112.3, 2026-11-21): prepares this call's temporary wallet and channel keys (CSPRNG, never derived). Returns
      * `{ok:true, channel:{...}}` or `{ok:false, error}` with not_ready, keygen_failed or bad_request. Private material never leaves the native layer.
      */
     fun voiceEphemeralPrepare(role: String, sid: String, needPgp: Boolean): JSONObject {
-        if (appContext == null) return JSONObject().put("ok", false).put("error", network.conet.chat.nativekey.VoiceEphemeral.NOT_READY)
-        return network.conet.chat.nativekey.VoiceEphemeral.prepare(role, sid, needPgp)
+        val owner = currentSession()?.eoa?.takeIf { it.isNotBlank() } ?: NativeSessionState.readyEoa()
+        if (appContext == null || owner == null || NativeSessionState.readyEoa() != owner)
+            return JSONObject().put("ok", false).put("error", network.conet.chat.nativekey.VoiceEphemeral.NOT_READY)
+        return network.conet.chat.nativekey.VoiceEphemeral.prepareForAccount(owner, role, sid, needPgp)
     }
 
     /** Shell call API (v105 §112.4): forgets the temporary material of [sid] at call end. Idempotent: `{ok:true}`. */
-    fun voiceEphemeralForget(sid: String): JSONObject = network.conet.chat.nativekey.VoiceEphemeral.forget(sid)
+    fun voiceEphemeralForget(sid: String): JSONObject =
+        network.conet.chat.nativekey.VoiceEphemeral.forgetForAccount(
+            currentSession()?.eoa?.takeIf { it.isNotBlank() } ?: NativeSessionState.readyEoa(), sid,
+        )
 
     /** Native call (v113 §132, not a bridge command): the temporary wallet signature over [text] for [sid]. */
     fun voiceEphemeralTempSig(sid: String, text: String): JSONObject = network.conet.chat.nativekey.VoiceEphemeral.tempSig(sid, text)
 
     /** Native call (v113 §132, not a bridge command): decrypts the inner armor [armor] with the temporary PGP key of [sid]. */
     fun voiceEphemeralDecryptInner(sid: String, armor: String): JSONObject = network.conet.chat.nativekey.VoiceEphemeral.decryptInner(sid, armor)
+
+    /** Host lifecycle hooks: chat controls stop applying once CVC2 channels are active. */
+    fun voiceV4MarkActive(callId: String, sessionId: String) = VoiceV4CallStage.markActive(callId, sessionId)
+    fun voiceV4MarkEnded(callId: String, sessionId: String) = VoiceV4CallStage.markEnded(callId, sessionId)
 
     // ---- native calls. nativeIdentityCheck and uiLockState are also bridge commands (table-T v3, v42 §46, v43 §47). The bridge handler of
     // nativeIdentityCheck answers through NativeIdentityCheck.answer, as the public function does; the bridge handler also refuses extra fields.
@@ -3227,6 +3245,10 @@ object BeamioConetChatModule {
             return
         }
         val payload = body.optString("payload", "")
+        VoiceV4OutgoingGuard.check(payload, s.eoa, to.optString("eoaAddress", ""), System.currentTimeMillis())?.let {
+            fail(it)
+            return
+        }
         val sendId = body.optString("sendId", "").ifBlank { UUID.randomUUID().toString() }
         val noPush = body.optBoolean("beamioNoPush", false)
         val userPgp = to.optString("userPublicKeyArmored", "").trim()
@@ -3750,24 +3772,30 @@ object BeamioConetChatModule {
 
     // ---- mailbox commands / voice ----------------------------------------------------
 
+    private fun handleVoiceEphemeral(body: JSONObject, prepare: Boolean) {
+        val owner = currentSession()?.eoa?.takeIf { it.isNotBlank() } ?: NativeSessionState.readyEoa()
+        val readyOwner = owner?.takeIf { NativeSessionState.readyEoa() == it }
+        val result = network.conet.chat.nativekey.VoiceEphemeralBridge.execute(body, readyOwner, prepare)
+        if (result.optBoolean("ok")) ack(echoId(body), true, result = result)
+        else ack(echoId(body), false, error = result.optString("error", "bad_request"))
+    }
+
     private fun handleMailboxCommand(body: JSONObject) {
         val reqId = echoId(body)
+        // Refuse before the session or router checks; invalid voice requests never reach a network path.
+        val command = body.optJSONObject("command")
+        if (command != null && !VoiceV4MailboxGuard.isAllowed(command)) {
+            ack(reqId, false, error = "not_supported")
+            return
+        }
         val s = currentSession()
         if (s == null) {
             ack(reqId, false, error = "not_ready")
             return
         }
         val routeKey = body.optString("routerArmoredPublicKey", "")
-        val command = body.optJSONObject("command")
         if (command == null || !routeKey.contains("BEGIN PGP PUBLIC KEY")) {
             ack(reqId, false, error = "bad_mailbox_command")
-            return
-        }
-        // Voice commands never carry a wallet or wallet signature.
-        if (command.optString("command", "").startsWith("voice_")) {
-            postOpaqueVoiceCommand(s, routeKey, command) { ok ->
-                ack(reqId, true, result = JSONObject().put("ok", ok))
-            }
             return
         }
         postSignedMailboxCommand(s, routeKey, command) { ok, _ ->
@@ -3790,89 +3818,8 @@ object BeamioConetChatModule {
     }
 
     private fun handleVoiceFrame(body: JSONObject) {
-        val reqId = echoId(body)
-        val s = currentSession()
-        if (s == null) {
-            ack(reqId, false, error = "not_ready")
-            return
-        }
-        val routeKey = body.optString("routerArmoredPublicKey", "")
-        val frame = body.optJSONObject("frame")
-        if (frame == null || !routeKey.contains("BEGIN PGP PUBLIC KEY")) {
-            ack(reqId, false, error = "bad_voice_frame")
-            return
-        }
-        val command = opaqueVoiceUplinkCommand(frame)
-        if (command == null) {
-            ack(reqId, false, error = "bad_voice_frame")
-            return
-        }
-        postOpaqueVoiceCommand(s, routeKey, command) { ok ->
-            ack(reqId, true, result = JSONObject().put("sent", ok))
-        }
-    }
-
-    /**
-     * Rebuild a PWA voice frame as the route command the peer's mailbox reads.
-     *
-     * Allow-list only: the PWA frame carries `to` (the peer wallet), and the relay
-     * routes by session id alone (CoNET Chat protocol rules 18–21). Same shape as
-     * the native shells and the PWA worker SDK send.
-     */
-    internal fun opaqueVoiceUplinkCommand(frame: JSONObject): JSONObject? {
-        val callId = frame.optString("callId", "").trim()
-        val sessionId = frame.optString("sessionId", "").trim()
-        val targetSessionId = frame.optString("targetSessionId", "").trim()
-        val payload = frame.optString("payload", "")
-        val seq = frame.optLong("seq", -1L)
-        if (callId.isEmpty() || sessionId.isEmpty() || targetSessionId.isEmpty() || payload.isEmpty() || seq < 0) {
-            return null
-        }
-        val nowSec = System.currentTimeMillis() / 1000L
-        val command = JSONObject()
-            .put("command", "voice_uplink")
-            .put("type", "voice_frame_v1")
-            .put("callId", callId)
-            .put("sessionId", sessionId)
-            .put("targetSessionId", targetSessionId)
-            .put("direction", frame.optString("direction", "").ifBlank { "uplink" })
-            .put("seq", seq)
-            .put("frameTimestamp", frame.opt("frameTimestamp") ?: frame.opt("timestamp") ?: nowSec)
-            .put("payload", payload)
-            .put("timestamp", nowSec)
-        for (key in listOf("mediaKind", "frameId", "chunkIndex", "chunkCount")) {
-            if (frame.has(key)) command.put(key, frame.get(key))
-        }
-        return command
-    }
-
-    /**
-     * Voice route command: unsigned, no wallet. A wallet signature would let the
-     * mailbox recover the sender's wallet, and the node does not ask for one
-     * (sessionId is the capability). JSON → base64 → route PGP → entry ≠ B.
-     */
-    private fun postOpaqueVoiceCommand(
-        s: Session,
-        routerArmoredPublicKey: String,
-        command: JSONObject,
-        completion: (ok: Boolean) -> Unit,
-    ) {
-        val ctx = appContext
-        if (ctx == null) {
-            completion(false)
-            return
-        }
-        val cmd = JSONObject(command.toString())
-        for (key in listOf("walletAddress", "billingWallet", "from", "to")) cmd.remove(key)
-        if (!cmd.has("timestamp")) cmd.put("timestamp", System.currentTimeMillis() / 1000)
-        BeamioOpenPgpHost.shared(ctx).encryptUtf8JsonBase64(cmd.toString(), routerArmoredPublicKey) { enc ->
-            val armor = enc.getOrNull()
-            if (armor == null || !armor.contains("BEGIN PGP MESSAGE")) {
-                completion(false)
-                return@encryptUtf8JsonBase64
-            }
-            io.execute { completion(postToEntries(ctx, armor, routerArmoredPublicKey, s)) }
-        }
+        // V1 frames expose metadata outside CVC2 and cannot be used after the V4 hard switch.
+        ack(echoId(body), false, error = "not_supported")
     }
 
     // ---- listen lifecycle -------------------------------------------------------------
@@ -4038,6 +3985,8 @@ object BeamioConetChatModule {
      * dropped, and voiceSessions are cleared. A UI lock never calls this.
      */
     private fun endPageSession() {
+        network.conet.chat.nativekey.VoiceEphemeral.clearAll()
+        VoiceV4CallStage.clear()
         synchronized(lock) {
             session?.destroyed = true
             session?.clearReceiptState()
@@ -4079,13 +4028,38 @@ object BeamioConetChatModule {
                 )
                 return@verifyEnvelope
             }
+            val voiceSignal = BeamioConetChatCallSignal.classify(plaintext)
+            if (voiceSignal != null) {
+                val parsed = voiceSignal.signalJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+                val valid = when (voiceSignal.kind) {
+                    "offer" -> parsed != null && parsed.opt("from") == from &&
+                        VoiceV4Wire.verifyOffer(parsed, s.eoa, System.currentTimeMillis()) == null
+                    "reject", "end", "timeout", "ringing" -> parsed != null &&
+                        VoiceV4CallStage.isPreconnect(voiceSignal.callId, voiceSignal.sessionId) &&
+                        VoiceV4PreconnectGuard.valid(parsed, from, s.eoa, System.currentTimeMillis())
+                    // The caller must use the retained offer and verifyAccept before connecting.
+                    "accept" -> parsed != null && parsed.opt("from") == from &&
+                        VoiceV4Wire.acceptShape(parsed, s.eoa, System.currentTimeMillis())
+                    else -> false
+                }
+                if (!valid) return@verifyEnvelope
+            }
             // Call control reaches the shell only through the gate: envelope signer == envelope from == inner from, a control kind, not a replay.
             when (val v = CallControlGate.admit(plaintext, from, armorHash, controlReplays)) {
-                is CallControlGate.Verdict.Deliver -> main.post {
-                    try {
-                        callControlObserver?.invoke(v.type, v.callId, v.sessionId, v.from)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "call control observer failed: ${e.message}")
+                is CallControlGate.Verdict.Deliver -> {
+                    val signal = BeamioConetChatCallSignal.classify(plaintext)
+                    // An accept requires the retained offer and four pay signatures; the page/host
+                    // verifies it with VoiceV4Wire.verifyAccept before changing call state.
+                    val approved = v.type != "voice_call_accept_v1" && signal?.signalJson?.let {
+                        runCatching { VoiceV4PreconnectGuard.valid(JSONObject(it), v.from, s.eoa, System.currentTimeMillis()) }
+                            .getOrDefault(false)
+                    } == true
+                    if (approved) main.post {
+                        try {
+                            callControlObserver?.invoke(v.type, v.callId, v.sessionId, v.from)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "call control observer failed: ${e.message}")
+                        }
                     }
                 }
                 is CallControlGate.Verdict.Drop -> Log.i(TAG, "call control not delivered: ${v.reason}")

@@ -311,7 +311,7 @@ class PgpMigrationTest {
         assertTrue(text.contains("workspace: String = PgpMigrationPolicy.WORKSPACE,\n        source: LegacyPgpSource? = null,"))
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText()
         assertFalse("the bridge never passes a checkpoint", module.contains("checkpoint"))
-        assertFalse("the bridge never names a stage", module.contains("Stage."))
+        assertFalse("the bridge never names a migration stage", Regex("\\bStage\\.[A-Z_]+").containsMatchIn(module))
         assertFalse("the bridge never passes a page source", module.contains("LegacyPgpSource"))
     }
 

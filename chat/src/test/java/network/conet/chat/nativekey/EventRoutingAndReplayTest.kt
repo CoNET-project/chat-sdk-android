@@ -346,7 +346,7 @@ class EventRoutingAndReplayTest {
 
     @Test
     fun everyReplyOnlyCommandThatThrowsAnswersNotReadyOnItsOwnEmitAndTheChatEmitGetsNothing() {
-        assertEquals("the eleven page sync commands", 11, replyOnlyNames.size)
+        assertEquals("the thirteen page sync commands", 13, replyOnlyNames.size)
         for ((i, name) in replyOnlyNames.withIndex()) {
             val r = EventRouter()
             val chat = Sink(); val own = Sink()

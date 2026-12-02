@@ -143,9 +143,10 @@ class BridgeCommandTableTest {
         // 25.52Y.95 第 1 条: accountCleanupOld (T1 13, total 68) is the 56th registered name (Y.100 第 5 项).
         // r2.3 41(1): nativeImportOpen was removed from the bridge; r2.4.2 42 adds pwaWalletSync, nativeMnemonicPreread (r2.4.3). 57 names.
         // 58 registered names before the two new commands; 60 with nativeIdentityCheck and uiLockState (both in table-T v3).
-        assertEquals(62, exact.size)
+        assertEquals(64, exact.size)
         // r2.5.1: table-T is re-pinned (69 names, pwaWalletSync and nativeMnemonicPreread included); no exception.
-        val outside = (exact + BridgeCommandTable.CHAT_CHANNEL_SHELL_RECORD).filter { it !in t }
+        val v4BridgeNames = setOf("voiceEphemeralPrepare", "voiceEphemeralForget")
+        val outside = (exact + BridgeCommandTable.CHAT_CHANNEL_SHELL_RECORD).filter { it !in t && it !in v4BridgeNames }
         assertTrue("registered names outside table-T: $outside", outside.isEmpty())
         assertTrue("T1 names are in table-T", t.containsAll(setOf("identityPublic", "historyDeleteMessage", "historyDeleteConversation", "pgpIdentityCreate", "pgpRestore", "pgpRestoreEvaluate", "pgpMigrate")))
         assertFalse("pgpSign is not in table-T (25.52BP.1)", "pgpSign" in t)
