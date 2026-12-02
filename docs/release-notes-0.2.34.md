@@ -21,7 +21,9 @@ are of 2026-12-02.
 3. A trusted absence generates a PGP key only when no existing private-key source needs preservation. The pending key, route and submission intent
    are read back before POST. A readable pending key with missing metadata is reused after reconciliation; a usable legacy key with an explicit
    matching account owner is registered as the original key. Neither is deleted to make a new key.
-   A K-only account with a trusted absence retains its private key and retries; its registration policy requires a separate decision.
+   A K-only account with a trusted absence imports its original private key into pending only after its account owner, public ring, private ring and
+   local challenge signature are verified. An uncertain read or signature retries without POST; a definitively invalid K is retained in the
+   encrypted store before normal first generation. The same valid-key import path applies to an owned legacy copy.
 4. A registration is recovered from K, the legacy store, a readable pending key or the chain backup. Every candidate is checked against the registered
    account, fingerprint and subkey, then signs a fresh challenge. A temporary read, sign or verification fault keeps recovery undecided.
 5. Rotation requires every source to be ruled out and is bound to the old registered identity and backup digest. Old rotation metadata grants no
@@ -48,6 +50,8 @@ are of 2026-12-02.
 - An existing account with no pending artifact is reconciled from the public identity snapshot in the full mode too, so it does not decrypt on every start.
 - An ambiguous POST is reconciled on the same pending key and route before a later retry. This local reread does not provide an atomic cross-device
   compare-and-set; another device can still change the registration after the last check.
+- If the final chain read before POST finds a different registration, the pending private key remains and recovery takes over. A cold restart after
+  an interrupted import resumes the same key from the durable pending record.
 
 ## Unchanged in 0.2.34
 

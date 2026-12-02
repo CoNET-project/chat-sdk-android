@@ -242,6 +242,9 @@ class BridgeKeyAuditTest {
             ),
             "AccountPgpK.kt" to listOf(
                 // K (25.52Y.1): the SDK account PGP item is written to the encrypted SDK store, with its private armor, and never over the bridge.
+                // First identity validates the private armor locally, then the replacement is read back from the same encrypted store.
+                "val armor = item.optString(\"privateKeyArmor\")",
+                "read(eoa, workspace)?.let { it.optString(\"keyId\") == keyId && it.optString(\"privateKeyArmor\") == privateArmor } == true",
                 ".put(\"privateKeyArmor\", privateArmor)",
                 "NativePgp.parseSecret(old.optString(\"privateKeyArmor\")) == null) return false",
                 "current.optString(\"privateKeyArmor\") == privateArmor",

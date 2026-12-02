@@ -15,8 +15,9 @@ internal class FiWorld(val account: String = "0x" + "ab".repeat(20)) {
     val route = "ABCDEF0123456789"
     val files = NativeTestFiles()
     val wrap = NativeTestWrap()
-    val dev = PgpRestoreDevice("d", account, wrap, files)
-    val k = AccountPgpK(MemoryAccountPgpKBackend())
+    var dev = PgpRestoreDevice("d", account, wrap, files)
+    val kBackend = MemoryAccountPgpKBackend()
+    var k = AccountPgpK(kBackend)
 
     /** The clock, in milliseconds. A test moves it forward to cross the silence bound. */
     var now = 1_700_000_000_000L
@@ -24,6 +25,7 @@ internal class FiWorld(val account: String = "0x" + "ab".repeat(20)) {
     /** What the registered-key read answers (the S1 read). */
     var keyRead: RegisteredKeyRead = RegisteredKeyRead.Absent
     var legacy: Boolean? = false
+    var trustedLegacy: String? = null
     var routeId: String? = route
     var routeUnreadable = false
 
@@ -56,6 +58,7 @@ internal class FiWorld(val account: String = "0x" + "ab".repeat(20)) {
         readKey = { keyRead },
         readIdentity = { identity() },
         legacyKeyPresent = { legacy },
+        legacyArmor = { trustedLegacy },
         generate = {
             if (failOnGenerate) throw AssertionError("a key was generated")
             generated++

@@ -88,6 +88,7 @@ internal object KpgpUpgrade {
             }
             pick
         }
+        val legacySnapshot by lazy { BeamioChatPgpStore.legacyCopy(app) }
         val coordinator = FirstIdentityCoordinator(
             eoa = eoa,
             dev = dev,
@@ -96,27 +97,22 @@ internal object KpgpUpgrade {
             readIdentity = { ProductionIdentityRead.read(eoa) },
             legacyKeyPresent = {
                 try {
-                    when (LegacyArmorRestore.candidate(eoa, BeamioChatPgpStore.legacyCopy(app))) {
-                        is LegacyArmorRestore.Candidate.Present -> true
+                    when (LegacyArmorRestore.candidate(eoa, legacySnapshot)) {
+                        is LegacyArmorRestore.Candidate.Present ->
+                            legacySnapshot?.eoa?.takeIf { it.isNotEmpty() }?.equals(eoa, ignoreCase = true)
                         is LegacyArmorRestore.Candidate.None, is LegacyArmorRestore.Candidate.ForeignAccount -> false
-                        is LegacyArmorRestore.Candidate.UnknownFormat -> null
+                        is LegacyArmorRestore.Candidate.UnknownFormat ->
+                            legacySnapshot?.eoa?.takeIf { it.isNotEmpty() }?.equals(eoa, ignoreCase = true)
                     }
                 } catch (_: Exception) {
                     null
                 }
             },
             legacyArmor = {
-                val copy = BeamioChatPgpStore.legacyCopy(app)
-                if (copy == null || !copy.eoa.equals(eoa, ignoreCase = true)) null else {
-                    val secret = NativePgp.parseSecret(copy.privateArmor)
-                    val challenge = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                    try {
-                        if (secret != null && NativePgpBackup.subkeyKeyId(secret) != null &&
-                            NativePgp.signDocument(secret, "", "beamio.pgp.legacy.probe.v1\n", challenge,
-                                NativePgp.SIG_CANONICAL_TEXT).ok) copy.privateArmor else null
-                    } finally { challenge.fill(0) }
-                }
+                val copy = legacySnapshot
+                if (copy == null || !copy.eoa.equals(eoa, ignoreCase = true)) null else copy.privateArmor
             },
+            legacyPublicArmor = { legacySnapshot?.publicArmor },
             // One route for the whole run: the stored roster in random order, the first node that AddressPGP and GuardianNodesInfoV6 both record
             // (the PWA's pickRecordedMailbox rule); a failed read picks nothing. Memoized, so the decision and the submission use the same node.
             chooseRoute = routeOnce,

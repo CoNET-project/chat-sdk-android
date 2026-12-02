@@ -85,6 +85,7 @@ internal class FirstIdentityCoordinator(
     private val legacyKeyPresent: () -> Boolean?,
     /** A usable legacy private key with an explicit matching account owner. Null leaves an ambiguous legacy source untouched. */
     private val legacyArmor: () -> String? = { null },
+    private val legacyPublicArmor: () -> String? = { null },
     private val generate: () -> NativePgpKeyGen.Generated = { NativePgpKeyGen.generate(eoa, SecureRandom()) },
     /** The mailbox node the SDK picks (read-only precheck done), memoized by the caller so one run uses one route. */
     private val chooseRoute: () -> RouteChoice,
@@ -228,12 +229,23 @@ internal class FirstIdentityCoordinator(
             if (permit != current || !recheckRecovery()) return Result.Recovery("recovery_recheck")
         }
         notUnlocked()?.let { return it }
-        if (kOnly) return Result.RetryLater("k_only_unregistered")
+        val trustedK = if (kOnly && !rotating) when (val candidate = k.candidateForFirstIdentity(account, PgpMigrationPolicy.WORKSPACE)) {
+            is AccountPgpK.ImportCandidate.Valid -> candidate.armor
+            is AccountPgpK.ImportCandidate.InvalidRetained -> null // keep the original encrypted item and its retained copy.
+            is AccountPgpK.ImportCandidate.Unknown -> return Result.RetryLater("k_import_unconfirmed")
+        } else null
         val trustedLegacy = if (!rotating) {
             // A key an older build left in the SDK store is not replaced by a generated one (local PGP, unknown, or present: no generation).
             when (legacyKeyPresent()) {
                 null -> return Result.RetryLater("legacy_unreadable")
-                true -> legacyArmor() ?: return Result.RetryLater("legacy_key_present")
+                true -> {
+                    val armor = legacyArmor() ?: return Result.RetryLater("legacy_key_present")
+                    when (LocalPgpImportCheck.check(armor, legacyPublicArmor())) {
+                        is LocalPgpImportCheck.Result.Valid -> armor
+                        is LocalPgpImportCheck.Result.Invalid -> null // the original encrypted legacy copy remains in its store.
+                        is LocalPgpImportCheck.Result.Unknown -> return Result.RetryLater("legacy_key_unconfirmed")
+                    }
+                }
                 false -> null
             }
         } else null
@@ -254,8 +266,8 @@ internal class FirstIdentityCoordinator(
 
         // ---- S2: generate (only here) --------------------------------------------------------------------------------------------------------
         notUnlocked()?.let { return it }
-        val armor = trustedLegacy ?: generate().privateArmor
-        if (trustedLegacy == null) log("generate approval=$FIRST_IDENTITY_APPROVAL" + if (rotating) " rotate" else "")
+        val armor = trustedK ?: trustedLegacy ?: generate().privateArmor
+        if (trustedK == null && trustedLegacy == null) log("generate approval=$FIRST_IDENTITY_APPROVAL" + if (rotating) " rotate" else "")
         val put = dev.pending.put(account, armor, "")
         if (put != NativePgpVault.Put.OK) return Result.RetryLater("pending_put_" + put.code)
         val identity = pendingIdentity() ?: return Result.RetryLater("pending_unreadable")
@@ -540,13 +552,17 @@ internal class FirstIdentityCoordinator(
         if (meta.routeKeyId != null && !confirmedRoute.equals(meta.routeKeyId, ignoreCase = true))
             return Result.RetryLater("route_unconfirmed")
         FirstIdentityRegistered.record(account, confirmedRoute)
-        val existing = try { k.read(account, PgpMigrationPolicy.WORKSPACE) } catch (_: Exception) { return Result.RetryLater("k_unreadable") }
+        val existing = try { k.read(account, PgpMigrationPolicy.WORKSPACE) } catch (_: Exception) { null }
         val mirrorOk = try {
-            if (existing == null) k.writeIfAbsent(account, PgpMigrationPolicy.WORKSPACE, identity.subkeyKeyId, publicArmor, armor, nowMs() / 1000L) == AccountPgpKWrite.WRITTEN
+            if (existing == null && !k.existsFor(account, PgpMigrationPolicy.WORKSPACE))
+                k.writeIfAbsent(account, PgpMigrationPolicy.WORKSPACE, identity.subkeyKeyId, publicArmor, armor, nowMs() / 1000L) == AccountPgpKWrite.WRITTEN
+            else if (existing == null)
+                k.replaceRetainingInvalid(account, PgpMigrationPolicy.WORKSPACE, identity.subkeyKeyId, publicArmor, armor, nowMs() / 1000L)
             else if (existing.optString("keyId").equals(identity.subkeyKeyId, ignoreCase = true) &&
                 existing.optString("publicKeyArmor") == publicArmor && existing.optString("privateKeyArmor") == armor) true
             else k.replaceRetainingOld(account, PgpMigrationPolicy.WORKSPACE, existing.optString("keyId"), identity.subkeyKeyId,
-                publicArmor, armor, nowMs() / 1000L)
+                publicArmor, armor, nowMs() / 1000L) ||
+                k.replaceRetainingInvalid(account, PgpMigrationPolicy.WORKSPACE, identity.subkeyKeyId, publicArmor, armor, nowMs() / 1000L)
         } catch (_: Exception) { false }
         if (!mirrorOk) return Result.RetryLater("k_mirror_failed")
         val back = try { k.read(account, PgpMigrationPolicy.WORKSPACE) } catch (_: Exception) { null }

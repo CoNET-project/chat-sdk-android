@@ -41,6 +41,57 @@ internal enum class AccountPgpKWrite {
  */
 internal class AccountPgpK(private val backend: AccountPgpKBackend) {
 
+    sealed class ImportCandidate {
+        class Valid(val armor: String) : ImportCandidate()
+        object InvalidRetained : ImportCandidate()
+        object Unknown : ImportCandidate()
+    }
+
+    /** Read the original encrypted K item and validate its owner, public ring and signing key before first registration. */
+    fun candidateForFirstIdentity(eoa: String, workspace: String): ImportCandidate {
+        val name = itemName(eoa, workspace)
+        val raw = try { backend.get(name) } catch (_: Exception) { return ImportCandidate.Unknown }
+            ?: return ImportCandidate.Unknown // names() reported K, but the item disappeared: retry the decision.
+        val item = try { JSONObject(raw) } catch (_: Exception) { return retainInvalid(name, raw) }
+        if (item.optString("eoa") != eoa.lowercase() || item.optString("workspace") != workspace) return retainInvalid(name, raw)
+        val armor = item.optString("privateKeyArmor")
+        val publicArmor = item.optString("publicKeyArmor")
+        val keyId = item.optString("keyId")
+        if (armor.isBlank() || publicArmor.isBlank() || keyId.isBlank()) return retainInvalid(name, raw)
+        return when (LocalPgpImportCheck.check(armor, publicArmor, keyId)) {
+            is LocalPgpImportCheck.Result.Valid -> ImportCandidate.Valid(armor)
+            is LocalPgpImportCheck.Result.Invalid -> retainInvalid(name, raw)
+            is LocalPgpImportCheck.Result.Unknown -> ImportCandidate.Unknown
+        }
+    }
+
+    private fun retainInvalid(name: String, raw: String): ImportCandidate {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val backup = "retained.invalid.$name.$digest"
+        return try {
+            val prior = backend.get(backup)
+            if ((prior == raw || (prior == null && backend.put(backup, raw))) && backend.get(backup) == raw)
+                ImportCandidate.InvalidRetained else ImportCandidate.Unknown
+        } catch (_: Exception) { ImportCandidate.Unknown }
+    }
+
+    /** Replace a definitively invalid old item only after an exact encrypted-store backup has been read back. */
+    fun replaceRetainingInvalid(eoa: String, workspace: String, keyId: String,
+                               publicArmor: String, privateArmor: String, createdAt: Long): Boolean {
+        val name = itemName(eoa, workspace)
+        val oldRaw = try { backend.get(name) } catch (_: Exception) { null } ?: return false
+        if (candidateForFirstIdentity(eoa, workspace) !is ImportCandidate.InvalidRetained) return false
+        if (retainInvalid(name, oldRaw) !is ImportCandidate.InvalidRetained) return false
+        val written = runCatching { write(eoa, workspace, keyId, publicArmor, privateArmor, createdAt) }.getOrDefault(false)
+        val confirmed = if (written) runCatching {
+            read(eoa, workspace)?.let { it.optString("keyId") == keyId && it.optString("privateKeyArmor") == privateArmor } == true
+        }.getOrDefault(false) else false
+        if (confirmed) return true
+        runCatching { backend.put(name, oldRaw) && backend.get(name) == oldRaw }
+        return false
+    }
+
     /** The item name of [eoa] in [workspace]: it contains both, and it begins with the K prefix, so it never equals an L key. */
     fun itemName(eoa: String, workspace: String): String = PREFIX + eoa.lowercase() + "|" + workspace
 

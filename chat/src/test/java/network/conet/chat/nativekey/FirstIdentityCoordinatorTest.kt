@@ -36,6 +36,7 @@ class FirstIdentityCoordinatorTest {
         var keyRead: RegisteredKeyRead = RegisteredKeyRead.Absent
         var legacy: Boolean? = false
         var trustedLegacy: String? = null
+        var trustedLegacyPublic: String? = null
         var routeId: String? = route
         var routeUnreadable = false
         /** What the identity read answers, one entry per read; the last one repeats. */
@@ -70,6 +71,7 @@ class FirstIdentityCoordinatorTest {
             },
             legacyKeyPresent = { legacy },
             legacyArmor = { trustedLegacy },
+            legacyPublicArmor = { trustedLegacyPublic },
             generate = {
                 if (failOnGenerate) throw AssertionError("a key was generated")
                 generated++
@@ -171,12 +173,37 @@ class FirstIdentityCoordinatorTest {
         val legacy = RecKeys.generate(account, random)
         w.legacy = true
         w.trustedLegacy = legacy.privateArmor
+        w.trustedLegacyPublic = legacy.publicArmor
         w.failOnGenerate = true
         w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
         assertEquals("registered", w.coordinator().run().code)
         assertEquals(0, w.generated)
         assertEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
         assertEquals(legacy.privateArmor, w.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("privateKeyArmor"))
+    }
+
+    @Test fun aDefinitivelyDamagedOwnedLegacyCopyRemainsWhileFirstGenerationProceeds() {
+        val w = World()
+        w.legacy = true
+        w.trustedLegacy = "damaged encrypted legacy content"
+        w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
+        assertEquals("registered", w.coordinator().run().code)
+        assertEquals("damaged encrypted legacy content", w.trustedLegacy)
+        assertEquals(1, w.generated)
+        assertEquals(1, w.posts.size)
+    }
+
+    @Test fun aLegacyPublicRingMismatchRetainsTheCopyAndGenerates() {
+        val w = World()
+        val legacy = RecKeys.generate(account, random)
+        w.legacy = true
+        w.trustedLegacy = legacy.privateArmor
+        w.trustedLegacyPublic = RecKeys.generate(account, random).publicArmor
+        w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
+        assertEquals("registered", w.coordinator().run().code)
+        assertEquals(1, w.generated)
+        assertEquals(legacy.privateArmor, w.trustedLegacy)
+        assertNotEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
     }
 
     @Test
@@ -199,9 +226,9 @@ class FirstIdentityCoordinatorTest {
         val w = World()
         val old = seedOldK(w)
         w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
-        assertEquals("retry_later:k_only_unregistered", w.coordinator().run().code)
+        assertEquals("registered", w.coordinator().run().code)
         assertEquals(0, w.generated)
-        assertTrue(w.dev.active.state() is NativePgpVault.State.NoKey)
+        assertEquals(old.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
         val kItem = w.k.read(account, PgpMigrationPolicy.WORKSPACE)!!
         assertEquals(old.identity.subkeyKeyId, kItem.getString("keyId"))
         assertEquals(old.privateArmor, kItem.getString("privateKeyArmor"))
@@ -235,7 +262,7 @@ class FirstIdentityCoordinatorTest {
             legacyKeyPresent = { false }, generate = { throw AssertionError("generated") }, chooseRoute = { RouteChoice.Ok(route) }, eoaKey = { accountKey.copyOf() },
             bases = listOf("https://beamio.test"), poster = ChatRouteSubmit.Poster { _, _, _ -> ChatRouteSubmit.Transport.Unreachable },
         )
-        assertEquals("retry_later:k_only_unregistered", c.run().code)
+        assertEquals("retry_later:network_unavailable", c.run().code)
         assertEquals(old.identity.subkeyKeyId, w.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("keyId"))
     }
 
@@ -709,8 +736,8 @@ class FirstIdentityCoordinatorTest {
         assertEquals("only the coordinator generates an account key", setOf("FirstIdentityCoordinator.kt", "VoiceEphemeral.kt"), callers)
         val coordinator = File("src/main/java/network/conet/chat/nativekey/FirstIdentityCoordinator.kt").readText()
         // The generation sits after the three checks (chain registered, legacy key, route) in the same function.
-        val gen = coordinator.indexOf("trustedLegacy ?: generate().privateArmor")
-        for (guard in listOf("return Result.Recovery(\"registered\")", "legacyKeyPresent()", "is RouteChoice.None -> return Result.RetryLater(\"no_route\")")) {
+        val gen = coordinator.indexOf("trustedK ?: trustedLegacy ?: generate().privateArmor")
+        for (guard in listOf("return Result.Recovery(\"registered\")", "candidateForFirstIdentity(", "legacyKeyPresent()", "is RouteChoice.None -> return Result.RetryLater(\"no_route\")")) {
             assertTrue("$guard comes before the generation", coordinator.indexOf(guard) in 0 until gen)
         }
         assertFalse("the creation does not generate", File("src/main/java/network/conet/chat/nativekey/NativeAccountCreate.kt").readText().contains("generate("))
