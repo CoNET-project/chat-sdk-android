@@ -45,7 +45,7 @@ internal object RecoveryChallengeGate {
     enum class Purpose(val wire: String) { AUTO_RECOVERY("auto_recovery"), PAGE_RESTORE("page_restore") }
 
     /** Where the candidate came from. */
-    enum class Origin(val wire: String) { LEGACY_STORE("legacy_store"), CHAIN_BACKUP("chain_backup"), VAULT_RECORD("vault_record") }
+    enum class Origin(val wire: String) { K_PGP("k_pgp"), LEGACY_STORE("legacy_store"), PENDING("pending"), CHAIN_BACKUP("chain_backup"), VAULT_RECORD("vault_record") }
 
     enum class Failure(val wire: String) {
         REGISTRATION_UNAVAILABLE("registration_unavailable"),
@@ -54,6 +54,8 @@ internal object RecoveryChallengeGate {
         IDENTITY_MISMATCH("identity_mismatch"),
         SIGN_FAILED("sign_failed"),
         VERIFY_FAILED("verify_failed"),
+        PARSE_UNSUPPORTED("parse_unsupported"),
+        VERIFY_UNAVAILABLE("verify_unavailable"),
     }
 
     sealed class Result {
@@ -105,20 +107,29 @@ internal object RecoveryChallengeGate {
         if (!PgpMigrationPolicy.EOA_RE.matches(account.lowercase()) || !reg.account.equals(account, ignoreCase = true)) {
             return Result.Refused(Failure.ACCOUNT_MISMATCH)
         }
-        val secret = NativePgp.parseSecret(candidateArmor) ?: return Result.Refused(Failure.IDENTITY_MISMATCH)
+        val secret = try { NativePgp.parseSecret(candidateArmor) } catch (_: Exception) { null }
+            ?: return Result.Refused(Failure.PARSE_UNSUPPORTED)
         val subkey = NativePgpBackup.subkeyKeyId(secret) ?: return Result.Refused(Failure.IDENTITY_MISMATCH)
         if (!secret.fingerprint.equals(reg.fingerprint, ignoreCase = true) || !subkey.equals(reg.subkeyKeyId, ignoreCase = true)) {
             return Result.Refused(Failure.IDENTITY_MISMATCH)
         }
         val registeredRing = ringOf(reg.publicArmor) ?: return Result.Refused(Failure.REGISTRATION_UNAVAILABLE)
         val message = challengeMessage(account.lowercase(), purpose, origin, reg, nonceHex(random))
-        val signature = (signer ?: DEFAULT_SIGNER).sign(secret, LABEL, message)
+        val signature = try { (signer ?: DEFAULT_SIGNER).sign(secret, LABEL, message) } catch (_: Exception) {
+            return Result.Refused(Failure.SIGN_FAILED)
+        }
         if (!signature.ok || signature.value == null) return Result.Refused(Failure.SIGN_FAILED)
         val checker = check ?: DEFAULT_CHECK
-        if (!checker.check(registeredRing, message, signature.value)) return Result.Refused(Failure.VERIFY_FAILED)
+        val positive = try { checker.check(registeredRing, message, signature.value) } catch (_: Exception) {
+            return Result.Refused(Failure.VERIFY_UNAVAILABLE)
+        }
+        if (!positive) return Result.Refused(Failure.VERIFY_FAILED)
         // The negative control: the same signature must not verify a message that differs by one bit.
         val flipped = message.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
-        if (checker.check(registeredRing, flipped, signature.value)) return Result.Refused(Failure.VERIFY_FAILED)
+        val negative = try { checker.check(registeredRing, flipped, signature.value) } catch (_: Exception) {
+            return Result.Refused(Failure.VERIFY_UNAVAILABLE)
+        }
+        if (negative) return Result.Refused(Failure.VERIFY_UNAVAILABLE)
         return Result.Verified(
             VerifiedRecoveryKey(candidateArmor, reg.publicArmor, reg.fingerprint, reg.subkeyKeyId, account.lowercase(), origin, reg.source, reg.block),
         )

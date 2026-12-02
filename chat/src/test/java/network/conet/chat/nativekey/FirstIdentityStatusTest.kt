@@ -85,6 +85,41 @@ class FirstIdentityStatusTest {
     }
 
     @Test
+    fun aTerminalEventBeforeSinkInstallIsReplayedAndSinkFailureCanRetry() {
+        val account = "0x" + "44".repeat(20)
+        FirstIdentityEvents.sink = null
+        FirstIdentityEvents.emit(account, FirstIdentityStatus("registered"))
+        FirstIdentityEvents.installSink { sent += it }
+        assertEquals(listOf("registered"), sent.map { it.getString("state") })
+        val other = "0x" + "55".repeat(20)
+        FirstIdentityEvents.installSink { throw IllegalStateException("closed") }
+        FirstIdentityEvents.emit(other, FirstIdentityStatus("registered"))
+        FirstIdentityEvents.installSink { sent += it }
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun accountSwitchDoesNotReplayAnotherAccountsEvent() {
+        val a = "0x" + "66".repeat(20)
+        val b = "0x" + "77".repeat(20)
+        FirstIdentityEvents.activeAccount = { a }
+        FirstIdentityEvents.emit(b, FirstIdentityStatus("registered"))
+        assertTrue(sent.isEmpty())
+        FirstIdentityEvents.activeAccount = { b }
+        FirstIdentityEvents.installSink { sent += it }
+        assertEquals(listOf("registered"), sent.map { it.getString("state") })
+    }
+
+    @Test
+    fun aNewRegisteringAttemptForTheSameAccountOpensANewEventSession() {
+        val a = "0x" + "88".repeat(20)
+        FirstIdentityEvents.emit(a, FirstIdentityStatus("registered"))
+        FirstIdentityEvents.emit(a, FirstIdentityStatus("registering"))
+        FirstIdentityEvents.emit(a, FirstIdentityStatus("registered"))
+        assertEquals(listOf("registered", "registering", "registered"), sent.map { it.getString("state") })
+    }
+
+    @Test
     fun theEventIsSentInEveryBuildWithNoSwitch() {
         FirstIdentityEvents.emit("0x" + "33".repeat(20), FirstIdentityStatus("registered"))
         assertEquals(listOf("registered"), sent.map { it.getString("state") })

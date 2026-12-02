@@ -1,7 +1,6 @@
 package network.conet.chat.nativekey
 
 import network.conet.chat.BeamioOwnRouteCheck
-import java.util.concurrent.ConcurrentHashMap
 
 /** What the chain says about one registration, compared with what this device submitted. */
 internal enum class ChainState {
@@ -33,10 +32,10 @@ internal sealed class ChainIdentityRead {
  */
 internal object RegistrationReadback {
     /**
-     * What this device submitted. [overwrite] is set only for a rotation (0.2.34): the registration on the chain is the one being replaced, so another
-     * key on the chain is "not yet replaced" (absent), never a conflict.
+     * What this device submitted. Only the exact old identity bound into a rotation permit is treated as awaiting replacement.
      */
-    class Expected(val fingerprint: String, val subkeyKeyId: String, val routeKeyId: String, val overwrite: Boolean = false)
+    class Expected(val fingerprint: String, val subkeyKeyId: String, val routeKeyId: String,
+                   val oldFingerprint: String? = null, val oldSubkeyKeyId: String? = null)
 
     /** Waits between readbacks after an accepted submission: 2+4+8+16+30+30 = 90 s (the project default; after it the state is retry_later). */
     val POLL_DELAYS_MS: LongArray = longArrayOf(2_000, 4_000, 8_000, 16_000, 30_000, 30_000)
@@ -48,7 +47,9 @@ internal object RegistrationReadback {
             val v = read.view
             when {
                 !v.fingerprint.equals(expected.fingerprint, ignoreCase = true) || !v.subkeyKeyId.equals(expected.subkeyKeyId, ignoreCase = true) ->
-                    if (expected.overwrite) ChainState.ABSENT else ChainState.CONFLICT
+                    if (expected.oldFingerprint != null && expected.oldSubkeyKeyId != null &&
+                        v.fingerprint.equals(expected.oldFingerprint, ignoreCase = true) &&
+                        v.subkeyKeyId.equals(expected.oldSubkeyKeyId, ignoreCase = true)) ChainState.ABSENT else ChainState.CONFLICT
                 expected.routeKeyId.isNotBlank() && v.routeKeyId?.equals(expected.routeKeyId, ignoreCase = true) != true -> ChainState.ABSENT
                 else -> ChainState.MATCH
             }
@@ -123,12 +124,23 @@ internal object ProductionIdentityRead {
  * account is refused (busy), never queued, so one account never has two submissions in flight.
  */
 internal object IdentityRegisterFlight {
-    private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private data class Owner(val thread: Thread, var depth: Int)
+    private val inFlight = HashMap<String, Owner>()
 
-    fun tryEnter(eoa: String): Boolean = inFlight.add(eoa.lowercase())
+    @Synchronized fun tryEnter(eoa: String): Boolean {
+        val key = eoa.lowercase()
+        val owner = inFlight[key]
+        if (owner == null) { inFlight[key] = Owner(Thread.currentThread(), 1); return true }
+        if (owner.thread != Thread.currentThread()) return false
+        owner.depth++
+        return true
+    }
 
-    fun exit(eoa: String) {
-        inFlight.remove(eoa.lowercase())
+    @Synchronized fun exit(eoa: String) {
+        val key = eoa.lowercase()
+        val owner = inFlight[key] ?: return
+        if (owner.thread != Thread.currentThread()) return
+        if (--owner.depth == 0) inFlight.remove(key)
     }
 
     inline fun <T> runExclusive(eoa: String, busy: () -> T, body: () -> T): T {
@@ -140,7 +152,7 @@ internal object IdentityRegisterFlight {
         }
     }
 
-    internal fun resetForTests() {
+    @Synchronized internal fun resetForTests() {
         inFlight.clear()
     }
 }

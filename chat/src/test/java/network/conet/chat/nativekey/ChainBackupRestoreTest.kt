@@ -42,8 +42,18 @@ class ChainBackupRestoreTest {
 
     @Test
     fun undecryptableBackupIsUndecryptable() {
-        // Not valid base64 of an AES-GCM blob: no key is derived from it.
-        assertEquals(ChainBackupRestore.Candidate.Undecryptable, ChainBackupRestore.candidate(FakeChain(record = id, backup = "not-a-backup!"), forms))
+        // Invalid encoding is not evidence of a wrong account password.
+        assertEquals(ChainBackupRestore.Candidate.InvalidFormat, ChainBackupRestore.candidate(FakeChain(record = id, backup = "not-a-backup!"), forms))
+    }
+
+    @Test
+    fun historicalAsciiWhitespaceIsAcceptedButUnicodeWhitespaceIsNot() {
+        val sealed = NativePgpBackup.encryptArmor(forms()!!.single(),
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----".toByteArray(), ByteArray(12))
+        val spaced = sealed.chunked(16).joinToString(" \n\t")
+        assertTrue(ChainBackupRestore.candidate(FakeChain(record = id, backup = spaced), forms) is ChainBackupRestore.Candidate.Present)
+        assertEquals(ChainBackupRestore.Candidate.InvalidFormat,
+            ChainBackupRestore.candidate(FakeChain(record = id, backup = sealed.take(8) + '\u00a0' + sealed.drop(8)), forms))
     }
 
     @Test

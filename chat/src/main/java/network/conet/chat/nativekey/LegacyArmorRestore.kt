@@ -13,6 +13,8 @@ import network.conet.chat.BeamioChatPgpStore
 internal object LegacyArmorRestore {
     sealed class Candidate {
         object None : Candidate()
+        object ForeignAccount : Candidate()
+        object UnknownFormat : Candidate()
 
         /** The armor stays inside the native layer; the gate decides whether it may be written. */
         class Present(val armor: String) : Candidate()
@@ -21,8 +23,8 @@ internal object LegacyArmorRestore {
     fun candidate(eoa: String, copy: BeamioChatPgpStore.LegacyCopy?): Candidate {
         if (copy == null) return Candidate.None
         // A record of another account is not this account's key. An owner that was never stored is judged by the gate's identity check.
-        if (copy.eoa.isNotEmpty() && !copy.eoa.equals(eoa, ignoreCase = true)) return Candidate.None
-        if (!copy.privateArmor.contains("BEGIN PGP PRIVATE KEY")) return Candidate.None
+        if (copy.eoa.isNotEmpty() && !copy.eoa.equals(eoa, ignoreCase = true)) return Candidate.ForeignAccount
+        if (!copy.privateArmor.contains("BEGIN PGP PRIVATE KEY")) return Candidate.UnknownFormat
         return Candidate.Present(copy.privateArmor)
     }
 }

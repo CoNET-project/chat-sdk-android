@@ -141,7 +141,19 @@ internal data class PgpRestoreUi(
 internal const val RETRY_WRITE = "retry_write"
 
 /** The pending key's metadata: the idempotency key, the chain version the user saw, and the kind ("first" or "replace"). */
-internal data class PendingMeta(val idemKey: String, val observedVersion: Long, val kind: String)
+internal data class PendingMeta(
+    val idemKey: String,
+    val observedVersion: Long,
+    val kind: String,
+    val version: Int = 1,
+    val oldFingerprint: String? = null,
+    val oldSubkeyKeyId: String? = null,
+    val backupDigest: String? = null,
+    val newFingerprint: String? = null,
+    val newSubkeyKeyId: String? = null,
+    val routeKeyId: String? = null,
+    val phase: String = "pending",
+)
 
 /** One device: its own files and wrapping key, its vaults for the account, and its in-memory UI and crash flag. */
 internal class PgpRestoreDevice(val id: String, val account: String, private val wrap: KeyWrap, val files: VaultFiles) {
@@ -155,7 +167,15 @@ internal class PgpRestoreDevice(val id: String, val account: String, private val
         val bytes = files.read(NativePgpVault.pendingMetaName(account)) ?: return null
         return try {
             val o = JSONObject(String(bytes, Charsets.UTF_8))
-            PendingMeta(o.getString("idemKey"), o.getLong("observedVersion"), o.getString("kind"))
+            PendingMeta(
+                o.getString("idemKey"), o.getLong("observedVersion"), o.getString("kind"),
+                o.optInt("version", 1), o.optString("oldFingerprint").takeIf { it.isNotEmpty() },
+                o.optString("oldSubkeyKeyId").takeIf { it.isNotEmpty() },
+                o.optString("backupDigest").takeIf { it.isNotEmpty() },
+                o.optString("newFingerprint").takeIf { it.isNotEmpty() },
+                o.optString("newSubkeyKeyId").takeIf { it.isNotEmpty() },
+                o.optString("routeKeyId").takeIf { it.isNotEmpty() }, o.optString("phase", "pending"),
+            )
         } catch (e: Exception) {
             // Present but unreadable is unknown, not "no pending": a new key is never generated on an unknown state (25.52Y.84).
             throw java.io.IOException("pending metadata unreadable", e)
@@ -167,14 +187,39 @@ internal class PgpRestoreDevice(val id: String, val account: String, private val
             .put("idemKey", meta.idemKey)
             .put("observedVersion", meta.observedVersion)
             .put("kind", meta.kind)
+            .put("version", meta.version)
+            .put("oldFingerprint", meta.oldFingerprint)
+            .put("oldSubkeyKeyId", meta.oldSubkeyKeyId)
+            .put("backupDigest", meta.backupDigest)
+            .put("newFingerprint", meta.newFingerprint)
+            .put("newSubkeyKeyId", meta.newSubkeyKeyId)
+            .put("routeKeyId", meta.routeKeyId)
+            .put("phase", meta.phase)
         files.write(NativePgpVault.pendingMetaName(account), o.toString().toByteArray(Charsets.UTF_8))
+        if (pendingMeta() != meta) throw java.io.IOException("pending metadata readback mismatch")
+    }
+
+    private fun reconcileRouteName() = "pgp.v1.reconcile.${account.lowercase().removePrefix("0x")}.json"
+
+    fun reconcileRoute(identity: PgpIdentity): String? {
+        val bytes = files.read(reconcileRouteName()) ?: return null
+        val json = JSONObject(String(bytes, Charsets.UTF_8))
+        return if (json.optString("fingerprint").equals(identity.fingerprint, ignoreCase = true) &&
+            json.optString("subkeyKeyId").equals(identity.subkeyKeyId, ignoreCase = true)) json.optString("routeKeyId").takeIf { it.isNotBlank() }
+            else null
+    }
+
+    fun writeReconcileRoute(identity: PgpIdentity, routeKeyId: String) {
+        val json = JSONObject().put("fingerprint", identity.fingerprint).put("subkeyKeyId", identity.subkeyKeyId).put("routeKeyId", routeKeyId)
+        files.write(reconcileRouteName(), json.toString().toByteArray(Charsets.UTF_8))
+        if (reconcileRoute(identity) != routeKeyId) throw java.io.IOException("reconcile route readback mismatch")
     }
 
     /**
      * Removes the pending key and its metadata. The active identity, the old wrap and the completed key are not touched.
      * The metadata is erased first: if that fails, the pending key is untouched and kept for a retry. Returns false when either erase fails; the
      * caller answers [RETRY_WRITE] (retry_write) and counts no discard. If the metadata is gone and the key
-     * erase fails, the key is kept without its metadata; the commit path treats it as no pending key and erases it on the next attempt.
+     * erase fails, the key is kept without its metadata. First identity preserves that orphan and reconciles it before any reuse.
      */
     fun clearPending(): Boolean {
         val ok = eraseChecked(files, NativePgpVault.pendingMetaName(account)) && pending.forget()
@@ -234,7 +279,9 @@ internal class PgpRestoreDevice(val id: String, val account: String, private val
     /** The v2 marker (draft 5B): `{"format":"v2","writeBlock":<n or null>}`. Written before the chain write; overwritten by each retry. */
     fun markRegistering(writeBlock: Long?) {
         val json = JSONObject().put("format", "v2").put("writeBlock", writeBlock ?: JSONObject.NULL)
-        files.write(registeringName(), json.toString().toByteArray(Charsets.UTF_8))
+        val bytes = json.toString().toByteArray(Charsets.UTF_8)
+        files.write(registeringName(), bytes)
+        if (files.read(registeringName())?.contentEquals(bytes) != true) throw java.io.IOException("registering marker readback mismatch")
     }
 
     fun registeringMarked(): Boolean = files.read(registeringName()) != null
@@ -268,11 +315,17 @@ internal class PgpRestoreDevice(val id: String, val account: String, private val
         runCatching { files.delete(registeringName()) }
     }
 
+    fun clearRegisteringChecked() {
+        files.delete(registeringName())
+        if (files.read(registeringName()) != null) throw java.io.IOException("registering marker cleanup mismatch")
+    }
+
     /** The idempotency key of the last completed replacement or first identity, or `null`. */
     fun completedIdem(): String? = files.read(NativePgpVault.completedName(account))?.let { String(it, Charsets.UTF_8) }
 
     fun setCompletedIdem(idemKey: String) {
         files.write(NativePgpVault.completedName(account), idemKey.toByteArray(Charsets.UTF_8))
+        if (completedIdem() != idemKey) throw java.io.IOException("completed idempotency readback mismatch")
     }
 }
 

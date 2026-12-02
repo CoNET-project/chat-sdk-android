@@ -84,17 +84,15 @@ class FirstIdentityPendingMatrixTest {
             val quarantined = w.files.map.keys.any { it.startsWith("quarantine.") }
             when (chain) {
                 Chain.ABSENT -> {
-                    assertEquals("$label: a trusted no-record generates and registers", "registered", r.code)
-                    assertEquals("$label: one key generated", 1, w.generated)
-                    assertEquals("$label: one submission", 1, w.posts.size)
-                    assertTrue("$label: the key is active", w.dev.active.state() is NativePgpVault.State.Ready)
-                    assertTrue("$label: nothing pending", w.dev.pending.state() is NativePgpVault.State.NoKey)
+                    assertEquals("$label: an incomplete private-key slot is preserved", "retry_later:local_key_unreadable", r.code)
+                    assertEquals(0, w.generated)
+                    assertEquals(0, w.posts.size)
                 }
                 Chain.OTHER_KEY -> {
                     assertTrue("$label: a registration is the recovery, not a generation (got ${r.code})", r is FirstIdentityCoordinator.Result.Recovery)
                     assertEquals("$label: nothing generated", 0, w.generated)
                     assertEquals("$label: nothing submitted", 0, w.posts.size)
-                    assertNoPendingFiles(w, label)
+                    assertTrue("$label: pending evidence is preserved", w.files.map.containsKey(w.pendingRec()) || w.files.map.containsKey(w.pendingMark()))
                 }
                 Chain.UNKNOWN -> {
                     assertEquals("$label: an unknown chain retries", "retry_later:dead_slot_chain_unknown", r.code)
@@ -104,9 +102,7 @@ class FirstIdentityPendingMatrixTest {
                     assertTrue("$label: the dead slot is still there", w.files.map.containsKey(w.pendingRec()) || w.files.map.containsKey(w.pendingMark()))
                 }
             }
-            if (dead == Dead.ACCOUNT_MISMATCH && chain != Chain.UNKNOWN) {
-                assertTrue("$label: an account mismatch is isolated by a rename, not deleted", quarantined)
-            }
+            assertFalse("$label: no private-key file is moved before recovery", quarantined)
         }
     }
 
@@ -123,8 +119,8 @@ class FirstIdentityPendingMatrixTest {
         assertEquals("nothing generated while the wrap is present", 0, w.generated)
         assertTrue("the slot is kept", w.files.map.containsKey(w.pendingRec()))
         w.wrap.keyPresentAnswer = false
-        assertEquals("registered", w.coordinator().run().code)
-        assertEquals("one key generated once the wrap is confirmed gone", 1, w.generated)
+        assertEquals("retry_later:local_key_unreadable", w.coordinator().run().code)
+        assertEquals("no key generated over an unreadable private-key slot", 0, w.generated)
     }
 
     @Test
@@ -151,6 +147,6 @@ class FirstIdentityPendingMatrixTest {
         w.keyRead = RegisteredKeyRead.Absent
         w.identity = { if (w.posts.isEmpty()) ChainIdentityRead.Absent else w.registeredOn(w.pendingIdentity()) }
         assertEquals("registered", w.coordinator().run().code)
-        assertEquals("the new key is generated, the orphan is replaced", 1, w.generated)
+        assertEquals("the existing orphan key is reused", 0, w.generated)
     }
 }

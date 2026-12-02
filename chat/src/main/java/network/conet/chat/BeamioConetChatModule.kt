@@ -353,6 +353,9 @@ object BeamioConetChatModule {
         // The vault state is read on the io executor only: NativeWalletVault.state() is synchronized and slow (a keystore open), and
         // reading it on the caller's (main) thread froze the start-up (S25 contention, 2026-11-15).
         // This is step 3 of the warm-up. It runs after the two snapshots are done, and hands the work to the io executor.
+        network.conet.chat.nativekey.FirstIdentityEvents.activeAccount = {
+            currentSession()?.eoa?.takeIf { it.isNotEmpty() } ?: NativeSessionState.readyEoa()
+        }
         network.conet.chat.nativekey.FirstIdentityEvents.sink = { payload -> emitEvent(payload) }
         network.conet.chat.nativekey.VaultWarmUp.start(ctxIn, kpgpTriggerFor(ctxIn))
         BeamioConetChatSignBroker.setEmit(emit)
@@ -854,6 +857,7 @@ object BeamioConetChatModule {
                 }
             }
         }
+        network.conet.chat.nativekey.FirstIdentityEvents.flush()
         s.conetRpcUrl = payload.optString("conetRpcUrl", "").ifBlank { s.conetRpcUrl }
         s.ipfsBaseUrl = payload.optString("ipfsBaseUrl", "").ifBlank { s.ipfsBaseUrl }
         s.ipfsWriteBaseUrl = payload.optString("ipfsWriteBaseUrl", "")
@@ -1232,6 +1236,7 @@ object BeamioConetChatModule {
             }
             session = s
         }
+        network.conet.chat.nativekey.FirstIdentityEvents.flush()
         Log.i(TAG, "no-page listen starting for $reason")
         val host = BeamioOpenPgpHost.shared(ctx)
         host.ensureReady { ok ->

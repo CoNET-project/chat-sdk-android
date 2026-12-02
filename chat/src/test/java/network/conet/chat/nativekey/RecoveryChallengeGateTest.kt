@@ -107,7 +107,7 @@ class RecoveryChallengeGateTest {
     @Test
     fun aKeyThatIsNotTheRegisteredIdentityIsAMismatch() {
         assertEquals(RecoveryChallengeGate.Failure.IDENTITY_MISMATCH, refusal(verify(candidate = other)))
-        assertEquals(RecoveryChallengeGate.Failure.IDENTITY_MISMATCH, refusal(RecoveryChallengeGate.verify(account, RecoveryChallengeGate.Purpose.AUTO_RECOVERY, RecoveryChallengeGate.Origin.CHAIN_BACKUP, "not a key", registeredOf(own, account), allowedAuto, random)))
+        assertEquals(RecoveryChallengeGate.Failure.PARSE_UNSUPPORTED, refusal(RecoveryChallengeGate.verify(account, RecoveryChallengeGate.Purpose.AUTO_RECOVERY, RecoveryChallengeGate.Origin.CHAIN_BACKUP, "not a key", registeredOf(own, account), allowedAuto, random)))
     }
 
     @Test
@@ -317,7 +317,7 @@ class RecoveryChallengeGateTest {
             account, RecoveryChallengeGate.Purpose.AUTO_RECOVERY, RecoveryChallengeGate.Origin.LEGACY_STORE, own.privateArmor,
             registeredOf(own, account), allowedAuto, random, null, acceptAll,
         )
-        assertEquals("a broken verifier must not open the gate", RecoveryChallengeGate.Failure.VERIFY_FAILED, refusal(r))
+        assertEquals("a broken verifier must not open the gate", RecoveryChallengeGate.Failure.VERIFY_UNAVAILABLE, refusal(r))
     }
 
     @Test

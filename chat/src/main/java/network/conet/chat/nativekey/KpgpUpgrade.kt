@@ -2,6 +2,8 @@ package network.conet.chat.nativekey
 
 import android.content.Context
 import network.conet.chat.BeamioChatPgpStore
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 /**
  * The runtime upgrade of K_pgp for an account that has W but no K_pgp .
@@ -31,10 +33,35 @@ internal object KpgpUpgrade {
         storeAccount: StoreAwareAccount.Resolution.Account?,
         nowSec: Long,
         mode: FirstIdentityCoordinator.Mode,
+        permit: RotationPermit? = null,
     ): FirstIdentityCoordinator.Result {
         val dev = NativeWallet.pgpRestoreDevice(app, eoa, "first")
         val vault = NativeWallet.vault(app)
         val t = DiagTiming.now()
+        fun currentPermit(): RotationPermit? { return try {
+            val chain = readSingleTimed(eoa)
+            val registered = chain.registeredKey() as? RegisteredKeyRead.Present ?: return null
+            if (!chain.backupReadable()) return null
+            RotationPermit(PgpIdentity(registered.key.fingerprint, registered.key.subkeyKeyId),
+                MessageDigest.getInstance("SHA-256").digest(chain.backupText().toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) })
+        } catch (_: Exception) { null } }
+        fun recheck(): Boolean = try {
+            val chain = readSingleTimed(eoa)
+            val key = if (storeAccount == null) vault.unlock() else StoreAwareAccount.keyOf(app, storeAccount)
+            val forms = try { key?.let { NativePgpBackup.passwordForms(it) } } finally { key?.fill(0) }
+            val legacy = BeamioChatPgpStore.legacyCopy(app)
+            AutoRecovery.recover(eoa, dev.active, store, chain, legacy, { forms }, nowSec,
+                pendingArmor = {
+                    when (dev.pending.state()) {
+                        is NativePgpVault.State.NoKey -> null
+                        is NativePgpVault.State.Ready -> dev.pending.armorForMove()?.let { bytes ->
+                            try { String(bytes, Charsets.UTF_8) } finally { bytes.fill(0) }
+                        }
+                        is NativePgpVault.State.Locked -> throw java.io.IOException("pending unreadable")
+                    }
+                }).definitive
+        } catch (_: Exception) { false }
         val routeOnce: () -> RouteChoice = run {
             var chosen: RouteChoice? = null
             val pick: () -> RouteChoice = {
@@ -69,9 +96,25 @@ internal object KpgpUpgrade {
             readIdentity = { ProductionIdentityRead.read(eoa) },
             legacyKeyPresent = {
                 try {
-                    LegacyArmorRestore.candidate(eoa, BeamioChatPgpStore.legacyCopy(app)) is LegacyArmorRestore.Candidate.Present
+                    when (LegacyArmorRestore.candidate(eoa, BeamioChatPgpStore.legacyCopy(app))) {
+                        is LegacyArmorRestore.Candidate.Present -> true
+                        is LegacyArmorRestore.Candidate.None, is LegacyArmorRestore.Candidate.ForeignAccount -> false
+                        is LegacyArmorRestore.Candidate.UnknownFormat -> null
+                    }
                 } catch (_: Exception) {
                     null
+                }
+            },
+            legacyArmor = {
+                val copy = BeamioChatPgpStore.legacyCopy(app)
+                if (copy == null || !copy.eoa.equals(eoa, ignoreCase = true)) null else {
+                    val secret = NativePgp.parseSecret(copy.privateArmor)
+                    val challenge = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                    try {
+                        if (secret != null && NativePgpBackup.subkeyKeyId(secret) != null &&
+                            NativePgp.signDocument(secret, "", "beamio.pgp.legacy.probe.v1\n", challenge,
+                                NativePgp.SIG_CANONICAL_TEXT).ok) copy.privateArmor else null
+                    } finally { challenge.fill(0) }
                 }
             },
             // One route for the whole run: the stored roster in random order, the first node that AddressPGP and GuardianNodesInfoV6 both record
@@ -85,6 +128,9 @@ internal object KpgpUpgrade {
             emit = { status -> FirstIdentityEvents.emit(eoa, status) },
             lockState = { lockStateOf(app, eoa, storeAccount) },
             mode = mode,
+            rotationPermit = permit,
+            readRotationPermit = { currentPermit() },
+            recheckRecovery = { recheck() },
         )
         return coordinator.run()
     }
@@ -201,11 +247,12 @@ internal object KpgpUpgrade {
         storeAccount: StoreAwareAccount.Resolution.Account? = null,
     ): KpgpPolicy.Expect {
         val store = AccountPgpK.forDevice(app)
-        return orchestrate(
+        return IdentityRegisterFlight.runExclusive(eoa,
+            busy = { KpgpPolicy.Expect(FIRST_IDENTITY_RETRY, emptyList(), emptyList(), FIRST_IDENTITY_RETRY, rollback = true) }) { orchestrate(
             vaultNow = { vaultStateNow(app, eoa) },
             runFirst = { mode -> firstIdentity(app, eoa, store, storeAccount, nowSec, mode) },
             base = { fromDeviceBase(app, eoa, userClick, nowSec, nativeConfirm, storeAccount, store) },
-        )
+        ) }
     }
 
     /**
@@ -282,13 +329,32 @@ internal object KpgpUpgrade {
         store: AccountPgpK,
     ): KpgpPolicy.Expect {
         // An unreadable K is not an absent one: upgrade() answers retry for it.
-        val kAbsent = try {
-            store.read(eoa, PgpMigrationPolicy.WORKSPACE) == null
+        val kItem = try {
+            store.read(eoa, PgpMigrationPolicy.WORKSPACE)
         } catch (_: Exception) {
             return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
         }
-        if (!kAbsent) return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
         val pgp = NativeWallet.pgpFor(app, eoa)
+        if (kItem != null) {
+            val hit = PublicIdentitySnapshot.lookup(pgp.account, pgp.fileSignature()) as? PublicIdentitySnapshot.Lookup.Hit
+            val facts = hit?.facts
+            if (facts?.kind == PublicIdentitySnapshot.Kind.READY && facts.fingerprint != null && facts.keyId != null) {
+                val secret = NativePgp.parseSecret(kItem.optString("privateKeyArmor"))
+                val kPublic = PgpPublicIdentity.parse(kItem.optString("publicKeyArmor"))
+                val subkey = secret?.let { NativePgpBackup.subkeyKeyId(it) }
+                if (secret != null && subkey != null && kPublic != null &&
+                    secret.fingerprint.equals(facts.fingerprint, ignoreCase = true) &&
+                    subkey.equals(facts.keyId, ignoreCase = true) &&
+                    kPublic.fingerprint.equals(facts.fingerprint, ignoreCase = true) &&
+                    kPublic.subkeyKeyId.equals(facts.keyId, ignoreCase = true) &&
+                    kItem.optString("keyId").equals(facts.keyId, ignoreCase = true)) {
+                    val challenge = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                    val usable = try { NativePgp.signDocument(secret, "", "beamio.pgp.k.probe.v1\n", challenge,
+                        NativePgp.SIG_CANONICAL_TEXT).ok } catch (_: Exception) { false } finally { challenge.fill(0) }
+                    if (usable) return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
+                }
+            }
+        }
         // The state, the identity and the armor from ONE decrypt (it was three, each seconds long on the S25's StrongBox). The same read
         // fills the public identity snapshot, so identityPublic needs no read of its own afterwards.
         val read = pgp.readOnce(wantArmor = true)
@@ -305,7 +371,13 @@ internal object KpgpUpgrade {
                 }
                 // Hardening: the vault key is held to the same challenge before it is mirrored into K_pgp (K_pgp was absent, so this is the
                 // one chain read of an account that has none). A refusal mirrors nothing; the vault key itself is not touched.
-                if (record == null) return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
+                if (record == null) return KpgpPolicy.decide(KpgpPolicy.Input(kind = "upgrade"))
+                val kPublicIdentity = kItem?.optString("publicKeyArmor")?.let { PgpPublicIdentity.parse(it) }
+                if (kItem != null && read.identity?.subkeyKeyId?.equals(kItem.optString("keyId"), ignoreCase = true) == true &&
+                    kPublicIdentity?.fingerprint?.equals(read.identity?.fingerprint, ignoreCase = true) == true &&
+                    kPublicIdentity.subkeyKeyId.equals(read.identity?.subkeyKeyId, ignoreCase = true) &&
+                    record.privateArmor == kItem.optString("privateKeyArmor"))
+                    return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
                 val chainRead = readSingleTimed(eoa)
                 val t = DiagTiming.now()
                 val outcome = AutoRecovery.mirrorVault(eoa, record, store, chainRead, nowSec, lock = { lockStateOf(app, eoa, storeAccount) })
@@ -329,19 +401,37 @@ internal object KpgpUpgrade {
                 key?.fill(0)
             }
         }
+        var legacyReadable = true
         val legacy = try {
             BeamioChatPgpStore.legacyCopy(app)
         } catch (_: Exception) {
-            // The shipped store cannot be read: no candidate from it (the chain backup is still tried); nothing is written from an unread store.
+            legacyReadable = false
             null
         }
         val t0 = DiagTiming.now()
-        val outcome = AutoRecovery.recover(eoa, pgp, store, chainRead, legacy, forms, nowSec, lock = { lockStateOf(app, eoa, storeAccount) })
+        val pending = NativeWallet.pgpRestoreDevice(app, eoa, "first").pending
+        val outcome = AutoRecovery.recover(eoa, pgp, store, chainRead, legacy, forms, nowSec,
+            lock = { lockStateOf(app, eoa, storeAccount) }, legacyReadable = legacyReadable,
+            pendingArmor = {
+                when (pending.state()) {
+                    is NativePgpVault.State.NoKey -> null
+                    is NativePgpVault.State.Ready -> pending.armorForMove()?.let { bytes ->
+                        try { String(bytes, Charsets.UTF_8) } finally { bytes.fill(0) }
+                    }
+                    is NativePgpVault.State.Locked -> throw java.io.IOException("pending unreadable")
+                }
+            })
         DiagTiming.log("autorecovery", t0, outcome.logCode)
         // 0.2.34: a registration this device cannot recover is replaced by a new key (rotation, read back before it becomes active).
         if (outcome.definitive) {
             DiagTiming.log("autorecovery", DiagTiming.now(), "rotate")
-            return firstIdentityExpect(firstIdentity(app, eoa, store, storeAccount, nowSec, FirstIdentityCoordinator.Mode.ROTATE))
+            val permit = try {
+                if (!chainRead.backupReadable() || outcome.target == null) null else RotationPermit(outcome.target,
+                    MessageDigest.getInstance("SHA-256").digest(chainRead.backupText().toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it.toInt() and 0xff) })
+            } catch (_: Exception) { null }
+            if (permit == null) return outcome.expect
+            return firstIdentityExpect(firstIdentity(app, eoa, store, storeAccount, nowSec, FirstIdentityCoordinator.Mode.ROTATE, permit))
         }
         if (outcome.expect.action == "pgp_migration_retry") {
             // The page sees a retry of the recovery with the same bounds as the first identity's (a lock is silent, the rest counted).

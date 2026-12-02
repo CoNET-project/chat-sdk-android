@@ -35,6 +35,7 @@ class FirstIdentityCoordinatorTest {
         val k = AccountPgpK(kBackend)
         var keyRead: RegisteredKeyRead = RegisteredKeyRead.Absent
         var legacy: Boolean? = false
+        var trustedLegacy: String? = null
         var routeId: String? = route
         var routeUnreadable = false
         /** What the identity read answers, one entry per read; the last one repeats. */
@@ -68,6 +69,7 @@ class FirstIdentityCoordinatorTest {
                 f(lastExpected)
             },
             legacyKeyPresent = { legacy },
+            legacyArmor = { trustedLegacy },
             generate = {
                 if (failOnGenerate) throw AssertionError("a key was generated")
                 generated++
@@ -164,6 +166,20 @@ class FirstIdentityCoordinatorTest {
     }
 
     @Test
+    fun aTrustedUnregisteredLegacyKeyIsSubmittedWithoutGeneratingAnotherKey() {
+        val w = World()
+        val legacy = RecKeys.generate(account, random)
+        w.legacy = true
+        w.trustedLegacy = legacy.privateArmor
+        w.failOnGenerate = true
+        w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
+        assertEquals("registered", w.coordinator().run().code)
+        assertEquals(0, w.generated)
+        assertEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
+        assertEquals(legacy.privateArmor, w.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("privateKeyArmor"))
+    }
+
+    @Test
     fun noRouteCandidateMeansNoGeneration() {
         val w = World().also { it.routeId = null; it.failOnGenerate = true }
         assertEquals("retry_later:no_route", w.coordinator().run().code)
@@ -179,15 +195,16 @@ class FirstIdentityCoordinatorTest {
     }
 
     @Test
-    fun aKOnlyAccountWithAConfirmedNoRecordDiscardsTheOldKeyAndRegistersANewOne() {
+    fun aKOnlyAccountWithAConfirmedNoRecordKeepsTheOldPrivateKey() {
         val w = World()
         val old = seedOldK(w)
         w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
-        assertEquals("registered", w.coordinator().run().code)
+        assertEquals("retry_later:k_only_unregistered", w.coordinator().run().code)
+        assertEquals(0, w.generated)
+        assertTrue(w.dev.active.state() is NativePgpVault.State.NoKey)
         val kItem = w.k.read(account, PgpMigrationPolicy.WORKSPACE)!!
-        assertNotEquals("the old key is not adopted", old.identity.subkeyKeyId, kItem.getString("keyId"))
-        assertNotEquals(old.privateArmor, kItem.getString("privateKeyArmor"))
-        assertEquals(w.activeIdentity()!!.subkeyKeyId, kItem.getString("keyId"))
+        assertEquals(old.identity.subkeyKeyId, kItem.getString("keyId"))
+        assertEquals(old.privateArmor, kItem.getString("privateKeyArmor"))
     }
 
     @Test
@@ -203,7 +220,7 @@ class FirstIdentityCoordinatorTest {
     }
 
     @Test
-    fun aKDiscardThatFailsStopsBeforeGenerating() {
+    fun aKThatCannotBeRemovedIsStillPreserved() {
         val w = World()
         val old = seedOldK(w)
         val stuck = object : AccountPgpKBackend {
@@ -216,9 +233,9 @@ class FirstIdentityCoordinatorTest {
         val c = FirstIdentityCoordinator(
             eoa = account, dev = w.dev, k = AccountPgpK(stuck), readKey = { RegisteredKeyRead.Absent }, readIdentity = { ChainIdentityRead.Absent },
             legacyKeyPresent = { false }, generate = { throw AssertionError("generated") }, chooseRoute = { RouteChoice.Ok(route) }, eoaKey = { accountKey.copyOf() },
-            bases = listOf("https://beamio.test"), poster = ChatRouteSubmit.Poster { _, _, _ -> throw AssertionError("posted") },
+            bases = listOf("https://beamio.test"), poster = ChatRouteSubmit.Poster { _, _, _ -> ChatRouteSubmit.Transport.Unreachable },
         )
-        assertEquals("retry_later:k_discard_failed", c.run().code)
+        assertEquals("retry_later:k_only_unregistered", c.run().code)
         assertEquals(old.identity.subkeyKeyId, w.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("keyId"))
     }
 
@@ -259,9 +276,9 @@ class FirstIdentityCoordinatorTest {
         w.dev.writePendingMeta(PendingMeta("idem-3", 0L, "first"))
         w.identityScript = mutableListOf({ _ -> ChainIdentityRead.Present(ChainIdentityView(other.identity.fingerprint, other.identity.subkeyKeyId, route)) })
         val r = w.coordinator().run()
-        assertEquals("conflict", r.code)
+        assertEquals("registered_elsewhere", r.code)
         assertTrue(w.posts.isEmpty())
-        assertTrue("the never-registered pending key is erased", w.dev.pending.state() is NativePgpVault.State.NoKey)
+        assertTrue("pending private key is retained for recovery", w.dev.pending.state() is NativePgpVault.State.Ready)
         assertTrue("no active key", w.dev.active.state() is NativePgpVault.State.NoKey)
         assertTrue(w.k.existsFor(account, PgpMigrationPolicy.WORKSPACE).not())
     }
@@ -319,12 +336,13 @@ class FirstIdentityCoordinatorTest {
         // Absent before the submission, another key after it.
         w.identityScript = mutableListOf(
             { _ -> ChainIdentityRead.Absent },
+            { _ -> ChainIdentityRead.Absent },
             { _ -> ChainIdentityRead.Present(ChainIdentityView(other.identity.fingerprint, other.identity.subkeyKeyId, route)) },
         )
-        assertEquals("conflict", w.coordinator().run().code)
+        assertEquals("registered_elsewhere", w.coordinator().run().code)
         assertEquals(1, w.posts.size)
         assertTrue(w.dev.active.state() is NativePgpVault.State.NoKey)
-        assertTrue(w.dev.pending.state() is NativePgpVault.State.NoKey)
+        assertTrue(w.dev.pending.state() is NativePgpVault.State.Ready)
     }
 
     @Test
@@ -355,13 +373,14 @@ class FirstIdentityCoordinatorTest {
     fun theRealFlightAdmitsOneAccountAtATimeAndIsReleasedAfterwards() {
         IdentityRegisterFlight.resetForTests()
         assertTrue(IdentityRegisterFlight.tryEnter(account))
-        assertFalse("the same account in another case is the same account", IdentityRegisterFlight.tryEnter(account.uppercase().replace("0X", "0x")))
+        assertTrue("the same thread may nest the account lock", IdentityRegisterFlight.tryEnter(account.uppercase().replace("0X", "0x")))
         assertTrue("another account is free", IdentityRegisterFlight.tryEnter("0x" + "cd".repeat(20)))
+        IdentityRegisterFlight.exit(account)
         IdentityRegisterFlight.exit(account)
         assertTrue(IdentityRegisterFlight.tryEnter(account))
         IdentityRegisterFlight.resetForTests()
         val busy = IdentityRegisterFlight.runExclusive(account, { "busy" }, { IdentityRegisterFlight.runExclusive(account, { "inner busy" }, { "inner ran" }) })
-        assertEquals("inner busy", busy)
+        assertEquals("inner ran", busy)
         assertEquals("released after the body", "ran", IdentityRegisterFlight.runExclusive(account, { "busy" }, { "ran" }))
     }
 
@@ -375,6 +394,7 @@ class FirstIdentityCoordinatorTest {
         w.dev.writePendingMeta(PendingMeta("idem-6", 0L, "first"))
         w.dev.markRegistering(null)
         w.failOnGenerate = true
+        w.identityScript = mutableListOf({ _ -> ChainIdentityRead.Present(ChainIdentityView(key.identity.fingerprint, key.identity.subkeyKeyId, route)) })
         assertEquals("registered", w.coordinator().run().code)
         assertTrue(w.posts.isEmpty())
         assertTrue(w.dev.pending.state() is NativePgpVault.State.NoKey)
@@ -590,7 +610,7 @@ class FirstIdentityCoordinatorTest {
             { _ -> ChainIdentityRead.Present(ChainIdentityView(other.identity.fingerprint, other.identity.subkeyKeyId, route)) },
         )
         c.coordinator().run()
-        assertEquals("failed:conflict_other_key", c.statuses.last().let { it.state + ":" + it.reason })
+        assertTrue("conflict is handed to recovery without a terminal failed event", c.statuses.isEmpty())
         val r = World().also { it.postAnswer = { ChatRouteSubmit.Transport.Answer(400, "{}") } }
         r.coordinator().run()
         assertEquals("failed:submit_4xx", r.statuses.last().let { it.state + ":" + it.reason })
@@ -653,7 +673,7 @@ class FirstIdentityCoordinatorTest {
 
     @Test
     fun aLockAtAnyPointOfTheFirstIdentityStopsEverythingAfterIt() {
-        lockSweep({ w -> w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() } }, "new account", expectedAsks = 5)
+        lockSweep({ w -> w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() } }, "new account", expectedAsks = 6)
     }
 
     @Test
@@ -689,7 +709,7 @@ class FirstIdentityCoordinatorTest {
         assertEquals("only the coordinator generates an account key", setOf("FirstIdentityCoordinator.kt", "VoiceEphemeral.kt"), callers)
         val coordinator = File("src/main/java/network/conet/chat/nativekey/FirstIdentityCoordinator.kt").readText()
         // The generation sits after the three checks (chain registered, legacy key, route) in the same function.
-        val gen = coordinator.indexOf("val generated = generate()")
+        val gen = coordinator.indexOf("trustedLegacy ?: generate().privateArmor")
         for (guard in listOf("return Result.Recovery(\"registered\")", "legacyKeyPresent()", "is RouteChoice.None -> return Result.RetryLater(\"no_route\")")) {
             assertTrue("$guard comes before the generation", coordinator.indexOf(guard) in 0 until gen)
         }

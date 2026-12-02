@@ -127,6 +127,7 @@ class AutoRecoveryTest {
         val foreign = "0x" + "cd".repeat(20)
         val o1 = recover(e1, RecChain(registered = registeredOf(own, foreign), backup = backupOf(own)), legacy = legacy(own), signer = loggingSigner(e1))
         assertEquals("pgp_migration_retry", o1.expect.action)
+        assertFalse(o1.definitive)
         assertZeroWrites(e1)
         // The registry holds another key than the candidates.
         val e2 = Env()
@@ -161,6 +162,75 @@ class AutoRecoveryTest {
         assertEquals("pgp_migration_retry", o2.expect.action)
         assertTrue(o2.logCode.contains("verify_failed"))
         assertZeroWrites(e2)
+    }
+
+    @Test
+    fun aTemporaryLegacySignFailureWithNoBackupCannotAuthorizeRotation() {
+        val e = Env()
+        val out = recover(e, RecKeyChain(own, backup = ""), legacy = legacy(own),
+            signer = RecoveryChallengeGate.ChallengeSigner { _, _, _ -> NativePgp.Outcome.fail("temporary") })
+        assertFalse(out.definitive)
+        assertEquals("pgp_migration_retry", out.expect.action)
+        assertZeroWrites(e)
+    }
+
+    @Test
+    fun unreadableLocalSourcesWithNoBackupRemainUndecided() {
+        val e = Env()
+        val unreadable = AccountPgpK(object : AccountPgpKBackend {
+            override fun get(name: String): String? = throw java.io.IOException("temporary")
+            override fun put(name: String, value: String) = false
+            override fun names(): Set<String> = throw java.io.IOException("temporary")
+            override fun remove(name: String) = false
+        })
+        val out = AutoRecovery.recover(account, vaultOf(e), unreadable, RecKeyChain(own, backup = ""), null, forms, 1L,
+            legacyReadable = false)
+        assertFalse(out.definitive)
+        assertEquals("unreadable", out.sources["k_pgp"])
+        assertEquals("unreadable", out.sources["legacy_store"])
+        assertZeroWrites(e)
+    }
+
+    @Test
+    fun unsupportedLegacyArmorWithNoBackupDoesNotAuthorizeRotation() {
+        val e = Env()
+        val malformed = BeamioChatPgpStore.LegacyCopy(account, "unsupported private key format", "")
+        val out = recover(e, RecKeyChain(own, backup = ""), legacy = malformed)
+        assertFalse(out.definitive)
+        assertEquals("invalid_format", out.sources["legacy_store"])
+        assertZeroWrites(e)
+    }
+
+    @Test
+    fun aDifferentKCandidateFallsThroughToTheBackupAndIsRetainedBeforeReplacement() {
+        val e = Env()
+        assertTrue(e.k.write(account, PgpMigrationPolicy.WORKSPACE, other.identity.subkeyKeyId, other.publicArmor, other.privateArmor, 1L))
+        val out = recover(e, RecKeyChain(own, backup = backupOf(own)))
+        assertEquals("keep_existing", out.expect.action)
+        assertEquals(own.privateArmor, e.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("privateKeyArmor"))
+        assertTrue("old encrypted K remains available", e.kBackend.inner.items.keys.any { it.startsWith("retained.") })
+    }
+
+    @Test
+    fun aFailedReplacementMirrorLeavesTheOldKAndTheRecoveredActiveKey() {
+        val e = Env()
+        assertTrue(e.k.write(account, PgpMigrationPolicy.WORKSPACE, other.identity.subkeyKeyId, other.publicArmor, other.privateArmor, 1L))
+        e.kBackend.refusePut = true
+        val out = recover(e, RecKeyChain(own, backup = backupOf(own)))
+        assertEquals("pgp_migration_retry", out.expect.action)
+        assertEquals(other.privateArmor, e.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("privateKeyArmor"))
+        assertEquals(own.identity.fingerprint, (vaultOf(e).state() as NativePgpVault.State.Ready).fingerprint.uppercase())
+    }
+
+    @Test
+    fun aKOnlyMatchingKeyIsActivatedAndMirroredAfterChallenge() {
+        val e = Env()
+        assertTrue(e.k.write(account, PgpMigrationPolicy.WORKSPACE, own.identity.subkeyKeyId, own.publicArmor, own.privateArmor, 1L))
+        val out = AutoRecovery.recover(account, vaultOf(e), e.k, RecKeyChain(own, backup = ""), null, forms, 1L, random,
+            signer = loggingSigner(e))
+        assertEquals("keep_existing", out.expect.action)
+        assertEquals(own.identity.fingerprint, (vaultOf(e).state() as NativePgpVault.State.Ready).fingerprint.uppercase())
+        assertEquals(own.privateArmor, e.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("privateKeyArmor"))
     }
 
     @Test
@@ -391,11 +461,11 @@ class AutoRecoveryTest {
     }
 
     @Test
-    fun theReadyVaultBranchMirrorsThroughTheGateAndKeepsAnExistingKWithoutReadingTheChain() {
+    fun theReadyVaultBranchChecksKAgainstTheActivePrivateKeyBeforeSettling() {
         val text = java.io.File("src/main/java/network/conet/chat/nativekey/KpgpUpgrade.kt").readText()
         val body = text.substringAfter("fun fromDevice(")
-        // An existing K_pgp returns before any chain read.
-        assertTrue(body.indexOf("if (!kAbsent) return upgrade(") in 0 until body.indexOf("readSingleTimed("))
+        // A mismatching K_pgp reaches the chain challenge before a replacement mirror.
+        assertTrue(body.contains("record.privateArmor == kItem.optString(\"privateKeyArmor\")"))
         // The Ready branch goes through the gate, not straight to the write.
         val ready = body.substringAfter("is NativePgpVault.State.Ready -> {").substringBefore("is NativePgpVault.State.Locked -> {")
         assertTrue(ready.contains("AutoRecovery.mirrorVault("))

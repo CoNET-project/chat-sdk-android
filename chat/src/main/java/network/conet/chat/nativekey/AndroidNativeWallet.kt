@@ -313,6 +313,7 @@ class AndroidVaultFiles(
         if (!src.isFile) throw IOException("vault rename source is not a file")
         if (dst.exists()) throw IOException("vault rename target exists")
         java.nio.file.Files.move(src.toPath(), dst.toPath())
+        syncDirectory(dir)
     }
 
     /**

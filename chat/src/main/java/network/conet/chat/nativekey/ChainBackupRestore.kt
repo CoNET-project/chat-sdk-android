@@ -19,16 +19,27 @@ internal object ChainBackupRestore {
         /** A backup exists but this account's key does not open it, or it does not hold a private key block. */
         object Undecryptable : Candidate()
 
+        /** Unsupported or malformed encoding cannot authorize a replacement. */
+        object InvalidFormat : Candidate()
+
         /** The decrypted private key block. It stays inside the native layer. */
         class Present(val armor: String) : Candidate()
     }
 
     fun candidate(chain: PgpRestoreChain, passwordForms: () -> List<String>?): Candidate {
-        if (!chain.chainReadable() || !chain.backupReadable()) return Candidate.Unreadable
-        val backup = chain.backupText()
+        val readable = try { chain.chainReadable() && chain.backupReadable() } catch (_: Exception) { false }
+        if (!readable) return Candidate.Unreadable
+        val backup = try { chain.backupText() } catch (_: Exception) { return Candidate.Unreadable }
         if (backup.isEmpty()) return Candidate.NoBackup
-        val forms = passwordForms() ?: return Candidate.Unreadable
-        val bytes = NativePgpBackup.decryptArmorAny(forms, backup) ?: return Candidate.Undecryptable
+        val forms = try { passwordForms() } catch (_: Exception) { null } ?: return Candidate.Unreadable
+        // The historical reader accepts only ASCII SP, HT, CR and LF between base64 characters.
+        val normalized = backup.filterNot { it == ' ' || it == '\t' || it == '\r' || it == '\n' }
+        val bytes = when (val decoded = NativePgpBackup.decryptClassified(forms, normalized)) {
+            is NativePgpBackup.Decode.Plain -> decoded.bytes
+            is NativePgpBackup.Decode.AuthFailed -> return Candidate.Undecryptable
+            is NativePgpBackup.Decode.InvalidFormat -> return Candidate.InvalidFormat
+            is NativePgpBackup.Decode.Unavailable -> return Candidate.Unreadable
+        }
         return try {
             val armor = String(bytes, Charsets.UTF_8)
             if (armor.contains("BEGIN PGP PRIVATE KEY")) Candidate.Present(armor) else Candidate.Undecryptable

@@ -4,6 +4,7 @@ import network.conet.chat.ConetChatCryptoUtil
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import javax.crypto.Cipher
+import javax.crypto.AEADBadTagException
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -19,6 +20,36 @@ import javax.crypto.spec.SecretKeySpec
 internal object NativePgpBackup {
     private const val IV_BYTES = 12
     private const val TAG_BYTES = 16
+
+    internal sealed class Decode {
+        class Plain(val bytes: ByteArray) : Decode()
+        object InvalidFormat : Decode()
+        object AuthFailed : Decode()
+        object Unavailable : Decode()
+    }
+
+    internal fun decryptClassified(forms: List<String>, text: String): Decode {
+        val raw = strictBase64(text) ?: return Decode.InvalidFormat
+        if (raw.size < IV_BYTES + TAG_BYTES) return Decode.InvalidFormat
+        if (forms.isEmpty()) return Decode.Unavailable
+        var authFailed = false
+        for (form in forms) {
+            val key = try { MessageDigest.getInstance("SHA-256").digest(form.toByteArray(Charsets.UTF_8)) }
+                catch (_: Exception) { return Decode.Unavailable }
+            try {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, raw.copyOfRange(0, IV_BYTES)))
+                return Decode.Plain(cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size)))
+            } catch (_: AEADBadTagException) {
+                authFailed = true
+            } catch (_: Exception) {
+                return Decode.Unavailable
+            } finally {
+                key.fill(0)
+            }
+        }
+        return if (authFailed) Decode.AuthFailed else Decode.Unavailable
+    }
 
     /** The PWA's `acc.signingKey.privateKey` string: "0x" + 64 lower-case hex. */
     fun passwordString(privateKey: ByteArray): String =
@@ -40,10 +71,11 @@ internal object NativePgpBackup {
      * one it was sealed with. Null when none opens it (malformed, truncated, or sealed with another key).
      */
     fun decryptArmorAny(forms: List<String>, backupBase64: String): ByteArray? {
-        for (form in forms) {
-            decryptArmor(form, backupBase64)?.let { return it }
+        return when (val result = decryptClassified(forms, backupBase64)) {
+            is Decode.Plain -> result.bytes
+            is Decode.InvalidFormat, is Decode.AuthFailed -> null
+            is Decode.Unavailable -> throw IllegalStateException("backup crypto unavailable")
         }
-        return null
     }
 
     /**
@@ -106,18 +138,7 @@ internal object NativePgpBackup {
      * the input is malformed, truncated, or the tag does not verify. Pure: no vault access.
      */
     fun decryptArmor(passwordString: String, backupBase64: String): ByteArray? {
-        val raw = strictBase64(backupBase64) ?: return null
-        if (raw.size < IV_BYTES + TAG_BYTES) return null
-        val key = MessageDigest.getInstance("SHA-256").digest(passwordString.toByteArray(Charsets.UTF_8))
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, raw.copyOfRange(0, IV_BYTES)))
-            cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size))
-        } catch (_: Exception) {
-            null
-        } finally {
-            key.fill(0)
-        }
+        return decryptArmorAny(listOf(passwordString), backupBase64)
     }
 
     /** The first subkey's 64-bit key ID, upper-case hex: the PWA's `subkeyKeyID` (`getKeyIDs()[1]`, chat.ts:43 reading). */

@@ -18,14 +18,16 @@ are of 2026-12-02.
 2. Only a successful read that says "no record" is a trusted absence. An RPC error, a timeout, an empty answer, a null answer, or a wrong chain id is
    unknown: the SDK retries and generates nothing.
    The 2026-12-02 follow-up applies the same single-node rule to the account registry and all other SDK chain reads, including account creation, migration, recovery, history and Guardian roster checks; a missing second endpoint no longer blocks registration checks.
-3. A trusted absence generates a PGP key, stores it as pending, registers it (signed by the account key) and reads it back before it becomes the active key.
-4. A registration on the chain is recovered from the chain backup (`AutoRecovery`). When the recovery cannot be done for a decided reason (no backup, a
-   backup that does not open, or a backup key that does not verify against the registration), a new key replaces the registration (rotation). The
-   registration is read back before the new key becomes active. Old messages encrypted to the replaced key are not readable; that is accepted.
-5. A local key that cannot be used (a pending slot with a missing record or marker, a marker mismatch, an account mismatch, or an unreadable slot
-   confirmed unrecoverable) is not waited on forever. The chain decides first: a trusted absence erases it and generates; a registration recovers
-   (an account mismatch is renamed aside, not deleted). An unreadable slot is retried across starts and is judged dead only when its wrapping key is
-   confirmed gone.
+3. A trusted absence generates a PGP key only when no existing private-key source needs preservation. The pending key, route and submission intent
+   are read back before POST. A readable pending key with missing metadata is reused after reconciliation; a usable legacy key with an explicit
+   matching account owner is registered as the original key. Neither is deleted to make a new key.
+   A K-only account with a trusted absence retains its private key and retries; its registration policy requires a separate decision.
+4. A registration is recovered from K, the legacy store, a readable pending key or the chain backup. Every candidate is checked against the registered
+   account, fingerprint and subkey, then signs a fresh challenge. A temporary read, sign or verification fault keeps recovery undecided.
+5. Rotation requires every source to be ruled out and is bound to the old registered identity and backup digest. Old rotation metadata grants no
+   overwrite authority. The target and backup are reread before submission; a changed target returns to recovery. A successful replacement is read
+   back on the original route before activation. The old encrypted K is retained before its mirror is replaced.
+6. An incomplete or unreadable pending slot is preserved and retried. A chain absence alone does not prove its private key was never used.
 
 ## Status events (`firstIdentityStatus`)
 
@@ -36,12 +38,16 @@ are of 2026-12-02.
 - New reasons: `local_key_missing`, `local_key_unreadable`, `recovery_required`, `awaiting_unlock`, `rotated`.
 - `registered` is sent only when the run did first-identity work (a submission or an activation). An already registered account that is only
   reconciled sends no event.
+- `failed` is reserved for a definite server 4xx. A conflict returns to recovery, and a local signing fault retries. Events held before sink
+  installation, or rejected by a throwing sink, are replayed after the sink is installed.
 
 ## Storage and performance
 
-- The directory is synced after each vault write (rename) and removal. A pending key is written record, read back, marker, then metadata. A crash
-  leaves no record, a record without its marker, a ready key without metadata (never submitted), or a complete key with its metadata.
+- The directory is synced after each vault write, isolation rename and removal. A pending key is written record, read back, marker, route metadata,
+  then submission intent. Its metadata, active key and K mirror are read back before cleanup. A failed boundary retains usable key material.
 - An existing account with no pending artifact is reconciled from the public identity snapshot in the full mode too, so it does not decrypt on every start.
+- An ambiguous POST is reconciled on the same pending key and route before a later retry. This local reread does not provide an atomic cross-device
+  compare-and-set; another device can still change the registration after the last check.
 
 ## Unchanged in 0.2.34
 

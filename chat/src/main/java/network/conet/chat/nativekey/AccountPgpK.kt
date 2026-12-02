@@ -97,6 +97,33 @@ internal class AccountPgpK(private val backend: AccountPgpKBackend) {
         return if (removed) AccountPgpKWrite.FAILED else AccountPgpKWrite.FAILED_RESIDUE
     }
 
+    /** Keeps a readable encrypted copy of the old private key before replacing a verified registration's K mirror. */
+    fun replaceRetainingOld(eoa: String, workspace: String, expectedOldKeyId: String, keyId: String,
+                            publicArmor: String, privateArmor: String, createdAt: Long): Boolean {
+        val name = itemName(eoa, workspace)
+        val oldRaw = backend.get(name) ?: return false
+        val old = read(eoa, workspace) ?: return false
+        if (!old.optString("keyId").equals(expectedOldKeyId, ignoreCase = true) ||
+            NativePgp.parseSecret(old.optString("privateKeyArmor")) == null) return false
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(oldRaw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val backupName = "retained.$name.$digest"
+        val retained = backend.get(backupName)
+        if (retained != null && retained != oldRaw) return false
+        if (retained == null && !backend.put(backupName, oldRaw)) return false
+        if (backend.get(backupName) != oldRaw) return false
+        val written = runCatching { write(eoa, workspace, keyId, publicArmor, privateArmor, createdAt) }.getOrDefault(false)
+        val confirmed = if (written) runCatching {
+            val current = read(eoa, workspace) ?: return@runCatching false
+            current.optString("keyId").equals(keyId, ignoreCase = true) &&
+                current.optString("privateKeyArmor") == privateArmor
+        }.getOrDefault(false) else false
+        if (confirmed) return true
+        // The old encrypted value remains available under backupName even if this rollback cannot be completed now.
+        runCatching { backend.put(name, oldRaw) && backend.get(name) == oldRaw }
+        return false
+    }
+
     /**
      * Removes the item of [eoa] in [workspace] (a local key that was never registered on the chain; the first-identity coordinator calls it only after
      * the chain read confirmed no record). True when the item is gone afterwards.

@@ -225,6 +225,25 @@ class RegistrationReadbackTest {
         assertNull("another account has none", FirstIdentityRegistered.routeArmor("0x" + "cd".repeat(20), roster))
         // The coordinator records the route only when the readback matched (the registration paths and the already-complete path).
         val src = File("src/main/java/network/conet/chat/nativekey/FirstIdentityCoordinator.kt").readText()
-        assertEquals(4, Regex("FirstIdentityRegistered\\.record\\(account, ").findAll(src).count())
+        assertEquals(5, Regex("FirstIdentityRegistered\\.record\\(account, ").findAll(src).count())
+    }
+
+    @Test
+    fun accountFlightIsReentrantForTheRecoveryCallerAndBusyForAnotherThread() {
+        IdentityRegisterFlight.resetForTests()
+        assertTrue(IdentityRegisterFlight.tryEnter(account))
+        assertTrue(IdentityRegisterFlight.tryEnter(account))
+        var otherThreadEntered = true
+        Thread { otherThreadEntered = IdentityRegisterFlight.tryEnter(account) }.apply { start(); join() }
+        assertFalse(otherThreadEntered)
+        IdentityRegisterFlight.exit(account)
+        Thread { otherThreadEntered = IdentityRegisterFlight.tryEnter(account) }.apply { start(); join() }
+        assertFalse(otherThreadEntered)
+        IdentityRegisterFlight.exit(account)
+        Thread {
+            otherThreadEntered = IdentityRegisterFlight.tryEnter(account)
+            if (otherThreadEntered) IdentityRegisterFlight.exit(account)
+        }.apply { start(); join() }
+        assertTrue(otherThreadEntered)
     }
 }

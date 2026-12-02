@@ -21,6 +21,7 @@ class RotationOnUnrecoverableTest {
         val w = FiWorld()
         val other = w.otherKey()
         w.keyRead = w.registeredKeyOf(other)
+        w.rotationPermit = RotationPermit(other.identity, "empty")
         w.identity = { if (w.posts.isEmpty()) w.registeredOn(other.identity) else w.registeredOn(w.pendingIdentity()) }
         val r = w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run()
         assertEquals("registered", r.code)
@@ -39,6 +40,7 @@ class RotationOnUnrecoverableTest {
         val w = FiWorld()
         val other = w.otherKey()
         w.keyRead = w.registeredKeyOf(other)
+        w.rotationPermit = RotationPermit(other.identity, "empty")
         var chainShowsNew = false
         w.identity = { if (chainShowsNew) w.registeredOn(w.pendingIdentity()) else w.registeredOn(other.identity) }
         // The first submission is accepted, but the chain does not show the new key in the window: retry, and the rotate kind is kept.
@@ -67,6 +69,7 @@ class RotationOnUnrecoverableTest {
         val w = FiWorld()
         val other = w.otherKey()
         w.keyRead = w.registeredKeyOf(other)
+        w.rotationPermit = RotationPermit(other.identity, "empty")
         w.lock = { LockState.LOCKED }
         w.failOnGenerate = true
         assertEquals("retry_later:passcode_not_provided", w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run().code)
@@ -98,7 +101,8 @@ class RotationOnUnrecoverableTest {
     @Test
     fun aBackupThatDoesNotOpenIsDefinitive() {
         val w = FiWorld()
-        val out = recoveryWith(w, registeredChain(w, backup = "not-a-backup!!"), listOf("pw"))
+        val backup = NativePgpBackup.encryptArmor("different", "not a key".toByteArray(), ByteArray(12))
+        val out = recoveryWith(w, registeredChain(w, backup = backup), listOf("pw"))
         assertEquals("backup_undecryptable", out.logCode)
         assertTrue(out.definitive)
     }

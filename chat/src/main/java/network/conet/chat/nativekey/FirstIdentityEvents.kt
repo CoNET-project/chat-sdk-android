@@ -33,8 +33,31 @@ internal object FirstIdentityEvents {
     /** The sink the module installs (its event channel). Null until installed. */
     @Volatile
     internal var sink: ((JSONObject) -> Unit)? = null
+        set(value) {
+            field = value
+            if (value != null) replay(value)
+        }
+
+    /** The account of the live page session; null means the page has no account to receive an identity event yet. */
+    @Volatile internal var activeAccount: (() -> String?)? = null
 
     private val terminal: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val pending = LinkedHashMap<String, FirstIdentityStatus>()
+    private val monitor = Any()
+
+    internal fun installSink(value: (JSONObject) -> Unit) { sink = value }
+    internal fun flush() { sink?.let { replay(it) } }
+
+    private fun replay(out: (JSONObject) -> Unit) = synchronized(monitor) {
+        for ((account, status) in pending.toMap()) {
+            val selected = activeAccount?.let { runCatching { it()?.lowercase() }.getOrNull() }
+            if (activeAccount != null && selected != account) continue
+            if (runCatching { out(body(status)) }.isSuccess) {
+                pending.remove(account)
+                if (status.state == "registered" || status.state == "failed") terminal.add(account)
+            }
+        }
+    }
 
     /** The event body of [status]: the whitelist keys only. */
     fun body(status: FirstIdentityStatus): JSONObject {
@@ -48,14 +71,26 @@ internal object FirstIdentityEvents {
     /** Sends [status] for [account] (the account only keys the terminal latch; it is never sent). */
     fun emit(account: String, status: FirstIdentityStatus) {
         if (status.state !in STATES) return
-        val out = sink ?: return
         val key = account.lowercase()
-        if (key in terminal) return
-        if (status.state == "registered" || status.state == "failed") terminal.add(key)
-        out(body(status))
+        synchronized(monitor) {
+            if (key in terminal && status.state == "registering") terminal.remove(key)
+            if (pending[key]?.state in setOf("registered", "failed") && status.state == "registering") pending.remove(key)
+            if (key in terminal || pending[key]?.state in setOf("registered", "failed")) return
+            val selected = activeAccount?.let { runCatching { it()?.lowercase() }.getOrNull() }
+            val out = sink
+            if (out == null || (activeAccount != null && selected != key) || runCatching { out(body(status)) }.isFailure) {
+                pending[key] = status
+            } else if (status.state == "registered" || status.state == "failed") {
+                terminal.add(key)
+            }
+        }
     }
 
     internal fun resetForTests() {
-        terminal.clear()
+        synchronized(monitor) {
+            terminal.clear()
+            pending.clear()
+            activeAccount = null
+        }
     }
 }

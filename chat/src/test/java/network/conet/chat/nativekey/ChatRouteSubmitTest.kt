@@ -72,13 +72,12 @@ class ChatRouteSubmitTest {
     }
 
     @Test
-    fun ip05_timeoutNotRegisteredRetriesOnceWithAFreshSignature() {
+    fun ip05_timeoutWithUnknownOutcomeWaitsForALaterReconciliation() {
         val posts = mutableListOf<String>()
-        // The check before the retry: not registered. The retry is answered ok, and the check after it shows the keyId.
+        // A sent request may settle after the check; a later coordinator run keeps the same pending key and route.
         val out = run(listOf(timeout, ok), chain(false, true), listOf(ip), posts)
-        assertEquals(ChatRouteSubmit.Outcome.Submitted, out)
-        assertEquals(2, posts.size)
-        assertFalse(posts[0] == posts[1]) // re-signed: a fresh nonce, never a blind resend
+        assertEquals(ChatRouteSubmit.Outcome.NetworkUnavailable, out)
+        assertEquals(1, posts.size)
     }
 
     @Test

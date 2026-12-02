@@ -37,6 +37,9 @@ internal class FiWorld(val account: String = "0x" + "ab".repeat(20)) {
     val statuses = mutableListOf<FirstIdentityStatus>()
     val logs = mutableListOf<String>()
     var lock: () -> LockState = { LockState.UNLOCKED }
+    var rotationPermit: RotationPermit? = null
+    var rotationProbe: () -> RotationPermit? = { rotationPermit }
+    var recoveryStillDefinitive: () -> Boolean = { true }
 
     /** The registered key of another account-holder (a key that is not this device's), on [route]. */
     fun otherKey(): RecPgp = RecKeys.generate(account, random)
@@ -74,6 +77,9 @@ internal class FiWorld(val account: String = "0x" + "ab".repeat(20)) {
         emit = { statuses += it },
         lockState = { lock() },
         mode = mode,
+        rotationPermit = rotationPermit,
+        readRotationPermit = { rotationProbe() },
+        recheckRecovery = { recoveryStillDefinitive() },
     )
 
     /** The identity of the key that is pending now (null when the pending slot cannot be read or is empty). */

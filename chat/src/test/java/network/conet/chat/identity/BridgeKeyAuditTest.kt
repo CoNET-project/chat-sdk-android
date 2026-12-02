@@ -243,6 +243,23 @@ class BridgeKeyAuditTest {
             "AccountPgpK.kt" to listOf(
                 // K (25.52Y.1): the SDK account PGP item is written to the encrypted SDK store, with its private armor, and never over the bridge.
                 ".put(\"privateKeyArmor\", privateArmor)",
+                "NativePgp.parseSecret(old.optString(\"privateKeyArmor\")) == null) return false",
+                "current.optString(\"privateKeyArmor\") == privateArmor",
+            ),
+            "AutoRecovery.kt" to listOf(
+                // These read only the encrypted K item inside the native recovery boundary.
+                "existing.optString(\"privateKeyArmor\") == key.privateArmor) ||",
+                "existing.optString(\"publicKeyArmor\") == verified.publicArmor && existing.optString(\"privateKeyArmor\") == verified.privateArmor",
+                "val armor = localK.optString(\"privateKeyArmor\")",
+            ),
+            "FirstIdentityCoordinator.kt" to listOf(
+                // The K mirror is checked before the pending key is removed.
+                "existing.optString(\"publicKeyArmor\") == publicArmor && existing.optString(\"privateKeyArmor\") == armor) true",
+                "if (back?.optString(\"keyId\") != identity.subkeyKeyId || back.optString(\"privateKeyArmor\") != armor)",
+            ),
+            "KpgpUpgrade.kt" to listOf(
+                "record.privateArmor == kItem.optString(\"privateKeyArmor\"))",
+                "val secret = NativePgp.parseSecret(kItem.optString(\"privateKeyArmor\"))",
             ),
             "PageCopyState.kt" to listOf(
                 // pageCopyState (25.52PY.15 第 15 项, PY.17): a stored-record read of the page copy's key, to decide the state only. The result is

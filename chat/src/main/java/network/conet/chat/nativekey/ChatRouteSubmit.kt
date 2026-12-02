@@ -24,7 +24,7 @@ internal object ChatRouteSubmit {
 
     sealed class Outcome {
         object Submitted : Outcome()
-        class Refused(val code: String) : Outcome()
+        class Refused(val code: String, val definitive: Boolean = false) : Outcome()
         object NetworkUnavailable : Outcome()
 
         /** The chain holds another key for the account: nothing is overwritten and nothing is resent. */
@@ -142,10 +142,17 @@ internal object ChatRouteSubmit {
                                 else -> Outcome.Refused("chain_refused")
                             }
                         }
-                        if (t.status !in 500..599) return Outcome.Refused("chain_refused")
+                        if (t.status !in 500..599) return Outcome.Refused("chain_refused", t.status in 400..499)
                         retryable = true
                     }
-                    is Transport.Ambiguous -> retryable = true
+                    is Transport.Ambiguous -> {
+                        // A sent request with no answer may still settle later. Keep the same pending key and route for a later reconciliation.
+                        return when (chain.state(false)) {
+                            ChainState.MATCH -> Outcome.Submitted
+                            ChainState.CONFLICT -> Outcome.Conflict
+                            else -> Outcome.NetworkUnavailable
+                        }
+                    }
                 }
                 if (retryable) {
                     when (chain.state(false)) {

@@ -52,11 +52,11 @@ class FirstIdentityEventsReasonsTest {
     }
 
     @Test
-    fun registeredAndFailedAreTerminalInTheProcess() {
+    fun aNewRegisteringAttemptReopensTheAccountEventSession() {
         FirstIdentityEvents.emit("0xAB", FirstIdentityStatus("registered"))
         FirstIdentityEvents.emit("0xab", FirstIdentityStatus("registering"))
         FirstIdentityEvents.emit("0xab", FirstIdentityStatus("retry_later", "read_unavailable", 1, 1_000L))
-        assertEquals("only the registered event reaches the page", listOf("registered"), sent.map { it.getString("state") })
+        assertEquals(listOf("registered", "registering", "retry_later"), sent.map { it.getString("state") })
     }
 
     @Test

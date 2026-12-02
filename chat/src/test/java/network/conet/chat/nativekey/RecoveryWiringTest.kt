@@ -296,7 +296,7 @@ class RecoveryWiringTest {
             "PgpRestoreMachine.kt" to "val putResult = verifiedKey?.let { VerifiedPgpActivation.write(dev.active, it) } ?: dev.active.put(dev.account, armor, \"\")", // gate null: older fixtures only
             "PgpRestoreMachine.kt" to "if (dev.pending.put(dev.account, key.armorText(), \"\") != NativePgpVault.Put.OK) {", // a new key waiting for its registration
             "RecoveryChallengeGate.kt" to "vault.put(key.account, key.privateArmor, \"\", overwrite = false)", // the activation of a verified key
-            "FirstIdentityCoordinator.kt" to "val put = dev.pending.put(account, generated.privateArmor, \"\")", // the key generated on the confirmed-no-record branch, kept pending
+            "FirstIdentityCoordinator.kt" to "val put = dev.pending.put(account, armor, \"\")", // a new or explicitly owned legacy key kept pending
             "FirstIdentityCoordinator.kt" to "val put = dev.active.put(account, armor, \"\")", // the pending key after its registration was read back
         ).sortedBy { it.first + it.second }
         assertEquals("the vault put calls changed", allowed, vaultPutLines())
