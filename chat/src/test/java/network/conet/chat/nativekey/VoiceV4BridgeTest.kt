@@ -23,4 +23,14 @@ class VoiceV4BridgeTest {
         assertTrue(VoiceEphemeralBridge.execute(forget(), owner, false).getBoolean("ok"))
         assertNull(VoiceChannelKeys.lookup(sid))
     }
+
+    @Test fun successfulBridgeAckResultsHaveNoNestedOk() {
+        VoiceEphemeral.clearAll()
+        val prepared = VoiceEphemeralBridge.execute(prepare(), owner, true)
+        assertTrue(prepared.getBoolean("ok"))
+        val preparedAck = VoiceEphemeralBridge.ackResult(prepared, true)
+        assertEquals(setOf("channel"), preparedAck.keys().asSequence().toSet())
+        val forgottenAck = VoiceEphemeralBridge.ackResult(VoiceEphemeralBridge.execute(forget(), owner, false), false)
+        assertEquals(0, forgottenAck.length())
+    }
 }

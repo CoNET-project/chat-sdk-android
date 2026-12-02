@@ -4,6 +4,10 @@ import org.json.JSONObject
 
 /** Strict page bridge for the two V4 operations exposed to PWA. */
 internal object VoiceEphemeralBridge {
+    /** Strip the native API envelope before the outer bridge ACK wraps the result. */
+    fun ackResult(native: JSONObject, prepare: Boolean): JSONObject =
+        if (prepare) JSONObject().put("channel", native.getJSONObject("channel")) else JSONObject()
+
     fun execute(body: JSONObject, owner: String?, prepare: Boolean): JSONObject {
         val allowed = if (prepare) VoiceEphemeral.PREPARE_FIELDS else VoiceEphemeral.FORGET_FIELDS
         val expected = if (prepare) "voiceEphemeralPrepare" else "voiceEphemeralForget"

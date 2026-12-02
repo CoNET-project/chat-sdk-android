@@ -10,8 +10,8 @@ class VoiceV4EndFrameGate(
     private val peerRole: Int,
 ) {
     companion object {
-        // Provisional T_sys values; replace together with boundary vectors after cross-device clock tests.
-        const val MAX_PAST_MS = 30_000L
+        // r2 engineering window; cross-device clock, lock-screen and SSE latency still need release validation.
+        const val MAX_PAST_MS = 60_000L
         const val MAX_FUTURE_MS = 5_000L
         private val frameKeys = setOf("type", "callId", "sessionId", "from", "at", "seq", "sig")
         fun canonical(frame: JSONObject): String = listOf(
@@ -37,7 +37,8 @@ class VoiceV4EndFrameGate(
         }
         val at = integer(frame.opt("at")) ?: return false
         val seq = integer(frame.opt("seq")) ?: return false
-        if (at < 0 || nowMs - at > MAX_PAST_MS || at - nowMs > MAX_FUTURE_MS ||
+        if (at < 0 || at > 9007199254740991L || nowMs < 0 || nowMs > 9007199254740991L ||
+            nowMs - at > MAX_PAST_MS || at - nowMs > MAX_FUTURE_MS ||
             seq <= acceptedSeq || seq < 1 || seq > 9007199254740991L) return false
         if (VoiceV4Wire.recover(canonical(frame), frame.opt("sig") as? String ?: "") != peerEoa) return false
         acceptedSeq = seq

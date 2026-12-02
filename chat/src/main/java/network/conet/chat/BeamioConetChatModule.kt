@@ -3776,7 +3776,8 @@ object BeamioConetChatModule {
         val owner = currentSession()?.eoa?.takeIf { it.isNotBlank() } ?: NativeSessionState.readyEoa()
         val readyOwner = owner?.takeIf { NativeSessionState.readyEoa() == it }
         val result = network.conet.chat.nativekey.VoiceEphemeralBridge.execute(body, readyOwner, prepare)
-        if (result.optBoolean("ok")) ack(echoId(body), true, result = result)
+        if (result.optBoolean("ok")) ack(echoId(body), true,
+            result = network.conet.chat.nativekey.VoiceEphemeralBridge.ackResult(result, prepare))
         else ack(echoId(body), false, error = result.optString("error", "bad_request"))
     }
 

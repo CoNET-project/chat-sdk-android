@@ -35,4 +35,19 @@ class VoiceV4EndFrameTest {
         assertFalse(VoiceV4EndFrameGate(callId, sessionId, "0x" + "0".repeat(40), 0).admit(frame(), 0, fresh))
         assertFalse(VoiceV4EndFrameGate(callId, sessionId, caller, 0).admit(frame(), 0, fresh + VoiceV4EndFrameGate.MAX_PAST_MS + 1))
     }
+
+    @Test fun r2WindowRunsAllSignedBoundaryMutations() {
+        val cases = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/crypto/at-window.json")!!.readText()).getJSONArray("cases")
+        for (i in 0 until cases.length()) {
+            val item = cases.getJSONObject(i)
+            val gate = VoiceV4EndFrameGate(callId, sessionId, caller, 0)
+            val signed = frame()
+            val now = item.getLong("now")
+            when (item.getString("id")) {
+                "duplicate" -> { assertTrue(gate.admit(signed, 0, now)); assertFalse(gate.admit(signed, 0, now)) }
+                "invalid-high-seq" -> { assertFalse(gate.admit(JSONObject(signed.toString()).put("seq", 999999), 0, now)); assertTrue(gate.admit(signed, 0, now)) }
+                else -> assertEquals(item.getString("id"), item.getString("expect") == "accept", gate.admit(signed, 0, now))
+            }
+        }
+    }
 }
