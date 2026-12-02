@@ -172,7 +172,7 @@ object VoiceV4Wire {
         if (number(offer, "timestamp") != created || created > nowMs + FUTURE_OFFER_MS || nowMs > expires || expires < created) return "time"
         val cv = offer.optJSONObject("cv") ?: return "channel"
         val cV = offer.optJSONObject("cV") ?: return "channel"
-        if (string(cv, "sid") == string(cV, "sid") || listOf(string(cv, "sid"), string(cV, "sid")).contains(sessionId)) return "channel_sid"
+        if (listOf(callId, sessionId, string(cv, "sid"), string(cV, "sid")).toSet().size != 4) return "channel_sid"
         if (!channelOk(cv, "cv", callId, sessionId, from, expires, nowMs) ||
             !channelOk(cV, "cV", callId, sessionId, from, expires, nowMs)) return "channel"
         if (recover(offerCanonical(offer), string(offer, "sig") ?: "") != from) return "signature"
@@ -196,7 +196,7 @@ object VoiceV4Wire {
         val ev = accept.optJSONObject("ev") ?: return "channel"
         val eV = accept.optJSONObject("eV") ?: return "channel"
         val all = listOf(offer.getJSONObject("cv"), offer.getJSONObject("cV"), ev, eV)
-        if (all.map { string(it, "sid") }.toSet().size != 4 || all.any { string(it, "sid") == string(offer, "sessionId") }) return "channel_sid"
+        if ((listOf(string(offer, "callId"), string(offer, "sessionId")) + all.map { string(it, "sid") }).toSet().size != 6) return "channel_sid"
         for ((role, c) in listOf("ev" to ev, "eV" to eV)) {
             if (!channelOk(c, role, offer.getString("callId"), offer.getString("sessionId"), from, expires, nowMs)) return "channel"
         }

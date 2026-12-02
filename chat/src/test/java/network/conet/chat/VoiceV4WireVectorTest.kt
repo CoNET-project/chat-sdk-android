@@ -1,5 +1,6 @@
 package network.conet.chat
 
+import network.conet.chat.nativekey.Eip191Signer
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -44,5 +45,23 @@ class VoiceV4WireVectorTest {
         assertNotNull(VoiceV4Wire.verifyAccept(offer, tampered, offer.getString("from"), now))
         val malformed = JSONObject(accept.toString()).put("payer", offer.getString("to"))
         assertFalse(VoiceV4Wire.acceptShape(malformed, offer.getString("from"), now))
+    }
+
+    @Test fun signedCallIdAndChannelSidCollisionsFailBeforeAdmission() {
+        val offer = fixture.getJSONObject("offer")
+        val accept = fixture.getJSONObject("accept")
+        val badOffer = JSONObject(offer.toString())
+        badOffer.getJSONObject("cv").put("sid", badOffer.getString("callId"))
+        badOffer.put("sig", Eip191Signer.sign(ByteArray(32) { 0x11 },
+            VoiceV4Wire.offerCanonical(badOffer).toByteArray(Charsets.UTF_8)))
+        assertEquals(badOffer.getString("from"), VoiceV4Wire.recover(VoiceV4Wire.offerCanonical(badOffer), badOffer.getString("sig")))
+        assertNotNull(VoiceV4Wire.verifyOffer(badOffer, offer.getString("to"), now))
+
+        val badAccept = JSONObject(accept.toString())
+        badAccept.getJSONObject("ev").put("sid", offer.getString("callId"))
+        badAccept.put("sig", Eip191Signer.sign(ByteArray(32) { 0x22 },
+            VoiceV4Wire.acceptCanonical(offer, badAccept).toByteArray(Charsets.UTF_8)))
+        assertEquals(badAccept.getString("from"), VoiceV4Wire.recover(VoiceV4Wire.acceptCanonical(offer, badAccept), badAccept.getString("sig")))
+        assertNotNull(VoiceV4Wire.verifyAccept(offer, badAccept, offer.getString("from"), now))
     }
 }
