@@ -122,7 +122,7 @@ class KeyPathGuardTest {
     @Test
     fun inboundDecryptionRunsInTheVaultAndTheWebViewHoldsNoPgpKey() {
         val listen = File("src/main/java/network/conet/chat/BeamioConetChatListenSession.kt").readText()
-        assertTrue("inbound decrypt goes through the wallet (shipped armor first, then the vault)", listen.contains("NativeWallet.decryptInbound(app, armored)"))
+        assertTrue("inbound decrypt uses the listen session account", listen.contains("NativeWallet.decryptInbound(app, armored, session.eoa)"))
         assertFalse(listen.contains("decryptInboundArmor"))
         val host = File("src/main/java/network/conet/chat/BeamioOpenPgpHost.kt").readText()
         assertFalse("WebView host still decrypts with a private key", host.contains("decryptInboundArmor"))

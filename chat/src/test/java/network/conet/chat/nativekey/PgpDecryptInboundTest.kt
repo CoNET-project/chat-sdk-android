@@ -179,6 +179,44 @@ class PgpDecryptInboundTest {
         assertEquals("account_mismatch", answer.error)
     }
 
+    @Test fun legacyFromPreviousAccountCannotBlockCurrentAccountInbound() {
+        val old = NativePgpKeyGen.generate("old-account <old@synthetic.invalid>", SecureRandom())
+        val armor = encryptLiteral(publicArmor(), "for current account".toByteArray(), PGPLiteralData.UTF8)
+        assertNull(PgpDecryptInbound.legacyAnswerOrNull(request(armor), null, old.privateArmor, account))
+        var activeTried = false
+        val answer = PgpDecryptInbound.legacyAnswerOrNull(request(armor), account, old.privateArmor,
+            "0x0000000000000000000000000000000000000001") ?: run {
+            activeTried = true
+            PgpDecryptInbound.answer(request(armor), account, sourceOf(vaultWithRecipientKey()))
+        }
+        assertTrue(activeTried)
+        assertEquals("for current account", answer.result!!.getString("plaintext"))
+    }
+
+    @Test fun sameAccountOldAndNewRecipientKeysBothDecrypt() {
+        val old = NativePgpKeyGen.generate("old-key <old@synthetic.invalid>", SecureRandom())
+        val active = sourceOf(vaultWithRecipientKey())
+        for ((target, expectedActive) in listOf(old.publicArmor to false, publicArmor() to true)) {
+            val armor = encryptLiteral(target, "same-account".toByteArray(), PGPLiteralData.UTF8)
+            var activeTried = false
+            val answer = PgpDecryptInbound.legacyAnswerOrNull(request(armor), account, old.privateArmor, account) ?: run {
+                activeTried = true
+                PgpDecryptInbound.answer(request(armor), account, active)
+            }
+            assertEquals(expectedActive, activeTried)
+            assertEquals("same-account", answer.result!!.getString("plaintext"))
+        }
+    }
+
+    @Test fun damagedSameAccountLegacyKeyCannotBlockActiveKey() {
+        val armor = encryptLiteral(publicArmor(), "active survives".toByteArray(), PGPLiteralData.UTF8)
+        val answer = PgpDecryptInbound.legacyAnswerOrNull(request(armor), account,
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----\nbroken\n-----END PGP PRIVATE KEY BLOCK-----", account) ?: run {
+            PgpDecryptInbound.answer(request(armor), account, sourceOf(vaultWithRecipientKey()))
+        }
+        assertEquals("active survives", answer.result!!.getString("plaintext"))
+    }
+
     @Test
     fun theGateRefusesBeforeAnyPayloadIsRead() {
         assertEquals("no_key", PgpDecryptInbound.gateRefusal(Gate.G0, locked = false))

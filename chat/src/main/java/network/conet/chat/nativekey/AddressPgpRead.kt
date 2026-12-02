@@ -67,14 +67,16 @@ internal object AddressPgpRead {
         }
         if (!exists && (a.isNotEmpty() || p.isNotEmpty() || c.isNotEmpty())) return null
         if (exists && p.isBlank()) return null
-        return Record(a, p, c, exists)
+        val record = Record(a, p, c, exists)
+        return record.takeIf { canonicalRecord(it).contentEquals(b) }
     }
 
     /** Decodes a single `string` return. `null` when malformed. The empty string is a valid result. */
     fun decodeString(hex: String): String? {
         val b = hexToBytes(hex) ?: return null
         if (b.size < 64 || b.size % 32 != 0) return null
-        return readString(b, wordAsInt(b, 0) ?: return null, 32)
+        val value = readString(b, wordAsInt(b, 0) ?: return null, 32) ?: return null
+        return value.takeIf { (word(32) + canonicalString(it)).contentEquals(b) }
     }
 
     /**
@@ -190,7 +192,7 @@ internal object AddressPgpRead {
     }
 
     private fun wordAsInt(b: ByteArray, at: Int): Int? {
-        if (at < 0 || at + 32 > b.size) return null
+        if (at < 0 || at > b.size - 32) return null
         for (i in 0 until 28) if (b[at + i] != 0.toByte()) return null
         val v = ((b[at + 28].toInt() and 0xFF) shl 24) or ((b[at + 29].toInt() and 0xFF) shl 16) or
             ((b[at + 30].toInt() and 0xFF) shl 8) or (b[at + 31].toInt() and 0xFF)
@@ -204,6 +206,23 @@ internal object AddressPgpRead {
         val paddedEnd = start + ((len.toLong() + 31) / 32) * 32
         if (paddedEnd > b.size) return null
         return String(b, start.toInt(), len, Charsets.UTF_8)
+    }
+
+    private fun word(value: Int): ByteArray = ByteArray(32).also { b ->
+        for (i in 0 until 4) b[31 - i] = (value ushr (8 * i)).toByte()
+    }
+
+    private fun canonicalString(value: String): ByteArray {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        return word(bytes.size) + bytes + ByteArray((32 - bytes.size % 32) % 32)
+    }
+
+    private fun canonicalRecord(record: Record): ByteArray {
+        val id = canonicalString(record.pgpKeyId)
+        val public = canonicalString(record.publicKeyArmored)
+        val encrypted = canonicalString(record.encryptKeyArmored)
+        return word(128) + word(128 + id.size) + word(128 + id.size + public.size) +
+            word(if (record.exists) 1 else 0) + id + public + encrypted
     }
 
     private fun hexToBytes(hex: String): ByteArray? {

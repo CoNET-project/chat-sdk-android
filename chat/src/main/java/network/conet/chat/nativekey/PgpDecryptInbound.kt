@@ -64,6 +64,12 @@ internal object PgpDecryptInbound {
     /** The reqId when it is valid (25.52AW.1: a string of 1 to 64 printable ASCII, or an integer 0 to 2^53-1), else null. */
     fun reqIdOf(body: JSONObject): Any? = body.opt("reqId")?.takeIf { ShellRecordPolicy.reqIdValid(it) }
 
+    /** A legacy key may serve only its own current account. Any old-key refusal lets the active key try the message. */
+    internal fun legacyAnswerOrNull(body: JSONObject, sessionEoa: String?, shipped: String?, legacyOwner: String?): Answer? {
+        if (shipped == null || !LegacyPgpReader.belongsToCurrentAccount(legacyOwner, sessionEoa)) return null
+        return LegacyPgpReader.inboundAnswer(shipped, legacyOwner!!, body).takeIf { it.ok }
+    }
+
     /** The first forbidden key name found at any depth, or null. */
     internal fun forbiddenKey(node: Any?): String? = when (node) {
         is JSONObject -> node.keys().asSequence().map { it.toString() }.firstNotNullOfOrNull { k ->

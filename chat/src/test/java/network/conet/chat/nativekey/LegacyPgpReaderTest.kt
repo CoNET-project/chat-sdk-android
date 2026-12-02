@@ -80,10 +80,19 @@ class LegacyPgpReaderTest {
     /** Positive: the listen decrypt and the wallet's inbound functions read the shipped armor first. */
     @Test
     fun theInboundDecryptPrefersTheShippedArmor() {
-        assertTrue(listen.contains("NativeWallet.decryptInbound(app, armored)"))
-        val fn = wallet.substringAfter("internal fun decryptInbound(context: Context, armored: String): NativePgp.Outcome").substringBefore("\n    }")
-        assertTrue(fn.contains("LegacyPgpReader.shippedArmor(app)"))
-        assertTrue(fn.indexOf("LegacyPgpReader.decryptWith") < fn.indexOf("pgp(app).decryptInbound"))
+        assertTrue(listen.contains("NativeWallet.decryptInbound(app, armored, session.eoa)"))
+        val fn = wallet.substringAfter("internal fun decryptInbound(context: Context, armored: String, currentAccount: String): NativePgp.Outcome").substringBefore("\n    }")
+        assertTrue(fn.contains("LegacyPgpReader.shippedArmorForAccount(app, activePgp.account)"))
+        assertTrue(fn.contains("pgpFor(app, currentAccount)"))
+        assertTrue(fn.indexOf("LegacyPgpReader.decryptWith") < fn.indexOf("activePgp.decryptInbound"))
+    }
+
+    @Test fun aLegacyOwnerMustMatchTheCurrentAccount() {
+        val a = "0x0000000000000000000000000000000000000001"
+        val b = "0x0000000000000000000000000000000000000002"
+        assertTrue(LegacyPgpReader.belongsToCurrentAccount(a.uppercase(), a))
+        assertFalse(LegacyPgpReader.belongsToCurrentAccount(a, b))
+        assertFalse(LegacyPgpReader.belongsToCurrentAccount(null, b))
     }
 
     /** bcpg encryption to a public armor (the app's route encryption shape: UTF-8 literal, zlib, AES-256). */

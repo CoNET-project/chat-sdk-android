@@ -74,7 +74,9 @@ class LegacyPgpBridgeTest {
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8)
         val fn = module.substringAfter("private fun handlePgpDecryptInbound(body: JSONObject) {").substringBefore("\n    }\n")
         assertTrue(fn.indexOf("LegacyPgpReader.shippedArmor(ctx)") in 0 until fn.indexOf("NoKeyGate.gateOf"))
-        assertTrue(fn.contains("LegacyPgpReader.inboundAnswer(shipped, legacyEoa, body)"))
+        assertTrue(fn.contains("PgpDecryptInbound.legacyAnswerOrNull("))
+        val selector = File("src/main/java/network/conet/chat/nativekey/PgpDecryptInbound.kt").readText(Charsets.UTF_8)
+        assertTrue(selector.contains("LegacyPgpReader.belongsToCurrentAccount(legacyOwner, sessionEoa)"))
         val shippedBlock = fn.substringBefore("NoKeyGate.gateOf")
         assertFalse("the shipped path writes no store", shippedBlock.contains("pgpVault.put(") || shippedBlock.contains("clear(") || shippedBlock.contains("save("))
     }

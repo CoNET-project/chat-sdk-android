@@ -464,26 +464,28 @@ object NativeWallet {
     }
 
     /**
-     * Inbound PGP decryption (2026-11-22): the shipped PGP store decides when its private armor exists (read only, LegacyPgpReader);
-     * otherwise the native PGP vault decrypts. Nothing is written by either path.
+     * Inbound PGP decryption: only the current account's shipped key is tried first (read only, LegacyPgpReader);
+     * then its active vault key. Nothing is written by either path.
      */
-    internal fun decryptInbound(context: Context, armored: String): NativePgp.Outcome {
+    internal fun decryptInbound(context: Context, armored: String, currentAccount: String): NativePgp.Outcome {
         val app = context.applicationContext
-        val shipped = LegacyPgpReader.shippedArmor(app)
+        val activePgp = pgpFor(app, currentAccount)
+        val shipped = LegacyPgpReader.shippedArmorForAccount(app, activePgp.account)
         val legacy = shipped?.let { LegacyPgpReader.decryptWith(it, armored) }
         if (legacy?.ok == true) return legacy
-        val active = pgp(app).decryptInbound(armored)
-        return if (active.ok) active else legacy ?: active
+        val active = activePgp.decryptInbound(armored)
+        return active
     }
 
     /** The literal form of [decryptInbound] (same precedence). */
-    internal fun decryptInboundLiteral(context: Context, armored: String): NativePgp.LiteralResult {
+    internal fun decryptInboundLiteral(context: Context, armored: String, currentAccount: String): NativePgp.LiteralResult {
         val app = context.applicationContext
-        val shipped = LegacyPgpReader.shippedArmor(app)
+        val activePgp = pgpFor(app, currentAccount)
+        val shipped = LegacyPgpReader.shippedArmorForAccount(app, activePgp.account)
         val legacy = shipped?.let { LegacyPgpReader.decryptLiteralWith(it, armored) }
         if (legacy?.ok == true) return legacy
-        val active = pgp(app).decryptInboundLiteral(armored)
-        return if (active.ok) active else legacy ?: active
+        val active = activePgp.decryptInboundLiteral(armored)
+        return active
     }
 
     /** The active PGP record of [eoa]. A value that is not a canonical address serves no record. */

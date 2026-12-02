@@ -8,6 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
 
 /**
  * AddressPGP read-only access (spec 25.36) on the JVM. The RPC is a fake, so no endpoint is contacted. The ABI encodings
@@ -59,6 +60,20 @@ class AddressPgpReadTest {
         assertEquals(AddressPgpRead.Record("123456", armor, "", true), rec)
     }
 
+    @Test fun aRealShapePublicArmorAndEncryptedBackupRemainReadable() {
+        val sample = JSONObject(File("../spec/pgp-backup-compat-vectors.v1.json").readText(Charsets.UTF_8))
+            .getJSONArray("positives").getJSONObject(0)
+        val pgp = sample.getJSONObject("pgp")
+        val publicArmor = pgp.getString("publicArmor")
+        val backup = sample.getJSONObject("backup").getString("base64")
+        val recordHex = encodeRecord(pgp.getString("keyID"), publicArmor, backup, true)
+        val expected = AddressPgpRead.Record(pgp.getString("keyID"), publicArmor, backup, true)
+        assertEquals(expected, AddressPgpRead.decodeRecord(recordHex))
+        val snap = AddressPgpRead.snapshot(FakeRpc(recordHex = recordHex, backupHex = encodeOneString(backup)), contract, eoa).getOrThrow()
+        assertEquals(expected, snap.record)
+        assertEquals(backup, snap.backupText)
+    }
+
     @Test
     fun anAbsentRecordDecodesAsNotExisting() {
         val rec = AddressPgpRead.decodeRecord(encodeRecord("", "", "", false))!!
@@ -72,6 +87,19 @@ class AddressPgpReadTest {
         assertEquals("ciphertext", AddressPgpRead.decodeString(encodeOneString("ciphertext")))
     }
 
+    @Test fun dynamicAnswersRequireCanonicalAbiBytes() {
+        val absent = encodeRecord("", "", "", false)
+        val sharedTail = hex(word(128) + word(128) + word(128) + word(0) + encodeString(""))
+        val reordered = hex(word(192) + word(128) + word(160) + word(0) + encodeString("") + encodeString("") + encodeString(""))
+        val extraTail = absent + "00".repeat(32)
+        val nonzeroPadding = encodeOneString("x").dropLast(2) + "01"
+        assertEquals(AddressPgpRead.Record("", "", "", false), AddressPgpRead.decodeRecord(absent))
+        assertEquals("x", AddressPgpRead.decodeString(encodeOneString("x")))
+        for (bad in listOf(sharedTail, reordered, extraTail)) assertNull(AddressPgpRead.decodeRecord(bad))
+        assertNull(AddressPgpRead.decodeString(nonzeroPadding))
+        assertNull(AddressPgpRead.decodeString(encodeOneString("") + "00".repeat(32)))
+    }
+
     @Test
     fun malformedAnswersDecodeAsNull() {
         assertNull(AddressPgpRead.decodeRecord("0x"))
@@ -79,6 +107,7 @@ class AddressPgpReadTest {
         assertNull(AddressPgpRead.decodeRecord("0xzz"))
         // A string offset past the end of the data.
         assertNull(AddressPgpRead.decodeString(hex(word(4096))))
+        assertNull(AddressPgpRead.decodeString(hex(word(Int.MAX_VALUE.toLong()) + word(0))))
         assertNull(AddressPgpRead.decodeRecord(hex(ByteArray(128))))
         assertNull(AddressPgpRead.decodeString(hex(ByteArray(64))))
         assertNull(AddressPgpRead.decodeRecord(hex(word(32) + word(128) + word(160) + word(0) + encodeString("") + encodeString("") + encodeString(""))))
@@ -194,6 +223,10 @@ class AddressPgpReadTest {
             FakeRpc(recordHex = absent, backupHex = hex(ByteArray(64))),
             FakeRpc(recordHex = hex(word(32) + word(128) + word(160) + word(0) + encodeString("") + encodeString("") + encodeString("")), backupHex = encodeOneString("")),
             FakeRpc(recordHex = hex(word(128) + word(160) + word(192) + word(2) + encodeString("") + encodeString("") + encodeString("")), backupHex = encodeOneString("")),
+            FakeRpc(recordHex = hex(word(128) + word(128) + word(128) + word(0) + encodeString("")), backupHex = encodeOneString("")),
+            FakeRpc(recordHex = hex(word(192) + word(128) + word(160) + word(0) + encodeString("") + encodeString("") + encodeString("")), backupHex = encodeOneString("")),
+            FakeRpc(recordHex = absent + "00".repeat(32), backupHex = encodeOneString("")),
+            FakeRpc(recordHex = absent, backupHex = encodeOneString("x").dropLast(2) + "01"),
         )
         for (rpc in cases) {
             val w = FiWorld()

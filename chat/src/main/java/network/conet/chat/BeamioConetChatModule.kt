@@ -1714,18 +1714,20 @@ object BeamioConetChatModule {
         }
         if (reqId == null) return refuse("bad_request")
         val ctx = appContext ?: return refuse("not_ready")
-        // 2026-11-22: when the shipped PGP private armor exists, the inbound decrypt reads it (read only) and is not refused by the vault's
-        // NoKey state (no application gate). The account is the shipped store's owner. Without the armor the vault path runs.
-        LegacyPgpReader.shippedArmor(ctx)?.let { shipped ->
-            val legacyEoa = runCatching { BeamioChatPgpStore.legacyOwnerEoa(ctx) }.getOrNull()?.lowercase()
-                ?: return refuse("not_ready")
-            val answer = LegacyPgpReader.inboundAnswer(shipped, legacyEoa, body)
-            if (answer.ok) {
-                emitEvent(JSONObject().put("type", "ack").put("reqId", reqId).put("ok", true).put("result", answer.result))
-                Log.i(TAG, "pgpDecryptInbound result=ok source=shipped")
-                return
-            }
-            if (answer.error != "recipient_mismatch") return refuse(answer.error ?: "decrypt_failed")
+        // The shipped key belongs to its recorded account only; a different current session must use its own active key.
+        // An old key that is not the recipient or cannot decrypt must not block the active key of this account.
+        val chatEoa = currentSession()?.eoa?.takeIf { it.isNotEmpty() }
+        val nativeEoa = NativeSessionState.readyEoa()
+        val sessionEoa = if (chatEoa != null && nativeEoa != null && !chatEoa.equals(nativeEoa, ignoreCase = true))
+            null else chatEoa ?: nativeEoa
+        val legacy = PgpDecryptInbound.legacyAnswerOrNull(
+            body, sessionEoa, LegacyPgpReader.shippedArmor(ctx),
+            runCatching { BeamioChatPgpStore.legacyOwnerEoa(ctx) }.getOrNull(),
+        )
+        if (legacy != null) {
+            emitEvent(JSONObject().put("type", "ack").put("reqId", reqId).put("ok", true).put("result", legacy.result))
+            Log.i(TAG, "pgpDecryptInbound result=ok source=shipped")
+            return
         }
         val vault = NativeWallet.vault(ctx)
         // An unreadable vault is unknown: not_ready, one answer (25.52Y.84), never a gate that allows a decrypt.
@@ -1753,7 +1755,7 @@ object BeamioConetChatModule {
                 null
             }
             override fun decryptLiteral(armoredMessage: String): NativePgp.LiteralResult = try {
-                NativeWallet.decryptInboundLiteral(ctx, armoredMessage)
+                NativeWallet.decryptInboundLiteral(ctx, armoredMessage, eoa)
             } catch (_: Exception) {
                 NativePgp.LiteralResult.fail("store_unreadable")
             }

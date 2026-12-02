@@ -20,6 +20,17 @@ internal object LegacyPgpReader {
         null
     }
 
+    internal fun belongsToCurrentAccount(legacyOwner: String?, currentAccount: String?): Boolean =
+        !legacyOwner.isNullOrBlank() && !currentAccount.isNullOrBlank() &&
+            legacyOwner.equals(currentAccount, ignoreCase = true)
+
+    internal fun shippedArmorForAccount(app: Context, currentAccount: String): String? {
+        if (currentAccount == NativePgpVault.NO_ACCOUNT) return null
+        val armor = shippedArmor(app) ?: return null
+        val owner = runCatching { BeamioChatPgpStore.legacyOwnerEoa(app) }.getOrNull()
+        return armor.takeIf { belongsToCurrentAccount(owner, currentAccount) }
+    }
+
     /** Decrypts [armored] with the shipped armor [legacyArmor]. Refusals as [NativePgp.decryptMessage]. */
     fun decryptWith(legacyArmor: String, armored: String): NativePgp.Outcome {
         val secret = NativePgp.parseSecret(legacyArmor) ?: return NativePgp.Outcome.fail("bad_pgp_key")
