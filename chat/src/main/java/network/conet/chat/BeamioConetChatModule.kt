@@ -1720,10 +1720,12 @@ object BeamioConetChatModule {
             val legacyEoa = runCatching { BeamioChatPgpStore.legacyOwnerEoa(ctx) }.getOrNull()?.lowercase()
                 ?: return refuse("not_ready")
             val answer = LegacyPgpReader.inboundAnswer(shipped, legacyEoa, body)
-            if (!answer.ok) return refuse(answer.error ?: "decrypt_failed")
-            emitEvent(JSONObject().put("type", "ack").put("reqId", reqId).put("ok", true).put("result", answer.result))
-            Log.i(TAG, "pgpDecryptInbound result=ok source=shipped")
-            return
+            if (answer.ok) {
+                emitEvent(JSONObject().put("type", "ack").put("reqId", reqId).put("ok", true).put("result", answer.result))
+                Log.i(TAG, "pgpDecryptInbound result=ok source=shipped")
+                return
+            }
+            if (answer.error != "recipient_mismatch") return refuse(answer.error ?: "decrypt_failed")
         }
         val vault = NativeWallet.vault(ctx)
         // An unreadable vault is unknown: not_ready, one answer (25.52Y.84), never a gate that allows a decrypt.

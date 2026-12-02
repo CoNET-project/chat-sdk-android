@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Read-only access to AddressPGP (spec 25.36, P-IMP-PGP): the public record `_pgpKeys(address)` and the encrypted backup
@@ -55,23 +56,25 @@ internal object AddressPgpRead {
     /** Decodes `(string, string, string, bool)`. `null` for anything that is not a well-formed encoding. */
     fun decodeRecord(hex: String): Record? {
         val b = hexToBytes(hex) ?: return null
-        if (b.size < 128) return null
-        val a = readString(b, wordAsInt(b, 0) ?: return null) ?: return null
-        val p = readString(b, wordAsInt(b, 32) ?: return null) ?: return null
-        val c = readString(b, wordAsInt(b, 64) ?: return null) ?: return null
+        if (b.size < 128 || b.size % 32 != 0) return null
+        val a = readString(b, wordAsInt(b, 0) ?: return null, 128) ?: return null
+        val p = readString(b, wordAsInt(b, 32) ?: return null, 128) ?: return null
+        val c = readString(b, wordAsInt(b, 64) ?: return null, 128) ?: return null
         val exists = when (wordAsInt(b, 96)) {
             0 -> false
             1 -> true
             else -> return null
         }
+        if (!exists && (a.isNotEmpty() || p.isNotEmpty() || c.isNotEmpty())) return null
+        if (exists && p.isBlank()) return null
         return Record(a, p, c, exists)
     }
 
     /** Decodes a single `string` return. `null` when malformed. The empty string is a valid result. */
     fun decodeString(hex: String): String? {
         val b = hexToBytes(hex) ?: return null
-        if (b.size < 64) return null
-        return readString(b, wordAsInt(b, 0) ?: return null)
+        if (b.size < 64 || b.size % 32 != 0) return null
+        return readString(b, wordAsInt(b, 0) ?: return null, 32)
     }
 
     /**
@@ -157,6 +160,7 @@ internal object AddressPgpRead {
         }
 
         override fun call(method: String, params: JSONArray): Any? {
+            val requestId = nextRpcId.incrementAndGet()
             val conn = URL(url).openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "POST"
@@ -164,17 +168,25 @@ internal object AddressPgpRead {
                 conn.readTimeout = timeoutMs
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
-                val body = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
+                val body = JSONObject().put("jsonrpc", "2.0").put("id", requestId).put("method", method).put("params", params)
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode !in 200..299) error("http ${conn.responseCode}")
                 val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val reply = JSONObject(text)
-                if (reply.has("error") && !reply.isNull("error")) error("rpc error")
-                return reply.opt("result")
+                return parseRpcReply(JSONObject(text), requestId)
             } finally {
                 conn.disconnect()
             }
         }
+    }
+
+    private val nextRpcId = AtomicLong(System.currentTimeMillis())
+
+    internal fun parseRpcReply(reply: JSONObject, requestId: Long): Any {
+        if (reply.opt("jsonrpc") != "2.0" || !reply.has("id") || reply.opt("id") !is Number ||
+            reply.opt("id").toString() != requestId.toString() || reply.has("result") == reply.has("error"))
+            error(SOURCE_UNAVAILABLE)
+        if (reply.has("error")) error(SOURCE_UNAVAILABLE)
+        return reply.opt("result")?.takeUnless { it === JSONObject.NULL } ?: error(SOURCE_UNAVAILABLE)
     }
 
     private fun wordAsInt(b: ByteArray, at: Int): Int? {
@@ -185,14 +197,17 @@ internal object AddressPgpRead {
         return if (v < 0) null else v
     }
 
-    private fun readString(b: ByteArray, offset: Int): String? {
+    private fun readString(b: ByteArray, offset: Int, headLength: Int): String? {
+        if (offset < headLength || offset % 32 != 0) return null
         val len = wordAsInt(b, offset) ?: return null
-        val start = offset + 32
-        if (start < 0 || start + len > b.size) return null
-        return String(b, start, len, Charsets.UTF_8)
+        val start = offset.toLong() + 32
+        val paddedEnd = start + ((len.toLong() + 31) / 32) * 32
+        if (paddedEnd > b.size) return null
+        return String(b, start.toInt(), len, Charsets.UTF_8)
     }
 
     private fun hexToBytes(hex: String): ByteArray? {
+        if (!hex.startsWith("0x")) return null
         val h = hex.removePrefix("0x")
         if (h.length % 2 != 0 || !Regex("[0-9a-fA-F]*").matches(h)) return null
         return ByteArray(h.length / 2) { h.substring(it * 2, it * 2 + 2).toInt(16).toByte() }

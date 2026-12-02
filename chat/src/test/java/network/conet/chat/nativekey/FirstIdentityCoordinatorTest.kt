@@ -193,7 +193,7 @@ class FirstIdentityCoordinatorTest {
         assertEquals(1, w.posts.size)
     }
 
-    @Test fun aLegacyPublicRingMismatchRetainsTheCopyAndGenerates() {
+    @Test fun aLegacyPublicRingMismatchImportsTheOriginalPrivateKey() {
         val w = World()
         val legacy = RecKeys.generate(account, random)
         w.legacy = true
@@ -201,9 +201,9 @@ class FirstIdentityCoordinatorTest {
         w.trustedLegacyPublic = RecKeys.generate(account, random).publicArmor
         w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
         assertEquals("registered", w.coordinator().run().code)
-        assertEquals(1, w.generated)
+        assertEquals(0, w.generated)
         assertEquals(legacy.privateArmor, w.trustedLegacy)
-        assertNotEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
+        assertEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
     }
 
     @Test

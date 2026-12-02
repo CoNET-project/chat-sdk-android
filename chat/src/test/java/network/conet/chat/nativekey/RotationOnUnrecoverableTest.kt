@@ -16,6 +16,28 @@ class RotationOnUnrecoverableTest {
     @Before
     fun reset() = FirstIdentityCoordinator.resetAttemptsForTests()
 
+    @Test fun orphanedPendingRotationRebindsToCurrentChainAndConvergesAfterRestart() {
+        val w = FiWorld()
+        val old = w.otherKey()
+        val pending = w.otherKey()
+        w.keyRead = w.registeredKeyOf(old)
+        w.rotationPermit = RotationPermit(old.identity, "empty")
+        w.files.failWrite = NativePgpVault.pendingMetaName(w.account)
+        w.identity = { if (w.posts.isEmpty()) w.registeredOn(old.identity) else w.registeredOn(pending.identity) }
+        w.injectedKey = pending
+        assertEquals("retry_later:pending_meta_write_failed", w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run().code)
+        assertEquals(pending.identity.subkeyKeyId, w.pendingIdentity()!!.subkeyKeyId)
+        assertTrue(w.posts.isEmpty())
+        w.files.failWrite = null
+        w.dev = PgpRestoreDevice("d", w.account, w.wrap, w.files)
+        w.failOnGenerate = true
+        assertEquals("registered", w.coordinator().run().code)
+        assertEquals(pending.identity.subkeyKeyId, w.pendingIdentity()!!.subkeyKeyId)
+        assertEquals("registered", w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run().code)
+        assertEquals(pending.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
+        assertEquals(1, w.posts.size)
+    }
+
     @Test
     fun aRegistrationWeCannotRecoverIsReplacedByANewKeyAndReadBack() {
         val w = FiWorld()

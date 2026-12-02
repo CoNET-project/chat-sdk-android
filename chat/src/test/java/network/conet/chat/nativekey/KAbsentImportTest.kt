@@ -2,6 +2,15 @@ package network.conet.chat.nativekey
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.bouncycastle.bcpg.CompressionAlgorithmTags
+import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
+import org.bouncycastle.openpgp.*
+import org.bouncycastle.openpgp.operator.bc.*
+import org.bouncycastle.bcpg.ArmoredOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.security.SecureRandom
+import java.util.Date
 
 /** The old private key survives first registration and every interrupted durable step. */
 class KAbsentImportTest {
@@ -37,24 +46,55 @@ class KAbsentImportTest {
         assertEquals(old.privateArmor, w.kBackend.items.values.single().let { org.json.JSONObject(it).getString("privateKeyArmor") })
     }
 
-    @Test fun definitivelyMismatchedKIsRetainedBeforeGenerating() {
-        for (damage in listOf("public", "owner")) {
+    @Test fun mismatchedKPublicMetadataIsRepairedAndOriginalKeyRegistered() {
+        for (damage in listOf("public", "keyId")) {
             val (w, old) = world()
             val name = w.k.itemName(w.account, PgpMigrationPolicy.WORKSPACE)
             val original = w.kBackend.items[name]!!
             val item = org.json.JSONObject(original)
             val altered = when (damage) {
                 "public" -> item.put("publicKeyArmor", w.otherKey().publicArmor)
-                else -> item.put("eoa", "0x" + "cd".repeat(20))
+                else -> item.put("keyId", "0000000000000000")
             }.toString()
             w.kBackend.items[name] = altered
             w.failOnGenerate = false
             w.identity = { if (w.posts.isEmpty()) ChainIdentityRead.Absent else w.registeredOn(w.pendingIdentity() ?: w.activeIdentity()) }
             assertEquals(damage, "registered", w.coordinator().run().code)
-            assertEquals(1, w.generated)
-            assertTrue(w.kBackend.items.values.contains(altered))
-            assertNotEquals(old.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
+            assertEquals(0, w.generated)
+            assertEquals(old.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
+            assertEquals(old.identity.subkeyKeyId, w.k.read(w.account, PgpMigrationPolicy.WORKSPACE)!!.getString("keyId"))
         }
+    }
+
+    @Test fun repairedKDecryptsInboundAfterColdRestart() {
+        val (w, old) = world()
+        val name = w.k.itemName(w.account, PgpMigrationPolicy.WORKSPACE)
+        w.kBackend.items[name] = org.json.JSONObject(w.kBackend.items[name]!!)
+            .put("publicKeyArmor", w.otherKey().publicArmor).toString()
+        assertEquals("registered", w.coordinator().run().code)
+        assertEquals(0, w.generated)
+        w.dev = PgpRestoreDevice("d", w.account, w.wrap, w.files)
+        assertEquals("hello after restart", w.dev.active.decryptInbound(encryptTo(old.publicArmor, "hello after restart")).value)
+    }
+
+    private fun encryptTo(publicArmor: String, text: String): String {
+        val ring = PGPPublicKeyRing(PGPUtil.getDecoderStream(publicArmor.byteInputStream()), BcKeyFingerprintCalculator())
+        val key = ring.publicKeys.asSequence().first { !it.isMasterKey && it.isEncryptionKey }
+        val literal = text.toByteArray(Charsets.UTF_8)
+        val compressed = ByteArrayOutputStream()
+        val generator = PGPCompressedDataGenerator(CompressionAlgorithmTags.ZLIB)
+        val out: OutputStream = generator.open(compressed)
+        PGPLiteralDataGenerator().open(out, PGPLiteralData.UTF8, "", literal.size.toLong(), Date()).use { it.write(literal) }
+        generator.close()
+        val armor = ByteArrayOutputStream()
+        val armored = ArmoredOutputStream.builder().clearHeaders().build(armor)
+        val random = SecureRandom()
+        val encrypted = PGPEncryptedDataGenerator(BcPGPDataEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256)
+            .setWithIntegrityPacket(true).setSecureRandom(random))
+        encrypted.addMethod(BcPublicKeyKeyEncryptionMethodGenerator(key).setSecureRandom(random))
+        encrypted.open(armored, compressed.size().toLong()).use { it.write(compressed.toByteArray()) }
+        armored.close()
+        return armor.toString(Charsets.UTF_8.name())
     }
 
     @Test fun finalChainReadBecomingPresentHandsOffToRecovery() {

@@ -226,7 +226,10 @@ internal class FirstIdentityCoordinator(
         if (rotating) {
             val permit = rotationPermit ?: return Result.RetryLater("rotation_unbound")
             val current = readRotationPermit() ?: return Result.RetryLater("chain_unreadable")
-            if (permit != current || !recheckRecovery()) return Result.Recovery("recovery_recheck")
+            val registered = (chain as RegisteredKeyRead.Present).key
+            if (permit != current || !permit.target.fingerprint.equals(registered.fingerprint, ignoreCase = true) ||
+                !permit.target.subkeyKeyId.equals(registered.subkeyKeyId, ignoreCase = true) || !recheckRecovery())
+                return Result.Recovery("recovery_recheck")
         }
         notUnlocked()?.let { return it }
         val trustedK = if (kOnly && !rotating) when (val candidate = k.candidateForFirstIdentity(account, PgpMigrationPolicy.WORKSPACE)) {
@@ -240,7 +243,7 @@ internal class FirstIdentityCoordinator(
                 null -> return Result.RetryLater("legacy_unreadable")
                 true -> {
                     val armor = legacyArmor() ?: return Result.RetryLater("legacy_key_present")
-                    when (LocalPgpImportCheck.check(armor, legacyPublicArmor())) {
+                    when (LocalPgpImportCheck.check(armor)) {
                         is LocalPgpImportCheck.Result.Valid -> armor
                         is LocalPgpImportCheck.Result.Invalid -> null // the original encrypted legacy copy remains in its store.
                         is LocalPgpImportCheck.Result.Unknown -> return Result.RetryLater("legacy_key_unconfirmed")
@@ -258,9 +261,15 @@ internal class FirstIdentityCoordinator(
         if (dead == "orphan") {
             if (dev.pendingDisabled()) return Result.RetryLater("pending_disabled")
             val identity = pendingIdentity() ?: return Result.RetryLater("pending_unreadable")
-            val meta = PendingMeta(newIdemKey(), 0L, PENDING_KIND_FIRST, version = 2,
+            val permit = if (rotating) rotationPermit else null
+            val meta = PendingMeta(newIdemKey(), 0L, if (rotating) PENDING_KIND_ROTATE else PENDING_KIND_FIRST, version = 2,
+                oldFingerprint = permit?.target?.fingerprint, oldSubkeyKeyId = permit?.target?.subkeyKeyId,
+                backupDigest = permit?.backupDigest,
                 newFingerprint = identity.fingerprint, newSubkeyKeyId = identity.subkeyKeyId, routeKeyId = route)
-            try { dev.writePendingMeta(meta) } catch (_: Exception) { return Result.RetryLater("pending_meta_write_failed") }
+            try {
+                dev.writePendingMeta(meta)
+                if (dev.pendingMeta() != meta) return Result.RetryLater("pending_meta_write_failed")
+            } catch (_: Exception) { return Result.RetryLater("pending_meta_write_failed") }
             return submitFlow(meta, resume = true)
         }
 

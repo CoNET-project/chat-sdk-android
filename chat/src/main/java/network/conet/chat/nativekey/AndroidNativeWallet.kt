@@ -470,14 +470,20 @@ object NativeWallet {
     internal fun decryptInbound(context: Context, armored: String): NativePgp.Outcome {
         val app = context.applicationContext
         val shipped = LegacyPgpReader.shippedArmor(app)
-        return if (shipped != null) LegacyPgpReader.decryptWith(shipped, armored) else pgp(app).decryptInbound(armored)
+        val legacy = shipped?.let { LegacyPgpReader.decryptWith(it, armored) }
+        if (legacy?.ok == true) return legacy
+        val active = pgp(app).decryptInbound(armored)
+        return if (active.ok) active else legacy ?: active
     }
 
     /** The literal form of [decryptInbound] (same precedence). */
     internal fun decryptInboundLiteral(context: Context, armored: String): NativePgp.LiteralResult {
         val app = context.applicationContext
         val shipped = LegacyPgpReader.shippedArmor(app)
-        return if (shipped != null) LegacyPgpReader.decryptLiteralWith(shipped, armored) else pgp(app).decryptInboundLiteral(armored)
+        val legacy = shipped?.let { LegacyPgpReader.decryptLiteralWith(it, armored) }
+        if (legacy?.ok == true) return legacy
+        val active = pgp(app).decryptInboundLiteral(armored)
+        return if (active.ok) active else legacy ?: active
     }
 
     /** The active PGP record of [eoa]. A value that is not a canonical address serves no record. */

@@ -53,6 +53,18 @@ are of 2026-12-02.
 - If the final chain read before POST finds a different registration, the pending private key remains and recovery takes over. A cold restart after
   an interrupted import resumes the same key from the durable pending record.
 
+## Review fixes after the first candidate
+
+- The single-node JSON-RPC transport uses a unique request id and accepts only a matching id, `jsonrpc: "2.0"`, and exactly one of `result` or
+  `error`. ABI strings require a word-aligned offset after the response head and a bounded length. A malformed complete-length response is unknown,
+  never a confirmed absence. An absent AddressPGP record must have empty fields; a present record must have a public key.
+- A usable legacy or K private key remains the identity when saved public metadata disagrees. The SDK derives the public key and subkey from the
+  private key, verifies a local challenge, repairs the encrypted K metadata after preserving its previous value, and imports the original key.
+  An uncertain cryptographic operation retries. Inbound decryption tries the active key when the shipped legacy key is not the recipient.
+- If a rotation stops after writing its pending key but before writing metadata, a restart first offers recovery. A later definitive rotation
+  decision binds the same pending key to the current registered fingerprint, subkey and backup digest as `kind=rotate`, reads the metadata back,
+  and resumes the existing rotation submission. No orphan is submitted as a first registration against an existing chain identity.
+
 ## Unchanged in 0.2.34
 
 - Passcode and account creation remain under the UI's control; a locked UI does not stop the first identity.

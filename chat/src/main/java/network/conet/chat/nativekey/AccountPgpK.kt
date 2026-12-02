@@ -57,9 +57,23 @@ internal class AccountPgpK(private val backend: AccountPgpKBackend) {
         val armor = item.optString("privateKeyArmor")
         val publicArmor = item.optString("publicKeyArmor")
         val keyId = item.optString("keyId")
-        if (armor.isBlank() || publicArmor.isBlank() || keyId.isBlank()) return retainInvalid(name, raw)
-        return when (LocalPgpImportCheck.check(armor, publicArmor, keyId)) {
-            is LocalPgpImportCheck.Result.Valid -> ImportCandidate.Valid(armor)
+        if (armor.isBlank()) return retainInvalid(name, raw)
+        return when (val checked = LocalPgpImportCheck.check(armor)) {
+            is LocalPgpImportCheck.Result.Valid -> {
+                val derivedPublic = NativePgpKeyGen.publicArmorOf(armor) ?: return ImportCandidate.Unknown
+                if (publicArmor == derivedPublic && keyId.equals(checked.identity.subkeyKeyId, ignoreCase = true))
+                    ImportCandidate.Valid(armor)
+                else {
+                    // The encrypted private key is authoritative. Preserve the old item before repairing its public metadata.
+                    if (retainInvalid(name, raw) !is ImportCandidate.InvalidRetained) return ImportCandidate.Unknown
+                    val repaired = JSONObject(item.toString()).put("publicKeyArmor", derivedPublic)
+                        .put("keyId", checked.identity.subkeyKeyId).toString()
+                    try {
+                        if (!backend.put(name, repaired) || backend.get(name) != repaired) return ImportCandidate.Unknown
+                    } catch (_: Exception) { return ImportCandidate.Unknown }
+                    ImportCandidate.Valid(armor)
+                }
+            }
             is LocalPgpImportCheck.Result.Invalid -> retainInvalid(name, raw)
             is LocalPgpImportCheck.Result.Unknown -> ImportCandidate.Unknown
         }

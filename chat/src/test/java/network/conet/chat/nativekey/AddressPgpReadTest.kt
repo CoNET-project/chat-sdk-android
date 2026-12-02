@@ -79,6 +79,20 @@ class AddressPgpReadTest {
         assertNull(AddressPgpRead.decodeRecord("0xzz"))
         // A string offset past the end of the data.
         assertNull(AddressPgpRead.decodeString(hex(word(4096))))
+        assertNull(AddressPgpRead.decodeRecord(hex(ByteArray(128))))
+        assertNull(AddressPgpRead.decodeString(hex(ByteArray(64))))
+        assertNull(AddressPgpRead.decodeRecord(hex(word(32) + word(128) + word(160) + word(0) + encodeString("") + encodeString("") + encodeString(""))))
+        assertNull(AddressPgpRead.decodeString(hex(word(0) + word(0))))
+        assertNull(AddressPgpRead.decodeRecord(hex(word(128) + word(160) + word(192) + word(2) + encodeString("") + encodeString("") + encodeString(""))))
+        assertNull(AddressPgpRead.decodeRecord(encodeRecord("stale", "", "", false)))
+        assertNull(AddressPgpRead.decodeRecord(encodeRecord("", "", "", true)))
+    }
+
+    @Test fun malformedCompleteAnswersNeverBecomeAnAbsentSnapshot() {
+        for (record in listOf(hex(ByteArray(128)), hex(word(32) + word(128) + word(160) + word(0) + encodeString("") + encodeString("") + encodeString("")))) {
+            assertTrue(AddressPgpRead.snapshot(FakeRpc(recordHex = record, backupHex = encodeOneString("")), contract, eoa).isFailure)
+        }
+        assertTrue(AddressPgpRead.snapshot(FakeRpc(recordHex = encodeRecord("", "", "", false), backupHex = hex(ByteArray(64))), contract, eoa).isFailure)
     }
 
     /** Fake JSON-RPC: records every call and answers from the given table. */
@@ -92,6 +106,7 @@ class AddressPgpReadTest {
         override fun call(method: String, params: JSONArray): Any? {
             calls += method to params
             return when (method) {
+                "eth_chainId" -> "0x36ca6"
                 "eth_blockNumber" -> block
                 "eth_call" -> {
                     val data = params.getJSONObject(0).getString("data")
@@ -153,6 +168,59 @@ class AddressPgpReadTest {
             AddressPgpRead.HttpRpc("http://rpc.example.invalid")
             fail("plain http must be refused")
         } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    @Test fun rpcReplyRequiresMatchingIdVersionAndExactlyOneOutcome() {
+        val valid = JSONObject().put("jsonrpc", "2.0").put("id", 17).put("result", "0x2a")
+        assertEquals("0x2a", AddressPgpRead.parseRpcReply(valid, 17))
+        for (bad in listOf(
+            JSONObject(valid.toString()).put("id", 18),
+            JSONObject(valid.toString()).also { it.remove("jsonrpc") },
+            JSONObject(valid.toString()).put("jsonrpc", "1.0"),
+            JSONObject(valid.toString()).put("error", JSONObject().put("code", -1)),
+            JSONObject().put("jsonrpc", "2.0").put("id", 17),
+            JSONObject().put("jsonrpc", "2.0").put("id", 17).put("result", JSONObject.NULL),
+        )) {
+            try { AddressPgpRead.parseRpcReply(bad, 17); fail("malformed RPC reply accepted: $bad") }
+            catch (_: IllegalStateException) { }
+        }
+    }
+
+    @Test fun malformedChainAnswersNeverGenerateOrPost() {
+        val absent = encodeRecord("", "", "", false)
+        val cases = listOf(
+            FakeRpc(recordHex = hex(ByteArray(128)), backupHex = encodeOneString("")),
+            FakeRpc(recordHex = absent, backupHex = hex(ByteArray(64))),
+            FakeRpc(recordHex = hex(word(32) + word(128) + word(160) + word(0) + encodeString("") + encodeString("") + encodeString("")), backupHex = encodeOneString("")),
+            FakeRpc(recordHex = hex(word(128) + word(160) + word(192) + word(2) + encodeString("") + encodeString("") + encodeString("")), backupHex = encodeOneString("")),
+        )
+        for (rpc in cases) {
+            val w = FiWorld()
+            w.failOnGenerate = true
+            w.keyRead = AddressPgpChain.readSingle(w.account, rpcFor = { rpc }).registeredKey()
+            assertTrue(w.coordinator().run().code.startsWith("retry_later:"))
+            assertEquals(0, w.generated)
+            assertTrue(w.posts.isEmpty())
+        }
+    }
+
+    @Test fun invalidRpcEnvelopesNeverGenerateOrPost() {
+        val good = JSONObject().put("jsonrpc", "2.0").put("id", 17).put("result", "0x36ca6")
+        val bad = listOf(
+            JSONObject(good.toString()).put("id", 18),
+            JSONObject(good.toString()).also { it.remove("jsonrpc") },
+            JSONObject(good.toString()).put("jsonrpc", "1.0"),
+            JSONObject(good.toString()).put("error", JSONObject().put("code", -1)),
+        )
+        for (envelope in bad) {
+            val w = FiWorld()
+            w.failOnGenerate = true
+            val rpc = AddressPgpRead.Rpc { _, _ -> AddressPgpRead.parseRpcReply(envelope, 17) }
+            w.keyRead = AddressPgpChain.readSingle(w.account, rpcFor = { rpc }).registeredKey()
+            assertTrue(w.coordinator().run().code.startsWith("retry_later:"))
+            assertEquals(0, w.generated)
+            assertTrue(w.posts.isEmpty())
         }
     }
 }

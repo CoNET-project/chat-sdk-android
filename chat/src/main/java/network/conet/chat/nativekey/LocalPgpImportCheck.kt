@@ -15,9 +15,9 @@ internal object LocalPgpImportCheck {
 
     fun check(armor: String, publicArmor: String? = null, keyId: String? = null): Result {
         val secret = try { NativePgp.parseSecret(armor) } catch (_: Exception) { null } ?: return Result.Invalid
-        val subkey = NativePgpBackup.subkeyKeyId(secret) ?: return Result.Invalid
-        val derivedPublic = NativePgpKeyGen.publicArmorOf(armor) ?: return Result.Invalid
-        val public = PgpPublicIdentity.parse(derivedPublic) ?: return Result.Invalid
+        val subkey = NativePgpBackup.subkeyKeyId(secret) ?: return Result.Unknown
+        val derivedPublic = NativePgpKeyGen.publicArmorOf(armor) ?: return Result.Unknown
+        val public = PgpPublicIdentity.parse(derivedPublic) ?: return Result.Unknown
         if (keyId != null && !keyId.equals(subkey, ignoreCase = true)) return Result.Invalid
         if (publicArmor != null) {
             val supplied = PgpPublicIdentity.parse(publicArmor) ?: return Result.Invalid
