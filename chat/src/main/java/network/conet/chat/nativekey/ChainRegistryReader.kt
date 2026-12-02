@@ -24,6 +24,8 @@ internal sealed class EthCallResult {
  * block by number. None throws; a failure is a failed result or null.
  */
 internal interface EthTransport {
+    /** `eth_chainId` as hex, or null on any failure. */
+    fun chainId(url: String, timeoutMs: Long): String?
     /** One read-only `eth_call` at [blockTag] to one URL, within [timeoutMs]. */
     fun call(url: String, to: String, data: String, blockTag: String, timeoutMs: Long): EthCallResult
 
@@ -41,14 +43,13 @@ internal data class BlockRef(val number: String, val hash: String)
  * The live read of the current registry (§25.52HH.1, HI.2): `getAccount(address)` and `getOwnerByAccountName(string)`, as `eth_call` only. A revert is
  * classified exactly (HH.4); every failure is an invalid result, and no failure is "no record".
  *
- * Two endpoints, agreed (draft r2.5.20 第 7 版): both are read at one block N (A's block number), each must return block N with the same hash, and
- * both must give the same answer. Only both exact AccountNotFound (or both zero owner) is absent. A single absence, a disagreement, or any error is
- * invalid, which the binding decision reports as `lookup_unavailable` (retry, never create).
+ * One CoNET endpoint at a pinned block N. Only an exact AccountNotFound (or a zero owner) is absent. Any failed or malformed
+ * response is invalid, which the binding decision reports as `lookup_unavailable` (retry, never create).
  */
 internal class ChainRegistryReader(
     private val transport: EthTransport = HttpEthTransport(),
     private val registry: String = AccountRegistryRead.current.registry,
-    private val endpoints: List<RegistryEndpoint> = AccountRegistryRead.current.endpoints.take(2),
+    private val endpoints: List<RegistryEndpoint> = AccountRegistryRead.current.endpoints.take(1),
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : RegistryReader {
 
@@ -80,32 +81,22 @@ internal class ChainRegistryReader(
     }
 
     private fun one(kind: BindingKind, deadlineMs: Long, data: String, decode: (String) -> Decoded): RegistryRead {
-        if (endpoints.size < 2) return RegistryRead.Invalid("endpoints_short")
-        val a = endpoints[0].url
-        val b = endpoints[1].url
-        // The block is A's number N. Both endpoints must answer at N with the same hash (RP-05, RP-08 of the rpc-state vectors).
+        val a = endpoints.firstOrNull()?.url?.takeIf { it.isNotBlank() } ?: return RegistryRead.Invalid("endpoints_short")
+        val chainTimeout = budget(deadlineMs) ?: return RegistryRead.Invalid("budget_exceeded")
+        val chain = transport.chainId(a, chainTimeout)?.removePrefix("0x")?.toLongOrNull(16)
+        if (chain != AddressPgpChain.CONET_CHAIN_ID) return RegistryRead.Invalid("chain_id")
+        // Every registry call is pinned to this node's validated block number.
         val tagTimeout = budget(deadlineMs) ?: return RegistryRead.Invalid("budget_exceeded")
         val tag = transport.blockNumber(a, tagTimeout) ?: return RegistryRead.Invalid("rpc_error")
         val n = tag.removePrefix("0x").toLongOrNull(16) ?: return RegistryRead.Invalid("decode_failed")
         val ta0 = budget(deadlineMs) ?: return RegistryRead.Invalid("budget_exceeded")
         val blockA = transport.blockByNumber(a, tag, ta0) ?: return RegistryRead.Invalid("rpc_error")
-        val tb0 = budget(deadlineMs) ?: return RegistryRead.Invalid("budget_exceeded")
-        val blockB = transport.blockByNumber(b, tag, tb0) ?: return RegistryRead.Invalid("rpc_error")
-        if (blockA.number.removePrefix("0x").toLongOrNull(16) != n || blockB.number.removePrefix("0x").toLongOrNull(16) != n) {
+        if (blockA.number.removePrefix("0x").toLongOrNull(16) != n) {
             return RegistryRead.Invalid("block_mismatch")
         }
-        if (blockA.hash != blockB.hash) return RegistryRead.Invalid("hash_mismatch")
+        if (!Regex("^0x[0-9a-fA-F]{64}$").matches(blockA.hash)) return RegistryRead.Invalid("decode_failed")
         val tA = budget(deadlineMs) ?: return RegistryRead.Invalid("budget_exceeded")
-        val ra = interpret(kind, transport.call(a, registry, data, tag, tA), decode)
-        val tB = budget(deadlineMs) ?: return RegistryRead.Invalid("budget_exceeded")
-        val rb = interpret(kind, transport.call(b, registry, data, tag, tB), decode)
-        return when {
-            ra is RegistryRead.Absent && rb is RegistryRead.Absent -> RegistryRead.Absent
-            ra is RegistryRead.Found && rb is RegistryRead.Found && ra.eoa == rb.eoa -> ra
-            ra is RegistryRead.Invalid -> ra
-            rb is RegistryRead.Invalid -> rb
-            else -> RegistryRead.Invalid("disagree")
-        }
+        return interpret(kind, transport.call(a, registry, data, tag, tA), decode)
     }
 
     companion object {
@@ -184,6 +175,7 @@ internal fun postRpc(url: String, method: String, params: JSONArray, timeoutMs: 
         val body = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
         conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         if (conn.responseCode !in 200..299) null else JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            .takeIf { !it.has("error") || it.isNull("error") }
     } catch (_: Exception) {
         null
     } finally {
@@ -196,6 +188,9 @@ internal fun postRpc(url: String, method: String, params: JSONArray, timeoutMs: 
  * no request value is written to a log.
  */
 internal class HttpEthTransport : EthTransport {
+    override fun chainId(url: String, timeoutMs: Long): String? =
+        postRpc(url, "eth_chainId", JSONArray(), timeoutMs)?.opt("result") as? String
+
     override fun call(url: String, to: String, data: String, blockTag: String, timeoutMs: Long): EthCallResult {
         val body = JSONObject()
             .put("jsonrpc", "2.0")

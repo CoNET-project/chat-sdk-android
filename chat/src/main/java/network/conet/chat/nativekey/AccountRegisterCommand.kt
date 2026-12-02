@@ -63,7 +63,7 @@ internal object AccountRegisterCommand {
     }
 
     /**
-     * [material] reads the account; [registry] gives the owner of the tag (lower-case address or null), read at one block on both endpoints (a failure throws).
+     * [material] reads the account; [registry] gives the owner of the tag (lower-case address or null), read at one block on the configured endpoint (a failure throws).
      * [password] is zeroed before this returns. Nothing is stored and nothing is sent.
      */
     fun run(
@@ -91,7 +91,7 @@ internal object AccountRegisterCommand {
                 // A read that fails is unknown: retryable, never tag_taken.
                 is AccountRegisterPayload.Registry.Unreadable -> err("not_ready")
                 is AccountRegisterPayload.Registry.Taken -> err("tag_taken")
-                // The account already owns this tag (same-block read on both endpoints): nothing is generated (a second payload would overwrite the
+                // The account already owns this tag (pinned-block read): nothing is generated (a second payload would overwrite the
                 // recover the user was shown) and the page calls no addUser. This is an additional case beyond the base error table.
                 is AccountRegisterPayload.Registry.AlreadyRegistered -> err("already_registered")
                 is AccountRegisterPayload.Registry.Free -> when (val built = build(name, password, m.eoa, m.key, phrase)) {
@@ -160,7 +160,7 @@ internal object AccountRegisterCommand {
         }
     }
 
-    /** The production registry read: the owner of the tag, at one block on both endpoints. A failure throws (never "no owner"). */
+    /** The production registry read: the owner of the tag, at one block on the primary endpoint. A failure throws. */
     fun productionRegistry(name: String): String? =
-        AccountRegistryRead.ownerAgreed(AccountRegistryRead.current, { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }, name)
+        AccountRegistryRead.ownerSingle(AccountRegistryRead.current, { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }, name)
 }

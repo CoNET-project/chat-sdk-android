@@ -17,6 +17,7 @@ are of 2026-12-02.
    reads). Two nodes agreeing at one block are no longer required.
 2. Only a successful read that says "no record" is a trusted absence. An RPC error, a timeout, an empty answer, a null answer, or a wrong chain id is
    unknown: the SDK retries and generates nothing.
+   The 2026-12-02 follow-up applies the same single-node rule to the account registry and all other SDK chain reads, including account creation, migration, recovery, history and Guardian roster checks; a missing second endpoint no longer blocks registration checks.
 3. A trusted absence generates a PGP key, stores it as pending, registers it (signed by the account key) and reads it back before it becomes the active key.
 4. A registration on the chain is recovered from the chain backup (`AutoRecovery`). When the recovery cannot be done for a decided reason (no backup, a
    backup that does not open, or a backup key that does not verify against the registration), a new key replaces the registration (rotation). The
@@ -45,7 +46,6 @@ are of 2026-12-02.
 ## Unchanged in 0.2.34
 
 - Passcode and account creation remain under the UI's control; a locked UI does not stop the first identity.
-- Other two-node reads (the account-create chain check, the migration reads, the name-record reads of the recovery) are not part of this change.
 - The shared hello vector (`spec/chat-daemon-vectors.v1.json`) is a copy of the spec and is not edited here; the conformance test appends the new name until the
   spec is updated.
 - iOS SDK is not changed by this release.

@@ -165,26 +165,33 @@ class HistoryRestoreSemanticsTest {
         assertEquals("end", local.openConversation(peer, vp).olderState)
     }
 
-    // ---- the empty pointer needs a second endpoint -------------------------------------------------------------------------------------
+    // ---- the empty pointer is confirmed on the same CoNET node --------------------------------------------------------------------------
 
     @Test
-    fun anEmptyPointerCountsOnlyWhenTheSecondEndpointAgreesAtTheSameBlock() {
+    fun anEmptyPointerCountsOnlyWhenTheSingleNodeAnswersAtTheSameBlock() {
         val zero = "0x" + "0".repeat(64 * 4)
         val hash = "0x" + "ab".repeat(32)
-        assertTrue(HistoryEmptyPointer.agree(hash, hash, zero))
-        assertFalse("another block hash", HistoryEmptyPointer.agree(hash, "0x" + "cd".repeat(32), zero))
-        assertFalse("no block hash", HistoryEmptyPointer.agree(null, hash, zero))
-        assertFalse("no answer", HistoryEmptyPointer.agree(hash, hash, null))
-        assertFalse("a non-empty pointer", HistoryEmptyPointer.agree(hash, hash, "0x" + "ab".repeat(32) + "0".repeat(64 * 3)))
-        assertFalse("a short answer", HistoryEmptyPointer.agree(hash, hash, "0x00"))
+        fun confirm(pointer: String?, chain: String? = "0x36ca6", number: String = "0x2a", blockHash: String = hash) =
+            HistoryEmptyPointer.confirm("https://rpc1.conet.network", "0x" + "11".repeat(20), "0x1234", "0x2a") { _, method, _ ->
+                when (method) {
+                    "eth_chainId" -> chain
+                    "eth_getBlockByNumber" -> JSONObject().put("number", number).put("hash", blockHash)
+                    "eth_call" -> pointer
+                    else -> null
+                }
+            }
+        assertTrue(confirm(zero))
+        assertFalse("wrong chain", confirm(zero, chain = "0x1"))
+        assertFalse("missing chain", confirm(zero, chain = null))
+        assertFalse("another block", confirm(zero, number = "0x2b"))
+        assertFalse("bad block hash", confirm(zero, blockHash = "0xzz"))
+        assertFalse("no answer", confirm(null))
+        assertFalse("a non-empty pointer", confirm("0x" + "ab".repeat(32) + "0".repeat(64 * 3)))
+        assertFalse("a short answer", confirm("0x00"))
     }
 
     @Test
-    fun theSecondEndpointIsAnotherOfficialOneAndNeverThePrimary() {
-        assertEquals("https://publicrpc.conet.network", HistoryEmptyPointer.secondEndpoint("https://rpc1.conet.network"))
-        assertEquals("https://publicrpc.conet.network", HistoryEmptyPointer.secondEndpoint("https://rpc1.conet.network/"))
-        assertEquals("https://rpc1.conet.network", HistoryEmptyPointer.secondEndpoint("https://publicrpc.conet.network"))
-        assertEquals("https://rpc1.conet.network", HistoryEmptyPointer.secondEndpoint("https://example.test"))
+    fun theEmptyPointerConfirmationRemainsWired() {
         assertTrue(File("src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt").readText().contains("emptyPointerConfirmed(owner, block)"))
     }
 
@@ -213,29 +220,32 @@ class HistoryRestoreSemanticsTest {
         assertFalse("the old unconditional no_key for a store account is gone", branch.contains("is StoreAccountView.View.Plain -> ack(reqId, false, error = \"no_key\""))
     }
 
-    // ---- the real network path with a played chain: the second endpoint decides an empty pointer ---------------------------------------
+    // ---- the real network path with a played chain: the same endpoint confirms an empty pointer ------------------------------------------
 
     private val primaryUrl = "https://rpc1.conet.network"
-    private val secondUrl = "https://publicrpc.conet.network"
     private val zeroWord = "0x" + "0".repeat(64 * 4)
 
-    /** Plays the two endpoints. [second] answers for the second endpoint: (method) to (status, result JSON); the primary always says empty at block 42. */
-    private fun playedChain(secondHash: String = "0x" + "ab".repeat(32), secondStatus: Int = 200, secondPointer: String = zeroWord): (String, String, Int) -> Pair<Int, String> =
-        { url, body, _ ->
+    /** The first pointer call is empty; the pinned confirmation may fail or disagree. */
+    private fun playedChain(confirmHash: String = "0x" + "ab".repeat(32), confirmStatus: Int = 200, confirmPointer: String = zeroWord, chainId: String = "0x36ca6"): (String, String, Int) -> Pair<Int, String> {
+        var pointerCalls = 0
+        return { _, body, _ ->
             val req = JSONObject(body)
             val method = req.getString("method")
-            if (url == secondUrl && secondStatus != 200) {
-                secondStatus to ""
+            if (method == "eth_call") pointerCalls++
+            if (pointerCalls >= 2 && confirmStatus != 200) {
+                confirmStatus to ""
             } else {
                 val result: Any = when (method) {
+                    "eth_chainId" -> chainId
                     "eth_blockNumber" -> "0x2a"
-                    "eth_getBlockByNumber" -> JSONObject().put("number", "0x2a").put("hash", if (url == secondUrl) secondHash else "0x" + "ab".repeat(32))
-                    "eth_call" -> if (url == secondUrl) secondPointer else zeroWord
+                    "eth_getBlockByNumber" -> JSONObject().put("number", "0x2a").put("hash", confirmHash)
+                    "eth_call" -> if (pointerCalls >= 2) confirmPointer else zeroWord
                     else -> "0x"
                 }
                 200 to JSONObject().put("jsonrpc", "2.0").put("id", 1).put("result", result).toString()
             }
         }
+    }
 
     private fun storeOnPlayedChain(dir: File, transport: (String, String, Int) -> Pair<Int, String>) = BeamioConetChatHistoryStore(
         eoa = eoa, chainId = 224422, conetRpcUrl = primaryUrl, ipfsBaseUrl = "https://ipfs.test", ipfsWriteBaseUrl = null, apiBaseUrl = "https://api.test",
@@ -245,7 +255,7 @@ class HistoryRestoreSemanticsTest {
     ).also { it.transport = transport }
 
     @Test
-    fun anEmptyPointerThatTheSecondEndpointConfirmsIsNoHistory() {
+    fun anEmptyPointerThatTheSameEndpointConfirmsIsNoHistory() {
         val r = storeOnPlayedChain(tmp.newFolder("p1"), playedChain())
         prepare(r)
         assertTrue(fullSync(r))
@@ -253,8 +263,8 @@ class HistoryRestoreSemanticsTest {
     }
 
     @Test
-    fun anEmptyPointerWhenTheSecondEndpointFailsIsUnknownNotNoHistory() {
-        val r = storeOnPlayedChain(tmp.newFolder("p2"), playedChain(secondStatus = 500))
+    fun anEmptyPointerWhenTheConfirmationFailsIsUnknownNotNoHistory() {
+        val r = storeOnPlayedChain(tmp.newFolder("p2"), playedChain(confirmStatus = 500))
         prepare(r)
         assertFalse(fullSync(r))
         val local = r.localStore()!!
@@ -264,23 +274,31 @@ class HistoryRestoreSemanticsTest {
     }
 
     @Test
-    fun anEmptyPointerWhenTheBlockHashDiffersIsUnknownNotNoHistory() {
-        val r = storeOnPlayedChain(tmp.newFolder("p3"), playedChain(secondHash = "0x" + "cd".repeat(32)))
+    fun aWrongChainIdIsUnknownBeforeReadingHistory() {
+        val r = storeOnPlayedChain(tmp.newFolder("wrong-chain"), playedChain(chainId = "0x1"))
         prepare(r)
         assertFalse(fullSync(r))
         assertFalse(r.localStore()!!.isSyncComplete)
     }
 
     @Test
-    fun anEmptyPointerWhenTheSecondEndpointShowsAHeadIsUnknownNotNoHistory() {
-        val r = storeOnPlayedChain(tmp.newFolder("p4"), playedChain(secondPointer = "0x" + "ab".repeat(32) + "0".repeat(64 * 3)))
+    fun anEmptyPointerWhenTheBlockHashIsMalformedIsUnknownNotNoHistory() {
+        val r = storeOnPlayedChain(tmp.newFolder("p3"), playedChain(confirmHash = "0xzz"))
         prepare(r)
         assertFalse(fullSync(r))
         assertFalse(r.localStore()!!.isSyncComplete)
     }
 
     @Test
-    fun theSecondEndpointIsNeverThePrimaryItself() {
+    fun anEmptyPointerWhenTheConfirmationShowsAHeadIsUnknownNotNoHistory() {
+        val r = storeOnPlayedChain(tmp.newFolder("p4"), playedChain(confirmPointer = "0x" + "ab".repeat(32) + "0".repeat(64 * 3)))
+        prepare(r)
+        assertFalse(fullSync(r))
+        assertFalse(r.localStore()!!.isSyncComplete)
+    }
+
+    @Test
+    fun theConfirmationOnlyUsesThePrimaryEndpoint() {
         val asked = ArrayList<String>()
         val transport = playedChain()
         val r = storeOnPlayedChain(tmp.newFolder("p5")) { url, body, t ->
@@ -289,6 +307,6 @@ class HistoryRestoreSemanticsTest {
         }
         prepare(r)
         fullSync(r)
-        assertEquals(setOf(primaryUrl, secondUrl), asked.toSet())
+        assertEquals(setOf(primaryUrl), asked.toSet())
     }
 }

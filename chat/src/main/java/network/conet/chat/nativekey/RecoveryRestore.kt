@@ -67,10 +67,10 @@ internal class EndpointRegistryReader(
     private val rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
 ) : RecoveryRegistryReader {
     override fun byNameHash(indexHash: ByteArray): String? =
-        AccountRegistryRead.readAgreed(AccountRegistryRead.current, rpcFor, AccountRegistryRead.callDataByNameHash(indexHash))
+        AccountRegistryRead.readSingle(AccountRegistryRead.current, rpcFor, AccountRegistryRead.callDataByNameHash(indexHash))
 
     override fun byAccountName(name: String): String? =
-        AccountRegistryRead.readAgreed(AccountRegistryRead.current, rpcFor, AccountRegistryRead.callDataByAccountName(name))
+        AccountRegistryRead.readSingle(AccountRegistryRead.current, rpcFor, AccountRegistryRead.callDataByAccountName(name))
 }
 
 /**

@@ -151,6 +151,7 @@ class AccountRegisterPayloadTest {
     private fun registryRpc(owner: String, ownerOnEndpointB: String = owner) = { second: Boolean ->
         AddressPgpRead.Rpc { method, params ->
             when (method) {
+                "eth_chainId" -> "0x36ca6"
                 "eth_blockNumber" -> "0x10"
                 "eth_getBlockByNumber" -> JSONObject().put("number", "0x10").put("hash", "0x" + "ab".repeat(32))
                 "eth_call" -> "0x" + (if (second) ownerOnEndpointB else owner).removePrefix("0x").padStart(64, '0')
@@ -176,6 +177,18 @@ class AccountRegisterPayloadTest {
             assertEquals("network_error", e.message)
         }
         assertTrue(AccountRegistryRead.callDataOwnerByAccountName("qa.tag").startsWith(AddressPgpRead.selector("getOwnerByAccountName(string)")))
+    }
+
+    @Test
+    fun aSingleEndpointOwnerReadCanFinishAndFailureStaysUnreadable() {
+        val config = RegistryConfig("0x" + "22".repeat(20), listOf(RegistryEndpoint("https://a.test", 1000)))
+        val zero = "0x" + "00".repeat(20)
+        assertTrue(AccountRegisterPayload.decide(eoa) {
+            AccountRegistryRead.ownerSingle(config, { registryRpc(zero)(false) }, "qa.tag")
+        } is AccountRegisterPayload.Registry.Free)
+        assertTrue(AccountRegisterPayload.decide(eoa) {
+            AccountRegistryRead.ownerSingle(config, { AddressPgpRead.Rpc { _, _ -> error("rpc down") } }, "qa.tag")
+        } is AccountRegisterPayload.Registry.Unreadable)
     }
 
     // ---- the server's verifyMessage(wallet, signMessage) logic ----------------------------------------------------------

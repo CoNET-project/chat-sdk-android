@@ -2768,7 +2768,7 @@ object BeamioConetChatModule {
 
     /** The read-only chain check of a registration (25.52Y.63 第 3 项): true when the directory holds [keyId], false when not, null when unreadable. */
     private fun chainRegisteredFor(eoa: String, keyId: String): Boolean? {
-        val chain = network.conet.chat.nativekey.AddressPgpChain.readAgreed(eoa) { ep ->
+        val chain = network.conet.chat.nativekey.AddressPgpChain.readSingle(eoa) { ep ->
             network.conet.chat.nativekey.AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs)
         }
         if (!chain.chainReadable()) return null

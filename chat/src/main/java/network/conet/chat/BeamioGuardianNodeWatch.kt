@@ -32,7 +32,7 @@ object BeamioGuardianNodeWatch {
     private const val TAG = "BeamioGuardian"
     private const val CONTRACT = "0xBC6b53065b5647261396d002bDBA0d3396E0722f"
     private const val GET_ALL_NODES = "4272c81e" // getAllNodes(uint256,uint256)
-    private val RPCS = arrayOf("https://publicrpc.conet.network", "https://rpc1.conet.network")
+    private val RPCS = arrayOf("https://rpc1.conet.network")
     private const val CONFIRMATIONS = 2
     private const val POLL_MS = 30_000L
     private const val PAGE = 100
@@ -83,6 +83,8 @@ object BeamioGuardianNodeWatch {
         lastPoll = System.currentTimeMillis()
         try {
             val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val chainId = ((rpc("eth_chainId", JSONArray()) as? Rpc.Ok)?.value as? String)?.removePrefix("0x")?.toLongOrNull(16)
+            if (chainId != 224422L) return fail("chainId")
             val head = blockNumber() ?: return fail("blockNumber")
             val target = (head - CONFIRMATIONS).coerceAtLeast(0L)
             val cached = BeamioChatPgpStore.loadSiNodes(ctx)

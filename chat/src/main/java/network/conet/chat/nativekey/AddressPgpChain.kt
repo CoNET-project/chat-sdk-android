@@ -11,14 +11,12 @@ import org.json.JSONObject
 internal class AddressPgpConfig(val contract: String, val endpoints: List<RegistryEndpoint>) {
     companion object {
         /**
-         * §25.36.5: `0x684b0ac760cEE9c9b85de36d69746420648Cf9e2` on CoNET L1 (224422). `rpc1` is primary and `publicrpc`
-         * is the backup, both official. Timeouts match the registry reads (12 s each).
+         * §25.36.5: `0x684b0ac760cEE9c9b85de36d69746420648Cf9e2` on CoNET L1 (224422). One official `rpc1` endpoint.
          */
         val default: AddressPgpConfig = AddressPgpConfig(
             contract = "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
             endpoints = listOf(
                 RegistryEndpoint("https://rpc1.conet.network", 12_000),
-                RegistryEndpoint("https://publicrpc.conet.network", 12_000),
             ),
         )
     }

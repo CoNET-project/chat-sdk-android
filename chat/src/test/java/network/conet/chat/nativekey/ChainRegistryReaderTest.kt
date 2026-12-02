@@ -37,8 +37,10 @@ class ChainRegistryReaderTest {
     private class Fake(
         private val block: (String) -> BlockRef? = { BlockRef("0x64", "0x" + "cd".repeat(32)) },
         private val tagOf: (String) -> String? = { "0x64" },
+        private val chain: String? = "0x36ca6",
         private val answer: (String, String, Long) -> EthCallResult,
     ) : EthTransport {
+        override fun chainId(url: String, timeoutMs: Long): String? = chain
         var lastTimeout: Long? = null
         var calls = 0
         val tags = mutableListOf<String>()
@@ -74,19 +76,19 @@ class ChainRegistryReaderTest {
 
     /** Draft r2.5.20 第 7 版: a single AccountNotFound is not absence; the other endpoint must say the same at the same block. */
     @Test
-    fun aSingleNoRecordIsLookupUnavailableNotAbsence() {
+    fun thePrimaryNodesExactNoRecordIsAbsenceEvenIfTheBackupDisagrees() {
         val t2 = Fake { u, _, _ -> if (u == url) EthCallResult.Reverted("0xfaba8ebe") else EthCallResult.Value(ownerHex("ab".repeat(20))) }
-        assertTrue("a single absence is never absence", twoEndpoints(t2).readAccount(eoa, 10_000L) is RegistryRead.Invalid)
+        assertTrue(twoEndpoints(t2).readAccount(eoa, 10_000L) is RegistryRead.Absent)
         val t3 = Fake { u, _, _ -> if (u == url) EthCallResult.Reverted("0xfaba8ebe") else EthCallResult.Failed(RawOutcome.TIMEOUT) }
-        assertTrue(twoEndpoints(t3).readAccount(eoa, 10_000L) is RegistryRead.Invalid)
+        assertTrue(twoEndpoints(t3).readAccount(eoa, 10_000L) is RegistryRead.Absent)
     }
 
     @Test
     fun bothNoRecordAtOneBlockIsAbsence() {
         val t = Fake { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }
         assertTrue(twoEndpoints(t).readAccount(eoa, 10_000L) is RegistryRead.Absent)
-        assertEquals(listOf("0x64", "0x64"), t.tags)
-        assertEquals(listOf(url, backup), t.blockReads)
+        assertEquals(listOf("0x64"), t.tags)
+        assertEquals(listOf(url), t.blockReads)
     }
 
     @Test
@@ -103,15 +105,15 @@ class ChainRegistryReaderTest {
     }
 
     @Test
-    fun differentOwnersOnTheTwoEndpointsAreInvalid() {
+    fun thePrimaryOwnerIsUsedWhenTheBackupDisagrees() {
         val t = Fake { u, _, _ -> EthCallResult.Value(ownerHex(if (u == url) "ab".repeat(20) else "cd".repeat(20))) }
-        assertEquals("disagree", (twoEndpoints(t).readOwner("alice", 10_000L) as RegistryRead.Invalid).reason)
+        assertEquals("0x" + "ab".repeat(20), (twoEndpoints(t).readOwner("alice", 10_000L) as RegistryRead.Found).eoa)
     }
 
     /** Draft RP-05 for the registry: B answers another block than N (even with A's hash): invalid. */
     @Test
-    fun anEndpointAtAnotherBlockIsInvalid() {
-        val t = Fake(answer = { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }, block = { u -> if (u == url) BlockRef("0x64", hash) else BlockRef("0x65", hash) })
+    fun thePrimaryEndpointAtAnotherBlockIsInvalid() {
+        val t = Fake(answer = { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }, block = { BlockRef("0x65", hash) })
         assertEquals("block_mismatch", (twoEndpoints(t).readAccount(eoa, 10_000L) as RegistryRead.Invalid).reason)
         assertEquals(0, t.calls)
     }
@@ -121,43 +123,61 @@ class ChainRegistryReaderTest {
     fun theBlockNumberMustBeTheBlockOfA() {
         val t = Fake(answer = { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }, tagOf = { "0x63" }, block = { BlockRef("0x63", hash) })
         assertTrue(twoEndpoints(t).readAccount(eoa, 10_000L) is RegistryRead.Absent)
-        assertEquals("both calls are at the block of A", listOf("0x63", "0x63"), t.tags)
+        assertEquals("the call is at the block of A", listOf("0x63"), t.tags)
     }
 
     /** Same number, different hash on the endpoints: invalid. */
     @Test
-    fun aHashMismatchIsInvalid() {
-        val t = Fake(answer = { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }, block = { u -> BlockRef("0x64", if (u == url) hash else "0x" + "11".repeat(32)) })
-        assertEquals("hash_mismatch", (twoEndpoints(t).readAccount(eoa, 10_000L) as RegistryRead.Invalid).reason)
+    fun aMalformedPrimaryBlockHashIsInvalid() {
+        val t = Fake(answer = { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }, block = { BlockRef("0x64", "0xzz") })
+        assertEquals("decode_failed", (twoEndpoints(t).readAccount(eoa, 10_000L) as RegistryRead.Invalid).reason)
     }
 
     @Test
     fun aFailedBlockReadIsLookupUnavailable() {
-        val t = Fake(answer = { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }, block = { u -> if (u == url) BlockRef("0x64", hash) else null })
+        val t = Fake(answer = { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }, block = { null })
         assertTrue(twoEndpoints(t).readAccount(eoa, 10_000L) is RegistryRead.Invalid)
     }
 
     @Test
-    fun aSingleEndpointConfigurationIsInvalidNeverAbsent() {
+    fun aSingleEndpointConfigurationCanConfirmAbsence() {
         val t = Fake { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }
         val one = ChainRegistryReader(transport = t, registry = "0x" + "11".repeat(20), endpoints = listOf(RegistryEndpoint(url, 12_000)), nowMs = { 0L })
-        assertTrue(one.readAccount(eoa, 10_000L) is RegistryRead.Invalid)
-        assertEquals(0, t.calls)
+        assertTrue(one.readAccount(eoa, 10_000L) is RegistryRead.Absent)
+        assertEquals(1, t.calls)
+        assertEquals(listOf(url), t.blockReads)
     }
 
     @Test
-    fun whenBothEndpointsFailTheResultIsInvalidNotAbsent() {
+    fun aSingleEndpointRpcFailureIsUnknownNeverFree() {
+        val t = Fake { _, _, _ -> EthCallResult.Failed(RawOutcome.RPC_ERROR) }
+        val one = ChainRegistryReader(transport = t, registry = "0x" + "11".repeat(20), endpoints = listOf(RegistryEndpoint(url, 12_000)), nowMs = { 0L })
+        assertTrue(one.readOwner("alice", 10_000L) is RegistryRead.Invalid)
+        assertEquals(1, t.calls)
+    }
+
+    @Test
+    fun aWrongOrMissingChainIdIsUnknownWithoutReadingTheRegistry() {
+        for (chainId in listOf("0x1", null)) {
+            val t = Fake(chain = chainId) { _, _, _ -> EthCallResult.Reverted("0xfaba8ebe") }
+            assertEquals("chain_id", (reader(t).readOwner("alice", 10_000L) as RegistryRead.Invalid).reason)
+            assertEquals(0, t.calls)
+        }
+    }
+
+    @Test
+    fun whenThePrimaryEndpointFailsTheResultIsInvalidNotAbsent() {
         val t = Fake { _, _, _ -> EthCallResult.Failed(RawOutcome.RPC_ERROR) }
         val r = twoEndpoints(t).readOwner("alice", 10_000L)
         assertTrue(r is RegistryRead.Invalid)
-        assertEquals(2, t.calls)
+        assertEquals(1, t.calls)
     }
 
     @Test
-    fun eachEndpointReadIsCappedAtFourSeconds() {
+    fun thePrimaryEndpointReadIsCappedAtFourSeconds() {
         val t = Fake { _, _, _ -> EthCallResult.Failed(RawOutcome.TIMEOUT) }
         twoEndpoints(t, now = 0L).readAccount(eoa, 10_000L)
-        assertEquals(2, t.calls)
+        assertEquals(1, t.calls)
         assertEquals(4_000L, t.lastTimeout)
     }
 
@@ -246,12 +266,12 @@ class ChainRegistryReaderTest {
     }
 
     @Test
-    fun bothEndpointsAreReadAtTheSameBlock() {
+    fun onlyThePrimaryEndpointIsReadAtItsBlock() {
         val urls = mutableListOf<String>()
         val t = Fake { u, _, _ -> urls += u; EthCallResult.Failed(RawOutcome.TIMEOUT) }
         reader(t).readOwner("alice", 10_000L)
-        assertEquals(listOf(url, backup), urls)
-        assertEquals(listOf("0x64", "0x64"), t.tags)
+        assertEquals(listOf(url), urls)
+        assertEquals(listOf("0x64"), t.tags)
     }
 
     @Test

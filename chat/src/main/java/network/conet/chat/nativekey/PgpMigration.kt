@@ -769,7 +769,7 @@ internal class BeamioChatPgpLegacy(private val context: Context) : MigrationLega
 /** The production chain source: the AddressPGP record of the account, read only (§25.52I.7). */
 internal class AddressPgpMigrationChain : MigrationChain {
     override fun registered(eoa: String): ChainAnswer {
-        val chain = AddressPgpChain.readAgreed(eoa) { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }
+        val chain = AddressPgpChain.readSingle(eoa) { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }
         if (!chain.chainReadable()) return if (chain.recordKnown()) ChainAnswer.Unparseable else ChainAnswer.Unavailable
         val identity = chain.identity() ?: return ChainAnswer.Absent
         return ChainAnswer.Found(identity.fingerprint.lowercase())
@@ -785,7 +785,7 @@ internal class ProductionRecovery(private val context: Context, private val eoa:
     override fun pReadable(): Boolean = false
 
     override fun chainRegistered(): Boolean {
-        val chain = AddressPgpChain.readAgreed(eoa) { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }
+        val chain = AddressPgpChain.readSingle(eoa) { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) }
         if (!chain.chainReadable() || chain.identity() == null) return false
         val backup = chain.backupText()
         if (backup.isEmpty()) return false

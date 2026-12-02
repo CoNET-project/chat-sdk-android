@@ -1134,6 +1134,8 @@ class BeamioConetChatHistoryStore(
 
     private inner class DefaultNet : HistoryNet {
         override fun readSnapshot(owner: String): HistorySnapshot? {
+            val chainId = rpc("eth_chainId", JSONArray())?.removePrefix("0x")?.toLongOrNull(16)
+            if (chainId != 224422L) return null
             val block = rpc("eth_blockNumber", JSONArray()) ?: run {
                 log("warn", "[history] blockNumber failed")
                 return null
@@ -1143,10 +1145,9 @@ class BeamioConetChatHistoryStore(
             if (!ptr.startsWith("0x") || ptr.length < 2 + 64 * 3 || nonceHex.length < 66) return null
             val hex = ptr.substring(2)
             val indexHash = "0x" + hex.substring(0, 64)
-            // "This owner never wrote" is a claim that ends a restore with no history, so one endpoint's word is not enough: a second endpoint must
-            // answer the same block (same hash) with the same empty pointer. Anything else is unreadable, never "no history".
+            // A second read at the pinned block confirms absence; any failed or malformed response remains unknown.
             if (indexHash == "0x" + "0".repeat(64) && !emptyPointerConfirmed(owner, block)) {
-                log("warn", "[history] empty pointer not confirmed by a second endpoint")
+                log("warn", "[history] empty pointer not confirmed")
                 return null
             }
             fun word(offset: Int): String = java.math.BigInteger(hex.substring(offset, offset + 64), 16).toString()
@@ -1232,7 +1233,7 @@ class BeamioConetChatHistoryStore(
             }
         }
 
-        /** The second endpoint's view of block [block]: the same block hash and the same pointer. False when it cannot answer or differs. */
+        /** Confirm an empty pointer at the same block on the configured CoNET node. */
         private fun emptyPointerConfirmed(owner: String, block: String): Boolean =
             HistoryEmptyPointer.confirm(conetRpcUrl, registryAddress, SEL_GET_POINTER + padAddress(owner), block) { url, method, params ->
                 rpcRaw(url, method, params)
@@ -1381,48 +1382,34 @@ class BeamioConetChatHistoryStore(
 }
 
 /**
- * The rule of the second look at an empty head pointer (the owner "never wrote"). The primary endpoint's answer is empty; the second endpoint must
- * be a different one, answer the same block with the same hash, and show the same empty pointer. Pure, so it is tested without a network.
+ * Confirmation of an empty head pointer on the configured CoNET node. Failed or malformed reads remain unknown.
  */
 internal object HistoryEmptyPointer {
-    private val DEFAULT_ENDPOINTS = listOf("https://rpc1.conet.network", "https://publicrpc.conet.network")
-
-    /** An endpoint other than [primary]: the first of the two official ones that is not it (null for none; never the primary itself). */
-    fun secondEndpoint(primary: String): String? =
-        DEFAULT_ENDPOINTS.firstOrNull { !it.trimEnd('/').equals(primary.trim().trimEnd('/'), ignoreCase = true) }
-
-    /** The RPC access the second look uses: one call to an endpoint, the `result` element or null. Replaced in tests. */
+    /** One JSON-RPC call to the configured endpoint; null on any failure. */
     internal fun interface EmptyPointerRpc {
         fun call(url: String, method: String, params: JSONArray): Any?
     }
 
     /**
-     * The second look at an empty head pointer: another official endpoint than [primary], the same block, the same block hash, the same empty pointer.
-     * Any failure of the second endpoint, a different hash, or a non-empty pointer is false (the read is then unknown, never "no history").
+     * A pinned reread at [block]. Wrong chain, failed block read or non-empty pointer is unknown, never "no history".
      */
-    fun confirm(primary: String, registry: String, pointerCallData: String, block: String, rpc: EmptyPointerRpc): Boolean = try {
-        val other = secondEndpoint(primary)
-        if (other == null) {
-            false
-        } else {
-            fun hashAt(url: String): String? =
-                (rpc.call(url, "eth_getBlockByNumber", JSONArray().put(block).put(false)) as? JSONObject)?.optString("hash", "")?.takeIf { it.startsWith("0x") }
-            val primaryHash = hashAt(primary)
-            val otherHash = hashAt(other)
-            val pointer = rpc.call(
-                other, "eth_call",
-                JSONArray().put(JSONObject().put("to", registry).put("data", pointerCallData)).put(block),
-            ) as? String
-            agree(primaryHash, otherHash, pointer)
-        }
+    fun confirm(primary: String, registry: String, pointerCallData: String, block: String, rpc: EmptyPointerRpc): Boolean {
+        return try {
+        val chainId = (rpc.call(primary, "eth_chainId", JSONArray()) as? String)?.removePrefix("0x")?.toLongOrNull(16)
+        if (chainId != 224422L) return false
+        val n = block.removePrefix("0x").toLongOrNull(16) ?: return false
+        val ref = rpc.call(primary, "eth_getBlockByNumber", JSONArray().put(block).put(false)) as? JSONObject ?: return false
+        if (ref.optString("number").removePrefix("0x").toLongOrNull(16) != n) return false
+        if (!Regex("^0x[0-9a-fA-F]{64}$").matches(ref.optString("hash"))) return false
+        val pointer = rpc.call(primary, "eth_call", JSONArray().put(JSONObject().put("to", registry).put("data", pointerCallData)).put(block)) as? String
+        empty(pointer)
     } catch (_: Exception) {
         false
     }
+    }
 
-    /** [secondPointer] is the second endpoint's `getPointer` answer at the block. True only for the same non-null block hash and an all-zero head. */
-    fun agree(primaryHash: String?, secondHash: String?, secondPointer: String?): Boolean {
-        if (primaryHash == null || secondHash == null || !primaryHash.equals(secondHash, ignoreCase = true)) return false
-        val ptr = secondPointer ?: return false
+    private fun empty(pointer: String?): Boolean {
+        val ptr = pointer ?: return false
         if (!ptr.startsWith("0x") || ptr.length < 2 + 64) return false
         return ptr.substring(2, 66).all { it == '0' }
     }

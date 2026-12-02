@@ -15,17 +15,17 @@ internal class RegistryConfig(val registry: String, val endpoints: List<Registry
  * (§25.42.6 gives them; §25.36.4 confirmation is pending for AddressPGP).
  */
 internal object AccountRegistryRead {
+    private const val CONET_CHAIN_ID = 224422L
     const val SIG_BY_NAME_HASH = "getBase64ByNameHash(bytes32)"
     const val SIG_BY_ACCOUNT_NAME = "getBase64ByAccountName(string)"
     const val SIG_OWNER_BY_ACCOUNT_NAME = "getOwnerByAccountName(string)"
 
-    /** The current account registry. The primary endpoint is tried first, then the backup, 12 seconds each. */
+    /** The current account registry on one CoNET public endpoint. */
     @Volatile
     var current: RegistryConfig = RegistryConfig(
         registry = "0xfFDc8d2021A41F4638Cb3eCf58B5155383EE9f6d",
         endpoints = listOf(
             RegistryEndpoint("https://rpc1.conet.network", 12_000),
-            RegistryEndpoint("https://publicrpc.conet.network", 12_000),
         ),
     )
 
@@ -74,6 +74,12 @@ internal object AccountRegistryRead {
         return a
     }
 
+    /** One CoNET node, with the owner call pinned to the block that was validated. Failure is unknown to callers. */
+    fun ownerSingle(config: RegistryConfig, rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc, name: String): String? {
+        val (rpc, tag) = singleBlock(config, rpcFor)
+        return addressAt(rpc, config.registry, callDataOwnerByAccountName(name), tag)
+    }
+
     private fun addressAt(rpc: AddressPgpRead.Rpc, registry: String, data: String, tag: String): String? {
         val call = JSONObject().put("to", registry).put("data", data)
         val hex = (rpc.call("eth_call", JSONArray().put(call).put(tag)) as? String)?.removePrefix("0x") ?: throw IllegalStateException("network_error")
@@ -104,6 +110,24 @@ internal object AccountRegistryRead {
         val textB = textAt(rpcB, config.registry, data, tag)
         if (textA != textB) throw IllegalStateException("network_error")
         return textA.ifEmpty { null }
+    }
+
+    /** One CoNET node; only a successfully decoded empty string means no record. */
+    fun readSingle(config: RegistryConfig, rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc, data: String): String? {
+        val (rpc, tag) = singleBlock(config, rpcFor)
+        return textAt(rpc, config.registry, data, tag).ifEmpty { null }
+    }
+
+    private fun singleBlock(config: RegistryConfig, rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc): Pair<AddressPgpRead.Rpc, String> {
+        val endpoint = config.endpoints.firstOrNull()?.takeIf { it.url.isNotBlank() } ?: throw IllegalStateException("network_error")
+        val rpc = rpcFor(endpoint)
+        val chainId = (rpc.call("eth_chainId", JSONArray()) as? String)?.removePrefix("0x")?.toLongOrNull(16)
+        if (chainId != CONET_CHAIN_ID) throw IllegalStateException("network_error")
+        val tag = rpc.call("eth_blockNumber", JSONArray()) as? String ?: throw IllegalStateException("network_error")
+        val n = tag.removePrefix("0x").toLongOrNull(16) ?: throw IllegalStateException("network_error")
+        val hash = AddressPgpRead.blockHashAt(rpc, tag, n)
+        if (hash == null || !Regex("^0x[0-9a-fA-F]{64}$").matches(hash)) throw IllegalStateException("network_error")
+        return rpc to tag
     }
 
     private fun textAt(rpc: AddressPgpRead.Rpc, registry: String, data: String, tag: String): String {

@@ -36,10 +36,12 @@ class AccountRegistryReadAgreedTest {
         val hash: String = "0x" + "cd".repeat(32),
         val text: String? = "",
         val failOn: String? = null,
+        val chainId: String? = "0x36ca6",
     ) : AddressPgpRead.Rpc {
         override fun call(method: String, params: JSONArray): Any? {
             if (failOn == method) error("down")
             return when (method) {
+                "eth_chainId" -> chainId
                 "eth_blockNumber" -> block ?: error("down")
                 "eth_getBlockByNumber" -> JSONObject().put("number", block ?: error("down")).put("hash", hash)
                 "eth_call" -> textHex(text ?: error("down"))
@@ -89,8 +91,14 @@ class AccountRegistryReadAgreedTest {
     }
 
     @Test
-    fun aSingleEndpointConfigurationIsAnErrorNeverNoRecord() {
+    fun aSingleEndpointConfigurationCanConfirmNoRecord() {
         val one = RegistryConfig(registry, listOf(ep1))
-        assertThrows(IllegalStateException::class.java) { AccountRegistryRead.readAgreed(one, { Node(text = "") }, data) }
+        assertNull(AccountRegistryRead.readSingle(one, { Node(text = "") }, data))
+        assertEquals("alice-record", AccountRegistryRead.readSingle(one, { Node(text = "alice-record") }, data))
+        assertThrows(IllegalStateException::class.java) { AccountRegistryRead.readSingle(one, { Node(failOn = "eth_call") }, data) }
+        assertThrows(IllegalStateException::class.java) { AccountRegistryRead.readSingle(one, { Node(chainId = "0x1") }, data) }
+        assertThrows(IllegalStateException::class.java) { AccountRegistryRead.readSingle(one, { Node(chainId = null) }, data) }
+        assertThrows(IllegalStateException::class.java) { AccountRegistryRead.readSingle(one, { Node(block = null) }, data) }
+        assertThrows(IllegalStateException::class.java) { AccountRegistryRead.readSingle(one, { Node(hash = "0xzz") }, data) }
     }
 }
