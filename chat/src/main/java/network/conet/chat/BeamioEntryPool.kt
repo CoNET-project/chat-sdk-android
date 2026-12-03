@@ -188,11 +188,13 @@ object BeamioEntryPool {
 
     val readyCount: Int get() = ready.size
 
-    private fun rosterIps(ctx: Context): List<String> =
+    private fun rosterByIp(ctx: Context): Map<String, BeamioChatPgpStore.SiNode> =
         BeamioChatPgpStore.loadSiNodes(ctx)
-            .mapNotNull { BeamioSiCipherPost.normalizeIp(it.ip) }
-            .filter { !BeamioSiCipherPost.isMarkedUnreachable(it) }
-            .distinct()
+            .mapNotNull { node ->
+                val ip = BeamioSiCipherPost.normalizeIp(node.ip) ?: return@mapNotNull null
+                if (BeamioSiEndpoint.host(node.domain) == null || BeamioSiCipherPost.isMarkedUnreachable(ip)) null
+                else ip to node
+            }.toMap()
 
     /** On the scheduler thread. */
     private fun tick() {
@@ -205,8 +207,8 @@ object BeamioEntryPool {
         try {
             // The node table check rides on the same activity (no polling while inactive).
             BeamioGuardianNodeWatch.tick(ctx)
-            val roster = rosterIps(ctx)
-            val rosterSet = roster.toSet()
+            val roster = rosterByIp(ctx)
+            val rosterSet = roster.keys
             val now = System.currentTimeMillis()
             ready.keys.filter { it !in rosterSet }.forEach { ready.remove(it) }
             val stale = ready.values.filter { now - it.checkedAt > ENTRY_MAX_AGE_MS }.map { it.ip }.toMutableList()
@@ -219,10 +221,11 @@ object BeamioEntryPool {
             }
             val have = ready.keys.toSet()
             val need = (TARGET_READY - have.size + stale.size).coerceAtLeast(0)
-            val fresh = roster.filter { it !in have }.shuffled().take(need + 2)
+            val fresh = rosterSet.filter { it !in have }.shuffled().take(need + 2)
             val jobs = (stale + fresh).map { ip ->
                 ip to probes.submit<Int?> {
-                    val r = BeamioSiCipherPost.probeIp(ip, PROBE_TIMEOUT_MS)
+                    val node = roster[ip] ?: return@submit null
+                    val r = BeamioSiCipherPost.probeNode(node.domain, PROBE_TIMEOUT_MS)
                     BeamioSiCipherPost.scoreEntry(ip, r.reachable, r.latencyMs)
                     if (r.reachable) r.latencyMs else null
                 }

@@ -1,7 +1,6 @@
 package network.conet.chat
 
 import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -221,7 +220,7 @@ internal object BeamioOwnRouteCheck {
             .put("params", JSONArray().put(call).put("latest"))
             .toString()
         return try {
-            val conn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
+            val conn = (BeamioSiEndpoint.openRegistryRpc(rpcUrl) ?: return ChainRoute.Error("invalid_rpc_origin")).apply {
                 requestMethod = "POST"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs

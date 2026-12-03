@@ -7,7 +7,6 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.random.Random
@@ -15,9 +14,8 @@ import kotlin.random.Random
 /**
  * OpenPGP ciphertext POST + mailbox SSE to Guardian SI entries.
  *
- * Target is `http://{Guardian ip}/post` with body `{ "data": armor }` only
- * (HTTP; never HTTPS domain posts). The host app must allow cleartext traffic to
- * those IPs (`android:usesCleartextTraffic="true"` or a network security config).
+ * Target is the validated Guardian HTTPS origin, with body `{ "data": armor }` only.
+ * IPs remain roster identities for exclusions and scoring.
  *
  * Entry choice is [getRandomNode]: IP-reachable nodes only, weighted by [scoreEntry].
  */
@@ -68,10 +66,7 @@ object BeamioSiCipherPost {
         return trimmed
     }
 
-    fun postUrl(ip: String): String? {
-        val norm = normalizeIp(ip) ?: return null
-        return if (norm.contains(":")) "http://[$norm]/post" else "http://$norm/post"
-    }
+    fun postUrl(domain: String): String? = BeamioSiEndpoint.postUrl(domain)
 
     /**
      * Score one entry after an IP probe, POST or SSE open.
@@ -100,7 +95,7 @@ object BeamioSiCipherPost {
     }
 
     /**
-     * One roster node that answered an HTTP probe on port 80, weighted to higher
+     * One roster node with a validated hostname that answered an HTTPS probe, weighted to higher
      * scores. Unreachable IPs are scored out and are never returned.
      */
     fun getRandomNode(
@@ -118,8 +113,8 @@ object BeamioSiCipherPost {
         val seen = HashSet<String>()
         for (node in nodes) {
             val ip = normalizeIp(node.ip) ?: continue
-            if (ip in blocked || ip in dead || !seen.add(ip)) continue
-            pool.add(BeamioChatPgpStore.SiNode(ip = ip, domain = node.domain, region = node.region))
+            if (ip in blocked || ip in dead || BeamioSiEndpoint.host(node.domain) == null || !seen.add(ip)) continue
+            pool.add(node.copy(ip = ip))
         }
 
         // Warm pool first: an entry checked in the background returns at once (no probe here).
@@ -132,7 +127,7 @@ object BeamioSiCipherPost {
         while (pool.isNotEmpty() && probes < 6) {
             val picked = weightedPick(pool, scores) ?: return null
             probes++
-            val probe = probeIp(picked.ip, probeTimeoutMs)
+            val probe = probeNode(picked.domain, probeTimeoutMs)
             if (probe.reachable) {
                 scoreEntry(picked.ip, reachable = true, latencyMs = probe.latencyMs)
                 return picked
@@ -144,7 +139,7 @@ object BeamioSiCipherPost {
     }
 
     /**
-     * POST until one 2xx. Each attempt is `http://{ip}/post`.
+     * POST until one 2xx. Each attempt uses the selected entry's validated HTTPS hostname.
      *
      * Entries come from the warm pool ([BeamioEntryPool]): checked recently, random,
      * different from the last few sends. Only when the pool has nothing usable does
@@ -169,11 +164,12 @@ object BeamioSiCipherPost {
         val blocked = excludeIps.mapNotNull { normalizeIp(it) }.toSet()
         val roster = nodes.mapNotNull { node ->
             val ip = normalizeIp(node.ip) ?: return@mapNotNull null
-            if (ip in blocked) return@mapNotNull null
-            BeamioChatPgpStore.SiNode(ip = ip, domain = node.domain, region = node.region)
+            if (ip in blocked || BeamioSiEndpoint.host(node.domain) == null) return@mapNotNull null
+            node.copy(ip = ip)
         }
         if (roster.isEmpty()) return Result(false, 0, "", "no_si_roster")
-        val rosterIps = roster.map { it.ip }.toSet()
+        val nodesByIp = roster.associateBy { it.ip }
+        val rosterIps = nodesByIp.keys
         // A single named entry (e.g. armor wrapped to that entry's key) is never swapped.
         val usePool = rosterIps.size > 1
 
@@ -196,11 +192,13 @@ object BeamioSiCipherPost {
                     if (remaining < 2_500) return
                     val skipNow = synchronized(lock) { skip.toSet() }
                     var warm = false
-                    val ip = (if (usePool) BeamioEntryPool.take(rosterIps, skipNow)?.also { warm = true } else null)
-                        ?: getRandomNode(roster, skipNow, probeTimeoutMs = minOf(2_000L, remaining / 3).toInt())?.ip
+                    val entry = (if (usePool) BeamioEntryPool.take(rosterIps, skipNow)
+                        ?.let(nodesByIp::get)?.also { warm = true } else null)
+                        ?: getRandomNode(roster, skipNow, probeTimeoutMs = minOf(2_000L, remaining / 3).toInt())
                         ?: return
+                    val ip = entry.ip
                     synchronized(lock) { skip.add(ip) }
-                    val url = postUrl(ip) ?: return@repeat
+                    val url = postUrl(entry.domain) ?: return@repeat
                     val left = TOTAL_BUDGET_MS - (System.currentTimeMillis() - started)
                     if (left < 1_500) return
                     val t0 = System.currentTimeMillis()
@@ -307,7 +305,12 @@ object BeamioSiCipherPost {
             var reason = "server_closed"
             var conn: HttpURLConnection? = null
             try {
-                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                val approved = BeamioSiEndpoint.openPost(url)
+                if (approved == null) {
+                    reason = "invalid_si_endpoint"
+                    return@execute
+                }
+                conn = approved.apply {
                     requestMethod = "POST"
                     connectTimeout = connectTimeoutMs
                     readTimeout = idleTimeoutMs
@@ -392,13 +395,13 @@ object BeamioSiCipherPost {
         return pool.last()
     }
 
-    /** Any HTTP status means the IP answered. Timeout and connection errors do not. */
-    internal fun probeIp(ip: String, timeoutMs: Int): ProbeResult {
-        val url = if (ip.contains(":")) "http://[$ip]/" else "http://$ip/"
+    /** A redirect, a timeout and a connection error are ineligible for the warm pool. */
+    internal fun probeNode(domain: String, timeoutMs: Int): ProbeResult {
+        val url = BeamioSiEndpoint.probeUrl(domain) ?: return ProbeResult(false, 0)
         val started = System.currentTimeMillis()
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
@@ -407,7 +410,7 @@ object BeamioSiCipherPost {
             }
             val code = conn.responseCode
             val latency = (System.currentTimeMillis() - started).toInt()
-            ProbeResult(reachable = code > 0, latencyMs = latency)
+            ProbeResult(reachable = code > 0 && code !in 300..399, latencyMs = latency)
         } catch (e: Exception) {
             Log.w(TAG, "http probe error ${e.javaClass.simpleName}: ${e.message?.take(160).orEmpty()}")
             ProbeResult(reachable = false, latencyMs = timeoutMs)
@@ -435,7 +438,7 @@ object BeamioSiCipherPost {
     private fun httpPost(url: String, body: String, readTimeoutMs: Int): Pair<Int, String> {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            conn = (BeamioSiEndpoint.openPost(url) ?: return 0 to "").apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = readTimeoutMs

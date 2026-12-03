@@ -6,7 +6,6 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -253,18 +252,20 @@ object BeamioGuardianNodeWatch {
         val payload = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
         for (endpoint in RPCS) {
             try {
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                val conn = (BeamioSiEndpoint.openRegistryRpc(endpoint) ?: continue).apply {
                     requestMethod = "POST"
                     connectTimeout = 12_000
                     readTimeout = 20_000
                     doOutput = true
                     setRequestProperty("content-type", "application/json")
                 }
-                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
-                conn.disconnect()
+                val text = try {
+                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    if (conn.responseCode !in 200..299) continue
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
                 val obj = JSONObject(text)
                 obj.optJSONObject("error")?.let { err ->
                     val msg = err.optString("message").lowercase()

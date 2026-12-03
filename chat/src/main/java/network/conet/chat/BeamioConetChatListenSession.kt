@@ -203,7 +203,7 @@ internal class BeamioConetChatListenSession {
             val entryIp = BeamioSiCipherPost.normalizeIp(picked.ip) ?: continue
             skip.add(entryIp)
             val entry = roster[entryIp] ?: continue
-            val url = BeamioSiCipherPost.postUrl(entryIp) ?: continue
+            val url = BeamioSiCipherPost.postUrl(entry.domain) ?: continue
             // A failed wrap skips this entry. The inner armor is never posted unwrapped.
             val armored: String = try {
                 await<String>(15) { cb ->

@@ -3,6 +3,7 @@ package network.conet.chat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,6 +93,6 @@ class ConetChatCryptoUtilTest {
         assertEquals("1.2.3.4", BeamioSiCipherPost.normalizeIp(" 1.2.3.4 "))
         assertEquals(null, BeamioSiCipherPost.normalizeIp("01.2.3.4"))
         assertEquals(null, BeamioSiCipherPost.normalizeIp("example.com"))
-        assertEquals("http://1.2.3.4/post", BeamioSiCipherPost.postUrl("1.2.3.4"))
+        assertNull(BeamioSiCipherPost.postUrl("1.2.3.4"))
     }
 }
