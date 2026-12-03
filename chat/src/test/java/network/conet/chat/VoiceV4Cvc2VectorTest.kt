@@ -24,6 +24,41 @@ class VoiceV4Cvc2VectorTest {
         assertNull(VoiceV4Cvc2Header.parse(byteArrayOf(2)))
     }
 
+    @Test fun r3ReceiveWindowIncludesHMinus63AndRejectsHMinus64WithoutWrap() {
+        val cases = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/cvc2-header.json")!!.readText())
+            .getJSONObject("replayWindow").getJSONArray("cases")
+        val outcomes = mapOf(
+            "inside-minus-one" to true, "inside-edge" to true,
+            "outside-plus-one" to false, "outside-next" to false,
+            "duplicate-edge" to false, "advance-evicts-edge" to false,
+            "near-wrap-last-valid" to true, "near-wrap-forbidden" to false,
+            "near-wrap-old-zero" to false, "invalid-high-no-advance" to true
+        )
+        assertEquals(10, cases.length())
+        for (i in 0 until cases.length()) {
+            val test = cases.getJSONObject(i)
+            val id = test.getString("id")
+            val seen = VoiceV4Cvc2Header.SeenSequences()
+            val accepted = test.getJSONArray("accepted")
+            for (j in 0 until accepted.length()) {
+                assertTrue("$id setup $j", seen.admit(accepted.getLong(j)))
+            }
+            if (id == "invalid-high-no-advance") {
+                // Failed authentication/control validation must stop before calling admit.
+                assertEquals(300L, test.getLong("candidate"))
+                assertTrue(id, seen.admit(test.getLong("thenCandidate")))
+            } else {
+                assertEquals(id, outcomes[id], seen.admit(test.getLong("candidate")))
+            }
+        }
+
+        val receiveAudio = VoiceV4Cvc2Header.SeenSequences()
+        val receiveVideo = VoiceV4Cvc2Header.SeenSequences()
+        assertTrue(receiveAudio.admit(100))
+        assertFalse(receiveAudio.admit(100))
+        assertTrue(receiveVideo.admit(100))
+    }
+
     @Test fun r2LiteralVectorsAuthenticateAndKeepPayloadTrailingZero() {
         val vectors = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/cvc2-bytes.json")!!.readText())
         val wire = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText())

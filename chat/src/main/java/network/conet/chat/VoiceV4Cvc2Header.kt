@@ -3,7 +3,7 @@ package network.conet.chat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** r2 decrypted CVC2 24-byte header; payloadLen follows at offset 24. */
+/** Decrypted CVC2 24-byte header; payloadLen follows at offset 24. */
 object VoiceV4Cvc2Header {
     const val LENGTH = 24
     const val SEQ_OFFSET = 4
@@ -28,7 +28,7 @@ object VoiceV4Cvc2Header {
 
     /** Per direction and per channel; ordering is left to the playback buffer. */
     class SeenSequences {
-        private val window = 4096L
+        private val window = 64L
         private val seen = HashSet<Long>()
         private var highest = -1L
         @Synchronized fun admit(seq: Long): Boolean {
