@@ -4,7 +4,7 @@
 
 The complete read-only contract copy now matches authority `beamio-chat-sdk` commit `377aeffef04288dc8d5d0a964e1f86abcd7b336c` (contract SHA256 `117785a0f2ed318b970c7b93ff98d8e45ad87f17166f9ef8d68d44e952954f03`, manifest SHA256 `40de227917770da59b59ee382ae18cb536ab71e5ad06db212126364c7dd41073`). `VoiceV4RelaySession.open` verifies the retained offer, complete accept, both new authorizations, and four payments before binding only the local receive sids. Its `decodeRelayBlob(sid,B)` uses the bound key and peer direction; four channel vectors and wrong sid, opposite side, altered ciphertext, and invalid accept cases pass. No relay data supplies a key or call identity. The SDK does not claim host runtime readiness.
 
-Offline `:chat:testDebugUnitTest :chat:assembleDebug`: 419 suites / 3,099 tests, 0 failures, 0 errors, 10 skipped. Local disposable `chat-debug.aar` SHA256 `e05f8981c374bbdc7551c80b8166b344fd8adcd612d404cfd0939d70665de1da`. No publication or device installation.
+Offline `:chat:testDebugUnitTest :chat:assembleDebug`: 419 suites / 3,099 tests, 0 failures, 0 errors, 10 skipped. Local `0.2.35-v4-ha-r5` disposable `chat-debug.aar` SHA256 `635cddba66fee24f97c784f240613cfc5eaee6203bbf8458e0990c01bfa37879`. The build used clean source commit `1461485bc6e413e3967b53d120e6af321860d056`, tree `7e105e020dca52514ac5a328dfa39ba27e737b18`; its complete pre-build `git ls-tree` manifest is in the task evidence directory with SHA256 `6e8256c722d7449fa9330c1e0a7b409f5fcb48b205cf19d9c9d86fc658de1c16`. No publication or device installation.
 
 ## r4 local update (2026-12-02)
 
