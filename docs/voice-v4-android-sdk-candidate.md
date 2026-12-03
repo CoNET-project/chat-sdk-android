@@ -1,5 +1,11 @@
 # Android SDK Voice V4 candidate
 
+## r5 local update (2026-12-02)
+
+The complete read-only contract copy now matches authority `beamio-chat-sdk` commit `377aeffef04288dc8d5d0a964e1f86abcd7b336c` (contract SHA256 `117785a0f2ed318b970c7b93ff98d8e45ad87f17166f9ef8d68d44e952954f03`, manifest SHA256 `40de227917770da59b59ee382ae18cb536ab71e5ad06db212126364c7dd41073`). `VoiceV4RelaySession.open` verifies the retained offer, complete accept, both new authorizations, and four payments before binding only the local receive sids. Its `decodeRelayBlob(sid,B)` uses the bound key and peer direction; four channel vectors and wrong sid, opposite side, altered ciphertext, and invalid accept cases pass. No relay data supplies a key or call identity. The SDK does not claim host runtime readiness.
+
+Offline `:chat:testDebugUnitTest :chat:assembleDebug`: 419 suites / 3,099 tests, 0 failures, 0 errors, 10 skipped. Local disposable `chat-debug.aar` SHA256 `e05f8981c374bbdc7551c80b8166b344fd8adcd612d404cfd0939d70665de1da`. No publication or device installation.
+
 ## r4 local update (2026-12-02)
 
 The read-only `chat/src/test/resources/voice-v4/` directory is an exact copy of authority commit `cf159d7df9a3d4f571090b473bcac77dad4a53c5`: contract SHA256 `b94757af98accf60723e0ead6d175f2f8d02fd4d215bf22b3b5eb3f2b1efa287`, manifest SHA256 `c7cbc8380c434aa9d7d6d674944ff5281c431e7a2f80a782dd0e11b94c9e4a0d`. The authority generator checked 12 vectors and the copied manifest checked all 18 entries. This section supersedes the r3 authority and validation figures below.
