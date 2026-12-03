@@ -4,6 +4,7 @@ import network.conet.chat.nativekey.NativeWalletVault
 
 import network.conet.chat.nativekey.Eip191Signer
 import network.conet.chat.nativekey.Eip712
+import network.conet.chat.nativekey.WalletAddress
 import org.json.JSONObject
 
 /**
@@ -116,6 +117,19 @@ object BeamioConetChatSignBroker {
             p.fill(0)
         }
         completion(sig?.let { Result.success(it) } ?: Result.failure(IllegalStateException("sign_failed")))
+    }
+
+    /** Native-only V4 signer. Refuses an unlocked key for a different account. */
+    @Synchronized
+    fun signVoiceV4ForAccount(eoa: String, message: String): String? {
+        val key = localKey ?: return null
+        val copy = key.copyOf()
+        return try {
+            if (WalletAddress.fromPrivateKey(copy)?.lowercase() != eoa) null
+            else Eip191Signer.sign(copy, message.toByteArray(Charsets.UTF_8))
+        } finally {
+            copy.fill(0)
+        }
     }
 
     /**

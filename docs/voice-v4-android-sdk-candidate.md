@@ -1,5 +1,16 @@
 # Android SDK Voice V4 candidate
 
+## r4 local update (2026-12-02)
+
+The read-only `chat/src/test/resources/voice-v4/` directory is an exact copy of authority commit `cf159d7df9a3d4f571090b473bcac77dad4a53c5`: contract SHA256 `b94757af98accf60723e0ead6d175f2f8d02fd4d215bf22b3b5eb3f2b1efa287`, manifest SHA256 `c7cbc8380c434aa9d7d6d674944ff5281c431e7a2f80a782dd0e11b94c9e4a0d`. The authority generator checked 12 vectors and the copied manifest checked all 18 entries. This section supersedes the r3 authority and validation figures below.
+
+- `VoiceV4AcceptFactory.create` builds the callee's two signed channel authorizations, four signed payments and signed accept from the retained, authenticated offer and two SDK-prepared public channels. It verifies every generated signature and calls `VoiceV4Wire.verifyAccept` before returning the accept and `offerSigSha256`. It rejects signer failures, account mismatch, duplicate channel IDs and malformed material with explicit errors. `BeamioConetChatModule.voiceV4CreateAccept` is the host-only entry using its native account key; it does not grant answer authorization. The host must call it only after matching unlock ACK, resumed answer intent and `incomingCallAuthorizeAnswer`.
+- `VoiceV4AcceptFactory.verifyReceived` independently rechecks the exact retained offer against the bridge copy and validates the full accept/pay set. `VoiceV4NativePayload` checks both system-call payload forms against the original signed offer. The host must retain the original offer in its in-memory call ledger and route `voiceV4AcceptReceived` through this verifier; the bridge payload alone is not authority.
+- `VoiceV4GenerationGate` creates a 32-hex CSPRNG generation, rotates it on WebView reload/new attempt, binds positive safe-integer request IDs to command kinds, checks the four-field tuple and live unlock remainder, consumes each matching ACK once, emits ACKs with a top-level generation and deduplicates terminal processing. The host owns the deadline, answer intent, phase transitions and bridge event emission.
+- The SDK supplies validation and signing primitives only. The Android host still must implement `voiceV4NativeReady`, `voiceV4AcceptReady`, `voiceV4AcceptReceived`, `voiceV4Terminal`, four-channel runtime and cold-start sequencing; SDK hello does not assert runtime readiness. Native host/PWA, device and cross-platform validation remain pending. No push, tag, publication or shell build was performed.
+
+The r4 focused tests execute the signed lifecycle sample and SDK-relevant negative mutations. Offline `:chat:testDebugUnitTest` and `:chat:assembleDebug` results and the disposable AAR hash are recorded in the adjacent handoff sample directory.
+
 This branch starts at `7884a017df3b60590c9857da5eb035c042d45b6c`. It is a local implementation candidate. It has not been pushed, tagged, published, or integrated into an Android shell.
 
 The r3 frozen source is `beamio-chat-sdk/spec/voice-v4/CONTRACT-V4.md` at `81afdb1b6f117f9e876129ad08151f1604f6821c` (contract SHA256 `e0ab43680b4ba3380b9d0ecbc539bdeb735b8ae7da7158614e131ce75ead662a`). The whole read-only copy is under `chat/src/test/resources/voice-v4/`; the `SHA256SUMS` file hash is `760c1bb46d6206d0796bdd606365705cbf87e842c269b8803d2ba147f03b623c`. Only the interface owner may change these vectors.

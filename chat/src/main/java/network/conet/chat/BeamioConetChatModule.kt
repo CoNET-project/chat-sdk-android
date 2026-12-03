@@ -3137,6 +3137,18 @@ object BeamioConetChatModule {
     /** Native call (v113 §132, not a bridge command): decrypts the inner armor [armor] with the temporary PGP key of [sid]. */
     fun voiceEphemeralDecryptInner(sid: String, armor: String): JSONObject = network.conet.chat.nativekey.VoiceEphemeral.decryptInner(sid, armor)
 
+    /** Host-only r4 accept creation after matching unlock ACK, resume intent and authorize. */
+    fun voiceV4CreateAccept(
+        offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject,
+        nowMs: Long, notAfter: Long, maxBytes: Long, maxSeconds: Long,
+    ): JSONObject {
+        val owner = currentSession()?.eoa?.takeIf { it.isNotBlank() } ?: NativeSessionState.readyEoa()
+        if (owner == null || !NativeSessionState.isReadyFor(owner) || !BeamioConetChatSignBroker.hasNativeSigner())
+            return JSONObject().put("ok", false).put("error", "not_ready")
+        return VoiceV4AcceptFactory.create(offer, evPrepared, eVPrepared, owner, nowMs,
+            notAfter, maxBytes, maxSeconds) { BeamioConetChatSignBroker.signVoiceV4ForAccount(owner, it) }
+    }
+
     /** Host lifecycle hooks: chat controls stop applying once CVC2 channels are active. */
     fun voiceV4MarkActive(callId: String, sessionId: String) = VoiceV4CallStage.markActive(callId, sessionId)
     fun voiceV4MarkEnded(callId: String, sessionId: String) = VoiceV4CallStage.markEnded(callId, sessionId)
