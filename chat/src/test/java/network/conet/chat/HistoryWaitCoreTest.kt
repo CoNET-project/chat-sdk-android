@@ -138,15 +138,53 @@ class HistoryWaitCoreTest {
     }
 
     @Test
-    fun anExplicitUnlockFailureEndsTheLockedWaitsWithTheirKindCodes() {
+    fun aWrongPasscodeDoesNotEndTheLockedWaits() {
+        // N5(1), F3: a wrong passcode is refused before any finish (passcodeUnlockAnswer), so the core gets no end event and the locked waits keep
+        // waiting for a retry.
         val h = Harness()
         val read = Reply()
         val load = Reply()
         h.read(read, HistoryParkRegistry.Wait.LOCKED)
         h.load(load, HistoryParkRegistry.Wait.LOCKED)
-        h.core.onUnlockFailed()
+        assertEquals(2, h.core.registry.size())
+        assertTrue(read.calls.isEmpty())
+        assertTrue(load.calls.isEmpty())
+    }
+
+    @Test
+    fun aStorageFailureAfterAVerifiedPasscodeTakesTheStorePathAndEndsTheLockedWaitsWithTheirKindCodes() {
+        // F3: a real storage failure after a verified passcode. The locked waits of the owner take the store path, and end as a failed prepare ends the
+        // store waits: with their kind's code.
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore().apply {
+            ready = true
+            holdReads = true
+            load = BeamioConetChatHistoryStore.LoadOutcome.NOT_READY
+        }
+        owner.store = store
+        h.current = owner
+        val read = Reply()
+        val load = Reply()
+        h.read(read, HistoryParkRegistry.Wait.LOCKED)
+        store.held!!.invoke(BeamioConetChatHistoryStore.ReadOutcome.NotReady)
+        h.load(load, HistoryParkRegistry.Wait.LOCKED)
+        assertEquals("a ready store that reports not ready is locked: both requests wait", 2, h.core.registry.size())
+        h.core.onStorageOpenFailed(owner)
         assertEquals(listOf(Triple(false, null, "history_read_failed")), read.calls)
         assertEquals(listOf(Triple(false, null, "history_load_incomplete")), load.calls)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aStorageFailureWithNoSessionEndsTheLockedWaitsTheSameWay() {
+        // F3: with no session the locked waits have no owner; the storage failure ends them through the same store path.
+        val h = Harness()
+        val read = Reply()
+        h.read(read, HistoryParkRegistry.Wait.LOCKED)
+        assertEquals(1, h.core.registry.size())
+        h.core.onStorageOpenFailed(null)
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), read.calls)
         assertEquals(0, h.core.registry.size())
     }
 
@@ -159,7 +197,10 @@ class HistoryWaitCoreTest {
         val store = Reply()
         val locked = Reply()
         h.read(store, HistoryParkRegistry.Wait.SESSION)
-        h.read(locked, HistoryParkRegistry.Wait.LOCKED)
+        // F8: a not-ready store parks STORE, so the locked request is parked the way a storage-locked verdict parks it (judged, Park(LOCKED)).
+        h.core.start("l", HistoryParkRegistry.Kind.READ, HistoryParkRegistry.Wait.SESSION, locked::take) { e ->
+            h.core.judged(e, HistoryVerdict.Park(HistoryParkRegistry.Wait.LOCKED)) { }
+        }
         assertEquals(2, h.core.registry.size())
         h.core.onPrepared(owner, false)
         assertEquals(listOf(Triple(false, null, "history_read_failed")), store.calls)

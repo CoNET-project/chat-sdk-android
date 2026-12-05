@@ -160,6 +160,12 @@ internal class HistoryParkRegistry<O : Any>(
         val serve: (Entry<O>) -> Unit,
         private val reply: (ok: Boolean, result: Any?, error: String?) -> Unit,
     ) {
+        /**
+         * F4: the wait is for the gate to settle (an unknown snapshot or an open adoption). A failed startFromStore judges it again, so a settled
+         * no-key answers no_key, instead of ending it with the failure code.
+         */
+        var settlesWithGate: Boolean = false
+
         private var answered = false
 
         @Synchronized
@@ -198,16 +204,40 @@ internal class HistoryParkRegistry<O : Any>(
      */
     fun drain() {
         val batch = synchronized(this) { ArrayList(entries).also { entries.clear() } }
-        for (e in batch) {
-            if (e.isAnswered()) continue
-            try {
-                e.serve(e)
-            } catch (t: Exception) {
-                synchronized(this) { entries.removeAll { it === e } }
-                onItemFailed(t)
-                e.answer(false, null, e.kind.failCode)
-            }
+        for (e in batch) if (!e.isAnswered()) serveItem(e)
+    }
+
+    /**
+     * Runs one item's serve. A throw ends that item only: it leaves the registry, the hook gets the throwable, and it is answered with its own failure
+     * code (F1, N4). The answer is guarded as well, so a reply that throws does not stop the rest of a batch (F9c).
+     */
+    fun serveItem(e: Entry<O>) {
+        try {
+            e.serve(e)
+        } catch (t: Exception) {
+            forget(e)
+            onItemFailed(t)
+            answerGuarded(e, e.kind.failCode)
         }
+    }
+
+    /** Removes [e] from the registry without answering it. */
+    fun forget(e: Entry<O>) {
+        synchronized(this) { entries.removeAll { it === e } }
+    }
+
+    /** Answers [e] once with [code]; a reply that throws is reported to the hook and does not escape. */
+    private fun answerGuarded(e: Entry<O>, code: String) {
+        try {
+            e.answer(false, null, code)
+        } catch (t: Exception) {
+            onItemFailed(t)
+        }
+    }
+
+    /** Moves the matching waits to [wait] without ending them (F3: a locked wait takes the store path after a real storage failure). */
+    fun rewaitWhere(match: (Entry<O>) -> Boolean, wait: Wait) {
+        synchronized(this) { entries.filter(match).forEach { it.wait = wait } }
     }
 
     /** Ends every waiting request that matches with the error [code] of its entry. The others keep waiting. */
@@ -217,7 +247,7 @@ internal class HistoryParkRegistry<O : Any>(
             entries.removeAll(found.toSet())
             found
         }
-        for (e in hit) e.answer(false, null, code(e))
+        for (e in hit) answerGuarded(e, code(e))
     }
 
     /** Requests still waiting. Zero after a teardown: nothing is left behind. */

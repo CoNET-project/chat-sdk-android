@@ -1933,8 +1933,13 @@ object BeamioConetChatModule {
     @Volatile
     private var clearRedoBlocked = false
 
+    /** One redo at a time (F9a): the command thread and the scheduled redo both enter through [clearRedoLock]. */
+    private val clearRedoLock = Any()
+
     /** Runs the redo again and sets [clearRedoBlocked] from its result: blocked on clear_incomplete or an exception, free otherwise. */
-    private fun retryClearRedo(ctx: Context) {
+    private fun retryClearRedo(ctx: Context) = synchronized(clearRedoLock) { retryClearRedoLocked(ctx) }
+
+    private fun retryClearRedoLocked(ctx: Context) {
         // Unknown snapshot: the redo waits for a known state (never run as "no account").
         if (NativeWallet.vault(ctx).snapshotState() == null) {
             scheduleSnapshotRefresh(ctx)
@@ -3552,7 +3557,9 @@ object BeamioConetChatModule {
             phrase.fill(0)
         }
         if (!ready) {
-            main.post { historyCore.onUnlockFailed() }
+            // F3: a wrong passcode never gets here (passcodeUnlockAnswer refuses it first). A failure here is a real storage failure after a verified
+            // passcode: the locked waits take the store path and end with their kind's code (N5).
+            main.post { historyCore.onStorageOpenFailed(currentSession()) }
             return UnlockAnswer(false, null, NoKeyGate.NOT_READY)
         }
         main.post { drainParkedHistory() }
@@ -3978,31 +3985,30 @@ object BeamioConetChatModule {
      * storage checks, the G0 store check and the gate answer. An unknown snapshot schedules its refresh, as the first read does.
      */
     private fun historyFacts(ctx: Context, type: String): HistoryFacts {
-        val adoptionOpen = !NativeWallet.isLegacyWalletAdoptionSettled() || NativeWallet.isLegacyWalletAdoptionInFlight()
+        // The adoption state is read before the snapshot, as before; the facts themselves are built by the pure HistoryGateFacts.of (parity, F).
+        val adoptionSettled = NativeWallet.isLegacyWalletAdoptionSettled()
+        val adoptionInFlight = NativeWallet.isLegacyWalletAdoptionInFlight()
         val snapFlag = NativeWallet.vault(ctx).snapshotWithKeyOnly()
-        val snap = snapFlag?.state
-        if (snap == null) {
-            scheduleSnapshotRefresh(ctx)
-            return HistoryFacts(clearRedoBlocked, false, false, "", false, adoptionOpen)
-        }
-        if (NoKeyGate.storageAnswer(type, snap) != null) return HistoryFacts(clearRedoBlocked, true, true, "", false, adoptionOpen)
-        val keyOnly = snapFlag?.keyOnly == true
-        val gate = NoKeyGate.gateOf(snap, NativeSessionState.isReady(), keyOnly = keyOnly)
-        var storeIsV3 = false
-        val commandGate = if (gate == NoKeyGate.Gate.G0) {
-            val storeNow = storeCurrentOf(ctx)
-            storeIsV3 = StoreAccountView.of(storeNow, NativeSessionState.readyEoa()) is StoreAccountView.View.V3
-            NoKeyGate.commandGate(snap, NativeSessionState.isReady(), keyOnly, storeNow, NativeSessionState.readyEoa())
-        } else {
-            gate
-        }
-        return HistoryFacts(clearRedoBlocked, true, false, NoKeyGate.answerFor(type, commandGate), storeIsV3, adoptionOpen)
+        if (snapFlag?.state == null) scheduleSnapshotRefresh(ctx)
+        return HistoryGateFacts.of(
+            type = type,
+            redoBlocked = clearRedoBlocked,
+            snap = snapFlag?.state,
+            keyOnly = snapFlag?.keyOnly == true,
+            sessionReady = NativeSessionState.isReady(),
+            readyEoa = NativeSessionState.readyEoa(),
+            adoptionSettled = adoptionSettled,
+            adoptionInFlight = adoptionInFlight,
+            storeNow = { storeCurrentOf(ctx) },
+        )
     }
 
     /** The gate verdict of a history request now. A parked CLEAR wait drives its own redo, so it never waits for a later command (N3). */
     private fun historyVerdict(ctx: Context, type: String): HistoryVerdict {
         val verdict = HistoryWaitJudge.judge(historyFacts(ctx, type))
         if (verdict is HistoryVerdict.Park && verdict.wait == HistoryParkRegistry.Wait.CLEAR) scheduleClearRedo(ctx)
+        // F4: a gate wait (unknown snapshot or open adoption) asks for the snapshot to be refreshed, so the drain can judge it again.
+        if (verdict is HistoryVerdict.Park && verdict.gate) scheduleSnapshotRefresh(ctx)
         return verdict
     }
 

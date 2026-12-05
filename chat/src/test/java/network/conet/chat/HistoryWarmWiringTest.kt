@@ -230,7 +230,7 @@ class HistoryWarmWiringTest {
         assertTrue(module.contains("main.post { historyCore.onStartFromStoreFailed() }"))
         assertTrue(module.contains("main.post { historyCore.onOwnerReplaced(existing) }"))
         assertTrue(module.contains("historyCore.onTeardown()"))
-        assertTrue(fn("finishUnlock").contains("main.post { historyCore.onUnlockFailed() }"))
+        assertTrue(fn("finishUnlock").contains("main.post { historyCore.onStorageOpenFailed(currentSession()) }"))
         assertTrue(module.contains("NativeSessionState.onReadyChanged = { MainPoster.post { drainParkedHistory() } }"))
         assertTrue(module.contains("NativeWallet.onLegacyAdoptionFinished = { MainPoster.post { drainParkedHistory() } }"))
         assertTrue(module.contains("VaultSnapshotRefresh.onSnapshotReady = { MainPoster.post { drainParkedHistory() } }"))

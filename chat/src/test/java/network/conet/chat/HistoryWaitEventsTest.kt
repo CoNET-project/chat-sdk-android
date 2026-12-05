@@ -52,7 +52,7 @@ class HistoryWaitEventsTest {
     }
 
     /** [sync] false queues the posts, so a test decides when the first serve of a request runs (N7). */
-    private class Harness(sync: Boolean = true) {
+    private class Harness(sync: Boolean = true, onItemFailed: (Throwable) -> Unit = {}) {
         var current: Owner? = null
         val queued = ArrayList<() -> Unit>()
         val core: HistoryWaitCore<Owner> = HistoryWaitCore(
@@ -63,6 +63,7 @@ class HistoryWaitEventsTest {
             warmOf = { null },
             emitRows = { _, _, _ -> },
             renderPage = { page -> page.toString() },
+            onItemFailed = onItemFailed,
         )
 
         fun runQueued() {
@@ -117,7 +118,8 @@ class HistoryWaitEventsTest {
 
     @Test
     fun aLockedRequestIsNotEndedByAFailedPrepareAndIsServedByTheUnlock() {
-        // J72: a lock never returns history_read_failed. A LOCKED hint keeps its wait when the store is not ready; the unlock (a drain) serves it.
+        // J72, F8: a store that is ready and reports NotReady holds a data key it does not have, so the request waits LOCKED. A failed prepare does not
+        // end it; the unlock (a drain) serves it.
         val h = Harness()
         val owner = Owner("a")
         val store = FakeStore().apply { ready = true; holdReads = true }
@@ -127,18 +129,38 @@ class HistoryWaitEventsTest {
         h.core.start("r", HistoryParkRegistry.Kind.READ, HistoryParkRegistry.Wait.LOCKED, reply::take) { e ->
             h.core.serveRead(e, null, HistoryParkRegistry.Wait.LOCKED)
         }
-        store.ready = false
         store.held!!.invoke(BeamioConetChatHistoryStore.ReadOutcome.NotReady)
         assertEquals(1, h.core.registry.size())
+        // The failed prepare drains the locked request, which reads again. A read held in flight is not in the registry, so the reread answers
+        // NotReady synchronously here: the store is still ready, and the request parks LOCKED again.
+        store.holdReads = false
+        store.read = BeamioConetChatHistoryStore.ReadOutcome.NotReady
         h.core.onPrepared(owner, false)
         assertEquals("a failed prepare does not end a locked request", 1, h.core.registry.size())
         assertTrue(reply.calls.isEmpty())
-        store.ready = true
-        store.holdReads = false
         store.read = BeamioConetChatHistoryStore.ReadOutcome.Available(listOf(entry()))
         h.core.drain()
         assertEquals(1, reply.calls.size)
         assertTrue(reply.calls[0].first)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aNotReadyStoreWithALockedHintWaitsForItsPrepareAndNotForTheUnlock() {
+        // F8: the LOCKED branch of unreadyWait is gone. A store that is not ready parks STORE, so a failed prepare ends the request.
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore().apply { ready = false }
+        h.current = owner
+        val reply = Reply()
+        var waitSeen: HistoryParkRegistry.Wait? = null
+        h.core.start("r", HistoryParkRegistry.Kind.READ, HistoryParkRegistry.Wait.LOCKED, reply::take) { e ->
+            h.core.serveRead(e, null, HistoryParkRegistry.Wait.LOCKED)
+            waitSeen = e.wait
+        }
+        assertEquals(HistoryParkRegistry.Wait.STORE, waitSeen)
+        h.core.onPrepared(owner, false)
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
         assertEquals(0, h.core.registry.size())
     }
 
@@ -239,6 +261,78 @@ class HistoryWaitEventsTest {
         h.core.drain()
         assertEquals(1, reply.calls.size)
         assertTrue(reply.calls[0].first)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aFirstServeThatThrowsAnswersItsOwnCodeAndIsNotLeftBehind() {
+        // F1: the first serve runs in a post with the same catch as a drain. The request is answered with its kind's code, and the hook gets the class.
+        val failures = ArrayList<Throwable>()
+        val h = Harness(onItemFailed = { failures.add(it) })
+        val reply = Reply()
+        h.core.start("l", HistoryParkRegistry.Kind.LOAD, HistoryParkRegistry.Wait.SESSION, reply::take) { _ -> throw IllegalStateException("boom") }
+        assertEquals(listOf(Triple(false, null, "history_load_incomplete")), reply.calls)
+        assertEquals(listOf("IllegalStateException"), failures.map { it.javaClass.simpleName })
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aSessionAdoptedBeforeTheFirstServeIsTheOwnerOfTheRequest() {
+        // F2: the owner is read when the first serve runs on the main thread. An adopt and a drain that interleave before it cannot leave the request
+        // with no owner (it would wait with owner null forever).
+        val h = Harness(sync = false)
+        h.current = null
+        val reply = Reply()
+        h.judgedRead(reply, { facts() })
+        assertEquals(1, h.queued.size)
+        val owner = Owner("a").apply {
+            store = FakeStore().apply {
+                ready = true
+                read = BeamioConetChatHistoryStore.ReadOutcome.Available(listOf(entry()))
+            }
+        }
+        h.current = owner
+        h.core.adopt(owner)
+        h.runQueued()
+        assertEquals(1, reply.calls.size)
+        assertTrue(reply.calls[0].first)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aGateWaitForAnUnknownSnapshotIsJudgedAgainAfterAFailedStartFromStore() {
+        // F4: an unknown snapshot is a gate wait, not a session failure. After startFromStore fails, the drain judges the settled gate: no_key.
+        val h = Harness()
+        var f = facts(snapshotKnown = false)
+        val reply = Reply()
+        val seen = ArrayList<HistoryParkRegistry.Entry<Owner>>()
+        h.judgedRead(reply, { f }) { seen.add(it) }
+        assertTrue(seen.last().settlesWithGate)
+        f = facts(answer = NoKeyGate.NO_KEY)
+        h.core.onStartFromStoreFailed()
+        assertEquals(listOf(Triple(false, null, NoKeyGate.NO_KEY)), reply.calls)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun anUnsettledGateWaitStaysAfterAFailedStartFromStore() {
+        // F4: the gate is still unknown, so the request keeps waiting; the start failure does not answer it.
+        val h = Harness()
+        val reply = Reply()
+        h.judgedRead(reply, { facts(snapshotKnown = false) })
+        h.core.onStartFromStoreFailed()
+        assertTrue(reply.calls.isEmpty())
+        assertEquals(1, h.core.registry.size())
+    }
+
+    @Test
+    fun aPlainSessionWaitIsStillEndedByAFailedStartFromStore() {
+        // F4: a session wait that is not a gate wait keeps its failure code (history_read_failed).
+        val h = Harness()
+        val reply = Reply()
+        h.judgedRead(reply, { facts() })
+        h.core.onStartFromStoreFailed()
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
         assertEquals(0, h.core.registry.size())
     }
 }

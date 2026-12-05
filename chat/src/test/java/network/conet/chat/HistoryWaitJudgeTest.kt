@@ -2,6 +2,8 @@ package network.conet.chat
 
 import network.conet.chat.nativekey.NoKeyGate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -82,5 +84,13 @@ class HistoryWaitJudgeTest {
         assertEquals(listOf("a:true:null", "b:false:history_load_incomplete", "c:true:null"), answers)
         assertEquals(0, registry.size())
         assertEquals(listOf("IllegalStateException"), failures.map { it.javaClass.simpleName })
+    }
+
+    @Test
+    fun aGateWaitIsMarkedSoAStartFailureDoesNotEndIt() {
+        // F4: the unknown snapshot and the open-adoption no_key are gate waits; a storage lock is not.
+        assertTrue((HistoryWaitJudge.judge(facts(snapshotKnown = false)) as HistoryVerdict.Park).gate)
+        assertTrue((HistoryWaitJudge.judge(facts(answer = NoKeyGate.NO_KEY, adoptionOpen = true)) as HistoryVerdict.Park).gate)
+        assertFalse((HistoryWaitJudge.judge(facts(storageLocked = true)) as HistoryVerdict.Park).gate)
     }
 }

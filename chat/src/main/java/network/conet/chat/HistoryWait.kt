@@ -3,7 +3,10 @@ package network.conet.chat
 import network.conet.chat.localread.LocalPage
 import network.conet.chat.localread.LocalSource
 import network.conet.chat.localread.LocalViewport
+import network.conet.chat.nativekey.MnemonicSetStore
+import network.conet.chat.nativekey.NativeWalletVault
 import network.conet.chat.nativekey.NoKeyGate
+import network.conet.chat.nativekey.StoreAccountView
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -77,9 +80,11 @@ internal class HistoryWaitCore<O : Any>(
         registry.park(e)
     }
 
-    /** A request whose store is not readable yet: a locked request waits for its unlock, the others for their store. */
-    private fun unreadyWait(hint: HistoryParkRegistry.Wait): HistoryParkRegistry.Wait =
-        if (hint == HistoryParkRegistry.Wait.LOCKED) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.STORE
+    /**
+     * A request whose store is not readable yet waits for the store's prepare (STORE). A locked wait comes only from a verdict (F8): the serve always
+     * passes SESSION, so the old LOCKED branch was never reached.
+     */
+    private fun unreadyWait(): HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.STORE
 
     /** The store a read may use: the page store when ready, else the prewarm store when ready. */
     private fun readable(owner: O): HistoryStorePort? =
@@ -93,31 +98,35 @@ internal class HistoryWaitCore<O : Any>(
         reply: (ok: Boolean, result: Any?, error: String?) -> Unit,
         serve: (HistoryParkRegistry.Entry<O>) -> Unit,
     ) {
-        val e = HistoryParkRegistry.Entry<O>(reqId = reqId, kind = kind, wait = hint, owner = currentOwner(), serve = serve, reply = reply)
-        // N7: the first serve runs on the main thread, the thread of every drain, so the readiness check and its park cannot interleave with a drain.
-        post { serve(e) }
+        val e = HistoryParkRegistry.Entry<O>(reqId = reqId, kind = kind, wait = hint, owner = null, serve = serve, reply = reply)
+        // N7, F2: the first serve and the owner read run on the main thread, the thread of every adopt and drain. A session adopted in between cannot
+        // leave the request with no owner. F1: a throw ends this request only, with its own failure code, as a drain does (serveItem).
+        post {
+            e.owner = currentOwner()
+            registry.serveItem(e)
+        }
     }
 
     /**
      * The store reported NotReady. A drain that ran while the read was in flight has already passed this request, so it is served again at once
      * instead of parking (N1, the lost-wakeup window). Otherwise a ready store (data key not held) parks LOCKED for the unlock; a store that is not
-     * ready parks by [unreadyWait]: STORE for a session hint (ended by its prepare), LOCKED for a locked hint (ended by the unlock, J72).
+     * ready parks STORE (ended by its prepare). A locked wait comes only from a verdict (F8).
      */
-    private fun parkNotReady(e: HistoryParkRegistry.Entry<O>, store: HistoryStorePort, hint: HistoryParkRegistry.Wait, seqAtStart: Long) {
+    private fun parkNotReady(e: HistoryParkRegistry.Entry<O>, store: HistoryStorePort, seqAtStart: Long) {
         if (drainSeq != seqAtStart) return e.serve(e)
-        park(e, if (store.isReady()) HistoryParkRegistry.Wait.LOCKED else unreadyWait(hint))
+        park(e, if (store.isReady()) HistoryParkRegistry.Wait.LOCKED else unreadyWait())
     }
 
     fun serveRead(e: HistoryParkRegistry.Entry<O>, options: JSONObject?, hint: HistoryParkRegistry.Wait) {
         val owner = e.owner ?: return park(e, hint)
         if (!isCurrent(owner)) return e.answer(false, null, OWNER_CHANGED)
-        val store = readable(owner) ?: return park(e, unreadyWait(hint))
+        val store = readable(owner) ?: return park(e, unreadyWait())
         val seqAtStart = drainSeq
         store.readLocalThenRestore(options) { outcome ->
             post {
                 if (!isCurrent(owner)) return@post e.answer(false, null, OWNER_CHANGED)
                 when (outcome) {
-                    BeamioConetChatHistoryStore.ReadOutcome.NotReady -> parkNotReady(e, store, hint, seqAtStart)
+                    BeamioConetChatHistoryStore.ReadOutcome.NotReady -> parkNotReady(e, store, seqAtStart)
                     BeamioConetChatHistoryStore.ReadOutcome.Failed -> e.answer(false, null, READ_FAILED)
                     is BeamioConetChatHistoryStore.ReadOutcome.Available ->
                         e.answer(true, JSONArray().also { arr -> outcome.entries.forEach { arr.put(it.toJson()) } }, null)
@@ -129,7 +138,7 @@ internal class HistoryWaitCore<O : Any>(
     fun serveLoad(e: HistoryParkRegistry.Entry<O>, options: JSONObject?, hint: HistoryParkRegistry.Wait) {
         val owner = e.owner ?: return park(e, hint)
         if (!isCurrent(owner)) return e.answer(false, null, OWNER_CHANGED)
-        val store = storeOf(owner)?.takeIf { it.isReady() } ?: return park(e, unreadyWait(hint))
+        val store = storeOf(owner)?.takeIf { it.isReady() } ?: return park(e, unreadyWait())
         val seqAtStart = drainSeq
         store.load(
             options,
@@ -143,7 +152,7 @@ internal class HistoryWaitCore<O : Any>(
                 post {
                     if (!isCurrent(owner)) return@post e.answer(false, null, OWNER_CHANGED)
                     when (outcome) {
-                        BeamioConetChatHistoryStore.LoadOutcome.NOT_READY -> parkNotReady(e, store, hint, seqAtStart)
+                        BeamioConetChatHistoryStore.LoadOutcome.NOT_READY -> parkNotReady(e, store, seqAtStart)
                         BeamioConetChatHistoryStore.LoadOutcome.FAILED,
                         BeamioConetChatHistoryStore.LoadOutcome.INCOMPLETE,
                         -> e.answer(false, null, LOAD_INCOMPLETE)
@@ -159,8 +168,8 @@ internal class HistoryWaitCore<O : Any>(
     fun servePage(e: HistoryParkRegistry.Entry<O>, hint: HistoryParkRegistry.Wait, read: (HistoryStorePort) -> LocalPage?) {
         val owner = e.owner ?: return park(e, hint)
         if (!isCurrent(owner)) return e.answer(false, null, OWNER_CHANGED)
-        val store = storeOf(owner) ?: return park(e, unreadyWait(hint))
-        val page = read(store) ?: return park(e, unreadyWait(hint))
+        val store = storeOf(owner) ?: return park(e, unreadyWait())
+        val page = read(store) ?: return park(e, unreadyWait())
         when {
             // A cursor that does not decode is a malformed request, not a lock (F5). bad_request is the code of the other parameter checks.
             page.source == LocalSource.LOCKED && page.error == CURSOR_INVALID -> e.answer(false, null, BAD_REQUEST)
@@ -190,6 +199,7 @@ internal class HistoryWaitCore<O : Any>(
      * is set, so a LOCKED or SESSION wait shows the state it is in), and a servable state runs [serve] with the wait for a store that is not ready.
      */
     fun judged(e: HistoryParkRegistry.Entry<O>, verdict: HistoryVerdict, serve: (HistoryParkRegistry.Wait) -> Unit) {
+        e.settlesWithGate = verdict is HistoryVerdict.Park && verdict.gate
         when (verdict) {
             is HistoryVerdict.Park -> park(e, verdict.wait)
             HistoryVerdict.NoKey -> e.answer(false, null, NoKeyGate.NO_KEY)
@@ -205,12 +215,21 @@ internal class HistoryWaitCore<O : Any>(
 
     /** startFromStore did not establish a session. Only the waits with no session end; a locked wait is not an error (J58, J41). */
     fun onStartFromStoreFailed() {
-        registry.failWhere({ it.owner == null && it.wait == HistoryParkRegistry.Wait.SESSION }, { it.kind.failCode })
+        // F4: a request waiting for the gate (an unknown snapshot, an open adoption) is not ended by the failure code. The drain judges the gate again:
+        // a settled no-key answers no_key, and an unsettled gate parks again.
+        registry.failWhere({ it.owner == null && it.wait == HistoryParkRegistry.Wait.SESSION && !it.settlesWithGate }, { it.kind.failCode })
+        drain()
     }
 
-    /** An explicit unlock failure ends the locked waits with their kind code (J72 Q1). A wrong passcode is a retry and never reaches this. */
-    fun onUnlockFailed() {
-        registry.failWhere({ it.wait == HistoryParkRegistry.Wait.LOCKED }, { it.kind.failCode })
+    /**
+     * A real storage failure after a verified passcode (F3). The locked waits of [owner] take the store path, and then end as a failed prepare ends the
+     * store waits: with their kind's code. A wrong passcode is a refusal before this point (passcodeUnlockAnswer) and never reaches here, so the locked
+     * waits keep waiting for a retry (N5). [owner] is null when no session exists; its locked waits then end the same way.
+     */
+    fun onStorageOpenFailed(owner: O?) {
+        registry.rewaitWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.LOCKED }, HistoryParkRegistry.Wait.STORE)
+        registry.failWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })
+        drain()
     }
 
     /**
@@ -246,8 +265,11 @@ internal sealed class HistoryVerdict {
     /** The gate answers no_key, the same answer a late request gets. */
     object NoKey : HistoryVerdict()
 
-    /** The request waits for [wait], the state the gate names now. */
-    class Park(val wait: HistoryParkRegistry.Wait) : HistoryVerdict()
+    /**
+     * The request waits for [wait], the state the gate names now. [gate] marks a wait for the gate to settle (an unknown snapshot or an open
+     * adoption): a failed startFromStore does not end it, the drain judges it again (F4).
+     */
+    class Park(val wait: HistoryParkRegistry.Wait, val gate: Boolean = false) : HistoryVerdict()
 }
 
 /**
@@ -273,11 +295,44 @@ internal data class HistoryFacts(
 internal object HistoryWaitJudge {
     fun judge(f: HistoryFacts): HistoryVerdict = when {
         f.redoBlocked -> HistoryVerdict.Park(HistoryParkRegistry.Wait.CLEAR)
-        !f.snapshotKnown -> HistoryVerdict.Park(HistoryParkRegistry.Wait.SESSION)
+        !f.snapshotKnown -> HistoryVerdict.Park(HistoryParkRegistry.Wait.SESSION, gate = true)
         f.storageLocked -> HistoryVerdict.Park(HistoryParkRegistry.Wait.LOCKED)
-        // G0 while the adoption is open is not final: the request waits for the session (SESSION), as the module answers it (N5(2)).
-        f.answer == NoKeyGate.NO_KEY -> if (f.adoptionOpen) HistoryVerdict.Park(HistoryParkRegistry.Wait.SESSION) else HistoryVerdict.NoKey
+        // G0 while the adoption is open is not final: the request waits for the gate to settle (N5(2), F4).
+        f.answer == NoKeyGate.NO_KEY -> if (f.adoptionOpen) HistoryVerdict.Park(HistoryParkRegistry.Wait.SESSION, gate = true) else HistoryVerdict.NoKey
         f.answer == NoKeyGate.NOT_READY -> HistoryVerdict.Park(if (f.storeIsV3) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.SESSION)
         else -> HistoryVerdict.Serve
+    }
+}
+
+/**
+ * F parity: the facts a history request reads, built from the values the module reads (the vault snapshot, the store and the adoption state). Pure: the
+ * JVM tests drive it with [NativeWalletVault.State] and [MnemonicSetStore.Current] values. [storeNow] is called only on the G0 path, as handleCommandInner
+ * reads the store only there (its main-thread read is a residual, F9b).
+ */
+internal object HistoryGateFacts {
+    fun of(
+        type: String,
+        redoBlocked: Boolean,
+        snap: NativeWalletVault.State?,
+        keyOnly: Boolean,
+        sessionReady: Boolean,
+        readyEoa: String?,
+        adoptionSettled: Boolean,
+        adoptionInFlight: Boolean,
+        storeNow: () -> MnemonicSetStore.Current,
+    ): HistoryFacts {
+        val adoptionOpen = !adoptionSettled || adoptionInFlight
+        if (snap == null) return HistoryFacts(redoBlocked, false, false, "", false, adoptionOpen)
+        if (NoKeyGate.storageAnswer(type, snap) != null) return HistoryFacts(redoBlocked, true, true, "", false, adoptionOpen)
+        val gate = NoKeyGate.gateOf(snap, sessionReady, keyOnly = keyOnly)
+        var storeIsV3 = false
+        val commandGate = if (gate == NoKeyGate.Gate.G0) {
+            val store = storeNow()
+            storeIsV3 = StoreAccountView.of(store, readyEoa) is StoreAccountView.View.V3
+            NoKeyGate.commandGate(snap, sessionReady, keyOnly, store, readyEoa)
+        } else {
+            gate
+        }
+        return HistoryFacts(redoBlocked, true, false, NoKeyGate.answerFor(type, commandGate), storeIsV3, adoptionOpen)
     }
 }

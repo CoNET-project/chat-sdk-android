@@ -22,20 +22,26 @@ class PasscodeAndClearWiringTest {
         val answer = module.substringAfter("private fun passcodeUnlockAnswer(").substringBefore("internal fun finishUnlock(")
         val fail = answer.substringAfter("is network.conet.chat.passcode.PasscodeCommandFlow.Unlock.Fail ->").substringBefore("\n")
         assertTrue(fail.contains("refuse(u.code)"))
+        assertFalse(answer.contains("onStorageOpenFailed"))
         assertFalse(answer.contains("onUnlockFailed"))
-        assertEquals("the locked waits end only on the failed finish of a verified unlock", 1, Regex("historyCore\\.onUnlockFailed").findAll(module).count())
+        assertEquals("the locked waits end only on the storage path of a verified unlock", 1, Regex("historyCore\\.onStorageOpenFailed").findAll(module).count())
     }
 
     @Test
-    fun aVerifiedUnlockThatIsNotReadyEndsTheLockedWaitsWithTheirKindCode() {
+    fun aStorageFailureAfterAVerifiedPasscodeTakesTheStorePathNotTheLockedTermination() {
+        // F3: a failed finish of a verified unlock is a storage failure: the locked waits take the store path, never a direct LOCKED end.
         val finish = module.substringAfter("internal fun finishUnlock(").substringBefore("main.post { drainParkedHistory() }")
-        assertTrue(finish.contains("main.post { historyCore.onUnlockFailed() }"))
+        assertTrue(finish.contains("main.post { historyCore.onStorageOpenFailed(currentSession()) }"))
+        assertFalse(finish.contains("onUnlockFailed"))
+        val storage = waits.substringAfter("    fun onStorageOpenFailed(").substringBefore("    /**")
+        assertTrue(storage.contains("registry.rewaitWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.LOCKED }, HistoryParkRegistry.Wait.STORE)"))
+        assertTrue(storage.contains("registry.failWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })"))
     }
 
     @Test
     fun aRedoThatIsNoLongerBlockedDrainsTheHistoryRequestsWaitingForIt() {
         // N3: retryClearRedo drains once the redo is no longer blocked.
-        val redo = module.substringAfter("private fun retryClearRedo(ctx: Context) {").substringBefore("    /** The account of the active pointer")
+        val redo = module.substringAfter("private fun retryClearRedoLocked(ctx: Context) {").substringBefore("    /** The account of the active pointer")
         assertTrue(redo.contains("if (!clearRedoBlocked) main.post { drainParkedHistory() }"))
     }
 
@@ -49,9 +55,25 @@ class PasscodeAndClearWiringTest {
     }
 
     @Test
-    fun theFirstServeOfAHistoryRequestIsPostedToTheMainThread() {
-        // N7: start() posts the first serve, the thread of every drain.
+    fun theFirstServeOfAHistoryRequestIsPostedToTheMainThreadAndReadsItsOwnerThere() {
+        // N7, F2: start() posts the first serve, the thread of every drain, and the owner is read inside that post, not on the caller's thread.
         val start = waits.substringAfter("    fun start(").substringBefore("    /**\n     * The store reported NotReady")
-        assertTrue(start.contains("post { serve(e) }"))
+        assertTrue(start.contains("post {\n            e.owner = currentOwner()\n            registry.serveItem(e)\n        }"))
+        // The entry is built with no owner; only the posted serve reads it (the posted line itself contains "owner = currentOwner()").
+        assertTrue(start.contains("owner = null, serve = serve"))
+        assertFalse(start.contains("wait = hint, owner = currentOwner()"))
+    }
+
+    @Test
+    fun aClearRedoFromTheCommandThreadAndFromTheScheduledWorkerEntersOneLockedRedo() {
+        // F9a: retryClearRedo is the single entry, and its body runs under the lock.
+        assertTrue(module.contains("private fun retryClearRedo(ctx: Context) = synchronized(clearRedoLock) { retryClearRedoLocked(ctx) }"))
+    }
+
+    @Test
+    fun aHistoryVerdictSchedulesTheSnapshotRefreshForAGateWait() {
+        // F4: the gate wait asks for the snapshot, so the drain judges it again.
+        val verdict = module.substringAfter("private fun historyVerdict(ctx: Context, type: String): HistoryVerdict {").substringBefore("\n    }\n")
+        assertTrue(verdict.contains("if (verdict is HistoryVerdict.Park && verdict.gate) scheduleSnapshotRefresh(ctx)"))
     }
 }
