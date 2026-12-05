@@ -1,5 +1,9 @@
 package network.conet.chat
 
+import network.conet.chat.localread.AndroidSqlDb
+import network.conet.chat.localread.SqlDb
+import java.io.File
+
 /**
  * Protocol item 4 (no-page history prewarm, Android SDK): the pure gate that decides whether a prewarm may start or retry. It holds no clock
  * and no thread: the caller passes the time, and the module calls [decide] inside its lock (single flight, M4).
@@ -63,4 +67,55 @@ internal object HistoryWarm {
 
     /** Gap in ms before the retry after [attempts] passes, for logs and tests. */
     fun gapAfter(attempts: Int): Long = if (attempts <= 0) 0L else RETRY_GAP_MS[minOf(attempts, RETRY_GAP_MS.size) - 1]
+
+    /**
+     * F-1: the only constructor of a prewarm store, used by the module's buildWarmStore and by the JVM tests. autoFlush is false: the store
+     * arms no write timer and no head poll, so after its pass nothing runs by itself. The parameters after [log] are the constructor's own;
+     * the module passes its Android values for the first ones, tests pass JVM stand-ins.
+     */
+    fun newStore(
+        eoa: String,
+        chainId: Int,
+        conetRpcUrl: String,
+        ipfsBaseUrl: String,
+        ipfsWriteBaseUrl: String?,
+        apiBaseUrl: String,
+        registryAddress: String,
+        log: (level: String, message: String) -> Unit,
+        storageDir: File?,
+        net: HistoryNet? = null,
+        clock: HistoryClock? = null,
+        signer: HistorySigner? = null,
+        dbRootProvider: (() -> ByteArray?)? = null,
+        sqlDbFactory: (File?) -> SqlDb = { AndroidSqlDb.open(it) },
+        writesEnabled: Boolean = BuildConfig.HISTORY_WRITES,
+        replaceFile: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+    ): BeamioConetChatHistoryStore = BeamioConetChatHistoryStore(
+        eoa = eoa,
+        chainId = chainId,
+        conetRpcUrl = conetRpcUrl,
+        ipfsBaseUrl = ipfsBaseUrl,
+        ipfsWriteBaseUrl = ipfsWriteBaseUrl,
+        apiBaseUrl = apiBaseUrl,
+        registryAddress = registryAddress,
+        log = log,
+        storageDir = storageDir,
+        net = net,
+        clock = clock,
+        signer = signer,
+        autoFlush = false,
+        dbRootProvider = dbRootProvider,
+        sqlDbFactory = sqlDbFactory,
+        writesEnabled = writesEnabled,
+        replaceFile = replaceFile,
+    )
+
+    /**
+     * F-2: the store that takes over the session's prewarm from [current]. [current] is destroyed first, so its local file is closed before the
+     * new store can open the same file: at most one prewarm store holds it at any time. Called under the module lock.
+     */
+    fun replaceStore(current: BeamioConetChatHistoryStore?, build: () -> BeamioConetChatHistoryStore): BeamioConetChatHistoryStore {
+        current?.destroy()
+        return build()
+    }
 }

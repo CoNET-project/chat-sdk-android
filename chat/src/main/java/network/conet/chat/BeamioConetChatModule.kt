@@ -1215,7 +1215,7 @@ object BeamioConetChatModule {
         try {
             val started = startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
             // Protocol item 4: the prewarm is considered once the start has answered; it never changes the result.
-            if (started) currentSession()?.let { kickWarm(context.applicationContext, it) }
+            if (started) currentSession()?.let { kickWarmGuarded(context.applicationContext, it) }
             return started
         } finally {
             network.conet.chat.nativekey.DiagTiming.log("startFromStore:$reason", t0)
@@ -1390,7 +1390,7 @@ object BeamioConetChatModule {
                 heldKey.fill(0)
                 s.signerReady = true
                 startListen(ctx, s)
-                kickWarm(ctx, s)
+                kickWarmGuarded(ctx, s)
             }
         } else {
             // The PGP material or the roster is not complete: the signer is given now, and the listen starts only through armIfReady.
@@ -1576,7 +1576,7 @@ object BeamioConetChatModule {
         heldKey.fill(0)
         s.signerReady = true
         s.signerInFlight = false
-        kickWarm(ctx, s)
+        kickWarmGuarded(ctx, s)
         armIfReady(ctx, s)
     }
 
@@ -1686,7 +1686,7 @@ object BeamioConetChatModule {
                     else -> resumeListen()
                 }
             }
-            currentSession()?.let { kickWarm(ctx, it) }
+            currentSession()?.let { kickWarmGuarded(ctx, it) }
         }
     }
 
@@ -4825,11 +4825,20 @@ object BeamioConetChatModule {
             s.warmAttempts += 1
             s.warmLastAttemptMs = now
             s.warmState = HistoryWarm.State.RUNNING
-            buildWarmStore(ctx, s).also { s.warmHistory = it }
+            // F-2: a retry destroys the previous prewarm store before the new one is built: one local file, one handle, and cancelWarm ends it.
+            HistoryWarm.replaceStore(s.warmHistory) { buildWarmStore(ctx, s) }.also { s.warmHistory = it }
         }
         Log.i(TAG, "[history] warm start attempt=${s.warmAttempts}")
         warm.prepare { }
         warm.warmSync(HistoryWarm.BUDGET_MS) { result -> onWarmDone(s, warm, result) }
+    }
+
+    /**
+     * Protocol item 4 (S-2): every call site of [kickWarm] goes through this. A failure of the prewarm start is logged by class name only and
+     * never reaches the caller, so the return value of startFromStore and the foreground post are unaffected.
+     */
+    private fun kickWarmGuarded(ctx: Context, s: Session) {
+        runCatching { kickWarm(ctx, s) }.onFailure { Log.w(TAG, "[history] warm start skipped: ${it.javaClass.simpleName}") }
     }
 
     /** Queue thread of the prewarm store, after its pass. The state changes only while this store is still the session's (M4). */
@@ -4864,7 +4873,8 @@ object BeamioConetChatModule {
      * its signature and local-DB root are taken only for [s]'s own account, while the session still owns the wallet.
      */
     private fun buildWarmStore(ctx: Context, s: Session): BeamioConetChatHistoryStore =
-        BeamioConetChatHistoryStore(
+        // F-1: built only by HistoryWarm.newStore, which sets autoFlush = false (no write timer, no head poll after the pass).
+        HistoryWarm.newStore(
             eoa = s.eoa,
             chainId = s.chainId,
             conetRpcUrl = s.conetRpcUrl,

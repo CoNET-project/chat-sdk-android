@@ -82,6 +82,8 @@ class HistoryWarmWiringTest {
     // ---- source guards -------------------------------------------------------------------
 
     private val module = stripComments(File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8))
+    private val warmSource = stripComments(File("src/main/java/network/conet/chat/HistoryWarm.kt").readText(Charsets.UTF_8))
+    private val storeSource = stripComments(File("src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt").readText(Charsets.UTF_8))
 
     private fun stripComments(src: String): String =
         src.replace(Regex("/\\*[\\s\\S]*?\\*/"), "").lines().joinToString("\n") { it.replace(Regex("//.*$"), "") }
@@ -164,13 +166,43 @@ class HistoryWarmWiringTest {
 
     @Test
     fun theHooksAreAtTheDesignSites() {
-        assertTrue("startFromStore considers the prewarm after the start", fn("startFromStore").contains("kickWarm(context.applicationContext, it)"))
-        assertTrue("the complete start kicks it", fn("startFromStoreInner").contains("kickWarm(ctx, s)"))
-        assertTrue("the signer of a pending session kicks it", fn("installSignerForPending").contains("kickWarm(ctx, s)"))
-        assertTrue("the foreground retries it", fn("appForeground").contains("kickWarm(ctx, it)"))
+        assertTrue("startFromStore considers the prewarm after the start", fn("startFromStore").contains("kickWarmGuarded(context.applicationContext, it)"))
+        assertTrue("the complete start kicks it", fn("startFromStoreInner").contains("kickWarmGuarded(ctx, s)"))
+        assertTrue("the signer of a pending session kicks it", fn("installSignerForPending").contains("kickWarmGuarded(ctx, s)"))
+        assertTrue("the foreground retries it", fn("appForeground").contains("kickWarmGuarded(ctx, it)"))
         assertTrue(
             "a WAKE session is not warm-allowed",
             fn("startFromStoreInner").contains("warmAllowed = trigger != network.conet.chat.nativekey.StartTrigger.WAKE"),
         )
+    }
+
+    @Test
+    fun theWarmStoreIsBuiltOnlyByTheFactoryWithAutoFlushOff() {
+        // F-1: the module's buildWarmStore builds through HistoryWarm.newStore, and that factory passes autoFlush = false.
+        assertTrue(fn("buildWarmStore").contains("HistoryWarm.newStore("))
+        assertFalse("no direct construction in buildWarmStore", fn("buildWarmStore").contains("BeamioConetChatHistoryStore("))
+        val factory = warmSource.substringAfter("fun newStore(").substringBefore("fun replaceStore(")
+        assertTrue("the factory sets autoFlush = false", factory.contains("autoFlush = false"))
+    }
+
+    @Test
+    fun aRetryReplacesThePreviousPrewarmStoreAndEveryKickIsGuarded() {
+        // F-2 and S-2: kickWarm replaces the previous store through HistoryWarm.replaceStore. The four call sites go through kickWarmGuarded,
+        // which is the only caller of kickWarm.
+        assertTrue(fn("kickWarm").contains("HistoryWarm.replaceStore(s.warmHistory)"))
+        assertFalse("the old store is not overwritten without a destroy", fn("kickWarm").contains("buildWarmStore(ctx, s).also"))
+        assertTrue(fn("kickWarmGuarded").contains("runCatching { kickWarm(ctx, s) }"))
+        assertEquals("kickWarm is called only inside kickWarmGuarded", 1, Regex("(?<!fun )kickWarm\\(").findAll(module).count())
+        assertEquals("four call sites and the declaration use kickWarmGuarded", 5, Regex("kickWarmGuarded\\(").findAll(module).count())
+    }
+
+    @Test
+    fun thePrepareQueueDispatchIsGuardedAgainstADestroyedQueue() {
+        // S-1: a dispatch refused by the shut-down queue becomes completion(false), never an exception to the caller.
+        val prepareStart = storeSource.indexOf("\n    fun prepare(completion")
+        assertTrue("prepare is declared", prepareStart >= 0)
+        val prepare = storeSource.substring(prepareStart, storeSource.indexOf("\n    fun load(", prepareStart))
+        assertTrue(prepare.contains("catch (_: java.util.concurrent.RejectedExecutionException)"))
+        assertTrue(prepare.contains("completion(false)"))
     }
 }

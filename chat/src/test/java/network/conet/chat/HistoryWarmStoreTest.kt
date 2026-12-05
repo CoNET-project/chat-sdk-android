@@ -2,6 +2,7 @@ package network.conet.chat
 
 import network.conet.chat.localread.JdbcSqlDb
 import network.conet.chat.localread.LocalChatIds
+import network.conet.chat.localread.LocalViewport
 import network.conet.chat.localread.SqlDb
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -12,22 +13,27 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.math.BigInteger
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Protocol item 4 (no-page history prewarm), store side: M1 (destroy against an in-flight prepare), the warm pass's results and its budget.
- * They run the real store with a stub net, a deterministic signer and JDBC SQLite. They do not run the module and do not reach the network.
- * The record-by-record budget stop inside a real ingest is covered only by the stop-before-readSnapshot and after-head cases here: a record
- * fetch needs an encrypted index fixture, which this file does not build.
+ * Protocol item 4 (no-page history prewarm), store side: M1 (destroy against an in-flight prepare), the warm pass's results and its budget,
+ * F-1 (autoFlush off), F-2 (a replaced prewarm store is destroyed first), S-1 (prepare after destroy). Every store here is built by
+ * [HistoryWarm.newStore], the same function the module's buildWarmStore calls, so the tests see the production construction. They run the real
+ * store with a deterministic signer and JDBC SQLite; the net is a stub or an in-memory chain. They do not run the module and do not reach the network.
+ * The record-by-record budget stop inside a real ingest is not covered: the warm OK case takes two records, with no budget cut between them.
  */
 class HistoryWarmStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
     private val eoa = "0x" + "a1".repeat(20)
+    private val peer = "0x" + "c3".repeat(20)
     private val testKey = ConetChatCryptoUtil.hexToBytes("78c08ce2d2b3fcc5674235d61587b11daebeb0bd4b44a263b827f0ba7743b0bd")!!
 
     private object TestSigner : HistorySigner {
@@ -70,19 +76,95 @@ class HistoryWarmStoreTest {
         ): HistoryBatch.SubmitResult = error("not used by prewarm")
     }
 
+    /** The real construction path of a prewarm store: [HistoryWarm.newStore], which the module's buildWarmStore also calls (F-1). */
     private fun store(
         dir: File?,
         net: HistoryNet,
         signer: HistorySigner = TestSigner,
         sql: (File?) -> SqlDb = { JdbcSqlDb.open(it) },
         replace: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
-    ) = BeamioConetChatHistoryStore(
+        writes: Boolean = false,
+    ): BeamioConetChatHistoryStore = HistoryWarm.newStore(
         eoa = eoa, chainId = 224422, conetRpcUrl = "", ipfsBaseUrl = "", ipfsWriteBaseUrl = null, apiBaseUrl = "",
         registryAddress = "0x1511Caa71081C84d8a591490D1b83879088EED72", log = { _, _ -> }, storageDir = dir,
-        net = net, clock = FixedClock, signer = signer, autoFlush = false,
+        net = net, clock = FixedClock, signer = signer,
         dbRootProvider = { LocalChatIds.rootDbFromPrivateKey(testKey, eoa, "default") },
-        sqlDbFactory = sql, writesEnabled = false, replaceFile = replace,
+        sqlDbFactory = sql, writesEnabled = writes, replaceFile = replace,
     )
+
+    /** A stand-in chain of one account: its fragments and head pointer, shared by a writer store and a prewarm store. */
+    private class Chain {
+        val frags = ConcurrentHashMap<String, String>()
+
+        @Volatile
+        var head: HistorySnapshot? = null
+    }
+
+    private class ChainNet(val chain: Chain) : HistoryNet {
+        override fun readSnapshot(owner: String): HistorySnapshot? = chain.head ?: HistorySnapshot(null, "0", "0", "0")
+
+        override fun fetchFragment(hash: String): String? = chain.frags[hash]
+
+        override fun uploadFragment(cipherB64: String, legacy: LegacyUploadCredential?): HistoryBatch.UploadResult {
+            chain.frags[ConetChatCryptoUtil.keccakUtf8Hex(cipherB64)] = cipherB64
+            return HistoryBatch.UploadResult.Ok
+        }
+
+        override fun submitPointer(
+            owner: String,
+            indexHash: String,
+            ts: String,
+            seq: String,
+            nonce: String,
+            signature: String,
+        ): HistoryBatch.SubmitResult {
+            chain.head = HistorySnapshot(indexHash, ts, seq, BigInteger(nonce).add(BigInteger.ONE).toString())
+            return HistoryBatch.SubmitResult.OK
+        }
+    }
+
+    /** Counts the SQLite handles open at once: a handle is counted when a store opens it and uncounted when that store closes it. */
+    private class Handles {
+        val live = AtomicInteger(0)
+        val peak = AtomicInteger(0)
+
+        fun open(file: File?): SqlDb {
+            peak.accumulateAndGet(live.incrementAndGet()) { a, b -> maxOf(a, b) }
+            return Counted(JdbcSqlDb.open(file), this)
+        }
+    }
+
+    private class Counted(private val inner: SqlDb, private val handles: Handles) : SqlDb {
+        private val closed = AtomicBoolean(false)
+
+        override fun execute(sql: String, args: Array<Any?>) = inner.execute(sql, args)
+
+        override fun query(sql: String, args: Array<Any?>): List<Array<Any?>> = inner.query(sql, args)
+
+        override fun <T> transaction(block: () -> T): T = inner.transaction(block)
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                handles.live.decrementAndGet()
+                inner.close()
+            }
+        }
+    }
+
+    /** A field of the store by name, for the timers that the store arms (or must not arm). */
+    private fun privateField(s: BeamioConetChatHistoryStore, name: String): Any? {
+        val f = BeamioConetChatHistoryStore::class.java.getDeclaredField(name)
+        f.isAccessible = true
+        return f.get(s)
+    }
+
+    private fun appendRecord(s: BeamioConetChatHistoryStore, dir: String, ts: Long, body: String, sendId: String?) {
+        val latch = CountDownLatch(1)
+        val o = JSONObject().put("peer", peer).put("dir", dir).put("ts", ts).put("body", body)
+        if (sendId != null) o.put("sendId", sendId)
+        s.append(o) { latch.countDown() }
+        assertTrue(latch.await(30, TimeUnit.SECONDS))
+    }
 
     /** Runs prepare and returns its completion value, or null when it did not finish in time. */
     private fun prepareWait(s: BeamioConetChatHistoryStore): Boolean? {
@@ -263,5 +345,75 @@ class HistoryWarmStoreTest {
         assertEquals(true, prepareWait(s))
         s.destroy()
         assertEquals(BeamioConetChatHistoryStore.WarmResult.CANCELLED, warm(s))
+    }
+
+    @Test
+    fun aPrewarmStoreFromTheFactoryArmsNoWriteTimerAndNoHeadPoll() {
+        // F-1: the factory builds the store with autoFlush = false. With the constructor default (true), prepare would call schedulePoll and
+        // the pollTimer field would be set, so this test fails on that defect.
+        val s = store(tempDir(), StubNet(null))
+        assertEquals(false, privateField(s, "autoFlush"))
+        assertEquals(true, prepareWait(s))
+        assertNull("no head poll is scheduled after prepare", privateField(s, "pollTimer"))
+        assertNull("no write timer is armed after prepare", privateField(s, "flushTimer"))
+        s.destroy()
+    }
+
+    @Test
+    fun prepareAfterDestroyCompletesFalseAndDoesNotThrow() {
+        // S-1: destroy() shut the queue down; prepare() reports false through its completion and does not throw RejectedExecutionException.
+        val s = store(tempDir(), StubNet(null))
+        s.destroy()
+        val done = CountDownLatch(1)
+        var ok: Boolean? = null
+        s.prepare { ok = it; done.countDown() }
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        assertEquals(false, ok)
+        assertFalse(s.isReady())
+    }
+
+    @Test
+    fun aWarmPassWithAChainRecordTakesItIntoTheLocalStore() {
+        // Warm OK with real records: a writer store seeds an in-memory chain, then a prewarm store (built by the factory, no page) takes the
+        // records in one pass: the result is OK and both records are readable from its local store, with no timer armed.
+        val chain = Chain()
+        val writer = store(null, ChainNet(chain), writes = true)
+        assertEquals(true, prepareWait(writer))
+        appendRecord(writer, "in", 1000L, "WARM-OK one", "sid-1")
+        appendRecord(writer, "out", 1001L, "WARM-OK two", null)
+        assertEquals(BeamioConetChatHistoryStore.FlushResult.OK, writer.flushNowBlocking())
+        writer.destroy()
+
+        val prewarm = store(null, ChainNet(chain))
+        assertEquals(true, prepareWait(prewarm))
+        assertEquals(BeamioConetChatHistoryStore.WarmResult.OK, warm(prewarm))
+        val page = prewarm.localStore()!!.openConversation(peer, LocalViewport(390.0, 844.0, "portrait", 1.0, 1))
+        assertEquals(2, page.items.size)
+        assertEquals("WARM-OK one", page.items[0].body)
+        assertEquals("WARM-OK two", page.items[1].body)
+        assertNull(privateField(prewarm, "pollTimer"))
+        prewarm.destroy()
+    }
+
+    @Test
+    fun aReplacedPrewarmStoreIsDestroyedBeforeTheNewOneOpensTheFile() {
+        // F-2: a retry replaces the session's prewarm store through HistoryWarm.replaceStore. The old store is destroyed (its handle closed)
+        // before the new one opens the same file, so two handles are never open at once, and the old store is no longer usable.
+        val chain = Chain()
+        val handles = Handles()
+        val old = store(null, ChainNet(chain), sql = handles::open)
+        assertEquals(true, prepareWait(old))
+        assertEquals(1, handles.live.get())
+        val fresh = HistoryWarm.replaceStore(old) { store(null, ChainNet(chain), sql = handles::open) }
+        assertEquals("the old handle is closed by the replacement", 0, handles.live.get())
+        assertFalse(old.isReady())
+        assertNull(old.localStore())
+        assertEquals(BeamioConetChatHistoryStore.WarmResult.CANCELLED, warm(old))
+        assertEquals(true, prepareWait(fresh))
+        assertEquals(BeamioConetChatHistoryStore.WarmResult.EMPTY_CONFIRMED, warm(fresh))
+        assertEquals("one handle is live after the replacement", 1, handles.live.get())
+        assertEquals("two handles were never open at once", 1, handles.peak.get())
+        fresh.destroy()
+        assertEquals(0, handles.live.get())
     }
 }

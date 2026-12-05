@@ -315,56 +315,61 @@ class BeamioConetChatHistoryStore(
     // ---- lifecycle ---------------------------------------------------------------
 
     fun prepare(completion: (Boolean) -> Unit) {
-        queue.execute {
-            try {
-                val domain = "beamio.chat.history.v1|$chainId|$eoa"
-                // The signature may wait for the wallet (up to its timeout). It runs outside keyLock, so destroy() never waits for it.
-                val domainSig = signer.eip191(domain)
-                val masterBytes = ConetChatCryptoUtil.keccak256(domainSig.toByteArray(Charsets.UTF_8))
-                val opened = synchronized(keyLock) {
-                    // M1: key set-up, queue read/write and the local open happen under keyLock. A store destroyed while the signature was pending
-                    // opens nothing and writes nothing; destroy() cannot interleave with the steps below.
-                    if (destroyed) return@synchronized false
-                    master = masterBytes
-                    indexKey = ConetChatCryptoUtil.hkdf(masterBytes, "index-enc", 32)
-                    pendingKey = ConetChatCryptoUtil.hkdf(masterBytes, PENDING_KEY_INFO, 32)
-                    val genesis = ConetChatCryptoUtil.hkdf(masterBytes, FRAGMENT_GENESIS_INFO, 32)
-                    genesisCid = "0x" + ConetChatCryptoUtil.toHex(genesis)
-                    // Restore the queue left by the last run; a write that fell due while closed runs 10–60 s from now.
-                    // An unreadable queue file fails prepare: the file is kept untouched and nothing is written over it until a later prepare reads it.
-                    pending = try {
-                        readPendingFile() ?: HistoryBatch.PendingState()
-                    } catch (e: IOException) {
-                        pendingUnreadable = true
-                        throw e
+        try {
+            queue.execute {
+                try {
+                    val domain = "beamio.chat.history.v1|$chainId|$eoa"
+                    // The signature may wait for the wallet (up to its timeout). It runs outside keyLock, so destroy() never waits for it.
+                    val domainSig = signer.eip191(domain)
+                    val masterBytes = ConetChatCryptoUtil.keccak256(domainSig.toByteArray(Charsets.UTF_8))
+                    val opened = synchronized(keyLock) {
+                        // M1: key set-up, queue read/write and the local open happen under keyLock. A store destroyed while the signature was pending
+                        // opens nothing and writes nothing; destroy() cannot interleave with the steps below.
+                        if (destroyed) return@synchronized false
+                        master = masterBytes
+                        indexKey = ConetChatCryptoUtil.hkdf(masterBytes, "index-enc", 32)
+                        pendingKey = ConetChatCryptoUtil.hkdf(masterBytes, PENDING_KEY_INFO, 32)
+                        val genesis = ConetChatCryptoUtil.hkdf(masterBytes, FRAGMENT_GENESIS_INFO, 32)
+                        genesisCid = "0x" + ConetChatCryptoUtil.toHex(genesis)
+                        // Restore the queue left by the last run; a write that fell due while closed runs 10–60 s from now.
+                        // An unreadable queue file fails prepare: the file is kept untouched and nothing is written over it until a later prepare reads it.
+                        pending = try {
+                            readPendingFile() ?: HistoryBatch.PendingState()
+                        } catch (e: IOException) {
+                            pendingUnreadable = true
+                            throw e
+                        }
+                        pendingUnreadable = false
+                        HistoryBatch.resume(pending, clock.now(), random)
+                        writePendingFile()
+                        publishSnapshot()
+                        if (destroyed) return@synchronized false
+                        openLocal(masterBytes)
+                        if (destroyed) {
+                            local?.lock()
+                            local = null
+                            return@synchronized false
+                        }
+                        ready = true
+                        true
                     }
-                    pendingUnreadable = false
-                    HistoryBatch.resume(pending, clock.now(), random)
-                    writePendingFile()
-                    publishSnapshot()
-                    if (destroyed) return@synchronized false
-                    openLocal(masterBytes)
-                    if (destroyed) {
-                        local?.lock()
-                        local = null
-                        return@synchronized false
+                    if (!opened) {
+                        log("info", "[history] prepare cancelled: store destroyed")
+                        completion(false)
+                        return@execute
                     }
-                    ready = true
-                    true
-                }
-                if (!opened) {
-                    log("info", "[history] prepare cancelled: store destroyed")
+                    log("info", "[history] ready genesis=${shortCid(genesisCid)} pending=${pending.entries.size}")
+                    armTimer()
+                    schedulePoll()
+                    completion(true)
+                } catch (e: Exception) {
+                    log("warn", "[history] prepare failed: ${e.message}")
                     completion(false)
-                    return@execute
                 }
-                log("info", "[history] ready genesis=${shortCid(genesisCid)} pending=${pending.entries.size}")
-                armTimer()
-                schedulePoll()
-                completion(true)
-            } catch (e: Exception) {
-                log("warn", "[history] prepare failed: ${e.message}")
-                completion(false)
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // S-1 (protocol item 4): destroy() shut the queue down before this ran: nothing opened, nothing written.
+            completion(false)
         }
     }
 
