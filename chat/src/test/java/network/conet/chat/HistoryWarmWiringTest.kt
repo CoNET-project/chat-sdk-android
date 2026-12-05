@@ -215,11 +215,11 @@ class HistoryWarmWiringTest {
         assertTrue(module.contains("private val historyCore = HistoryWaitCore<Session>("))
         assertTrue(module.contains("private val historyParking: HistoryParkRegistry<Session> get() = historyCore.registry"))
         assertTrue(module.contains("private val HISTORY_WAIT_COMMANDS: Set<String> = setOf(\"historyRead\", \"historyLoad\", \"historyLoadOlder\", \"historyOpenConversation\")"))
-        assertTrue(module.contains("routeHistoryWait(type, body, if (snap == null) HistoryParkRegistry.Wait.SESSION else HistoryParkRegistry.Wait.LOCKED)"))
-        assertTrue("G0 while the adoption is in flight waits", module.contains("routeHistoryWait(type, body, HistoryParkRegistry.Wait.SESSION)"))
+        assertTrue(module.contains("routeHistoryWait(context, type, body, if (snap == null) HistoryParkRegistry.Wait.SESSION else HistoryParkRegistry.Wait.LOCKED)"))
+        assertTrue("G0 while the adoption is in flight waits", module.contains("routeHistoryWait(context, type, body, HistoryParkRegistry.Wait.SESSION)"))
         assertTrue(
             "G1 waits, and a v3 store is locked",
-            module.contains("routeHistoryWait(type, body, if (storeView is StoreAccountView.View.V3) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.SESSION)"),
+            module.contains("routeHistoryWait(context, type, body, if (storeView is StoreAccountView.View.V3) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.SESSION)"),
         )
         assertTrue(fn("handleHistoryLoad").contains("historyCore.start("))
         assertTrue(fn("handleHistoryRead").contains("historyCore.start("))

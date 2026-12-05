@@ -553,6 +553,11 @@ object BeamioConetChatModule {
             if (clearRedoBlocked && type != "clearIdentity") {
                 retryClearRedo(context)
                 if (clearRedoBlocked) {
+                    // N3 (PM ruling): a history request waits for a successful redo (Wait.CLEAR); the other commands keep not_ready.
+                    if (type in HISTORY_WAIT_COMMANDS) {
+                        routeHistoryWait(context, type, body, HistoryParkRegistry.Wait.CLEAR)
+                        return
+                    }
                     ack(reqId, false, error = NoKeyGate.NOT_READY)
                     return
                 }
@@ -567,7 +572,7 @@ object BeamioConetChatModule {
             NoKeyGate.storageAnswer(type, snap)?.let { answer ->
                 // J71 and J72: a history read waits for its end condition; historyListConversations keeps its answer (PM Q5).
                 if (answer == NoKeyGate.StorageAnswer.HISTORY_SOURCE_NOT_READY && type in HISTORY_WAIT_COMMANDS) {
-                    routeHistoryWait(type, body, if (snap == null) HistoryParkRegistry.Wait.SESSION else HistoryParkRegistry.Wait.LOCKED)
+                    routeHistoryWait(context, type, body, if (snap == null) HistoryParkRegistry.Wait.SESSION else HistoryParkRegistry.Wait.LOCKED)
                     return
                 }
                 answerStorageUnknown(reqId, answer)
@@ -687,7 +692,7 @@ object BeamioConetChatModule {
                         scheduleSnapshotRefresh(context)
                         // J71 (protocol item 4, commit 6): a history command waits for the adoption to settle, which drains it; never not_ready.
                         if (type in HISTORY_WAIT_COMMANDS) {
-                            routeHistoryWait(type, body, HistoryParkRegistry.Wait.SESSION)
+                            routeHistoryWait(context, type, body, HistoryParkRegistry.Wait.SESSION)
                             return
                         }
                         ack(reqId, false, error = NoKeyGate.NOT_READY)
@@ -699,7 +704,7 @@ object BeamioConetChatModule {
                 NoKeyGate.NOT_READY -> {
                     // J71 (protocol item 4, commit 6): a history command waits, never not_ready. A v3 account needing the passcode is locked (F2).
                     if (type in HISTORY_WAIT_COMMANDS) {
-                        routeHistoryWait(type, body, if (storeView is StoreAccountView.View.V3) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.SESSION)
+                        routeHistoryWait(context, type, body, if (storeView is StoreAccountView.View.V3) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.SESSION)
                         return
                     }
                     // A v3 account that is not unlocked exists and needs the passcode; a store that cannot be read is unknown. Neither is no_key.
@@ -752,10 +757,10 @@ object BeamioConetChatModule {
             "sendGroup", "issueGroupRoster", "issueGroupTombstone" -> handleGroup(body)
             "queryPresence" -> handleQueryPresence(body)
             "queryNativeWake" -> handleQueryNativeWake(body)
-            "historyLoad" -> handleHistoryLoad(body)
-            "historyRead" -> handleHistoryRead(body)
-            "historyOpenConversation" -> handleHistoryOpen(body)
-            "historyLoadOlder" -> handleHistoryLoadOlder(body)
+            "historyLoad" -> handleHistoryLoad(context, body)
+            "historyRead" -> handleHistoryRead(context, body)
+            "historyOpenConversation" -> handleHistoryOpen(context, body)
+            "historyLoadOlder" -> handleHistoryLoadOlder(context, body)
             "historyReportLayout" -> handleHistoryReportLayout(body)
             "historyClearCache" -> handleHistoryClearCache(body)
             "historyFullSync" -> handleHistoryFullSync(body)
@@ -1944,6 +1949,8 @@ object BeamioConetChatModule {
                 Log.w(TAG, "identity clear redo failed: ${it.javaClass.simpleName}")
                 clearRedoBlocked = true
             }
+        // N3: a redo that is no longer blocked lets the history requests waiting for it (Wait.CLEAR) run their gate again.
+        if (!clearRedoBlocked) main.post { drainParkedHistory() }
     }
 
     /** The account of the active pointer, lower-case, or null when it is not set or not readable. Read before the redo removes it. */
@@ -3939,6 +3946,7 @@ object BeamioConetChatModule {
         warmOf = { s -> s.warmHistory?.let { BeamioHistoryStore(it) } },
         emitRows = { peer, entries, isTail -> emitHistoryBuffer(peer, entries, isTail) },
         renderPage = { page -> pageJson(page) },
+        onItemFailed = { t -> Log.w(TAG, "history wait item failed: ${t.javaClass.simpleName}") },
     )
 
     /** The waiting requests of the wait core. The init body names it (pinned by SHA-256): keep the name. */
@@ -3965,23 +3973,72 @@ object BeamioConetChatModule {
         ack(reqId, ok, result = result, error = error)
     }
 
-    /** Routes a history command that found no session, or a locked or unprepared store. [hint] is the wait: SESSION or LOCKED. */
-    private fun routeHistoryWait(type: String, body: JSONObject, hint: HistoryParkRegistry.Wait) {
-        when (type) {
-            "historyRead" -> handleHistoryRead(body, hint)
-            "historyLoad" -> handleHistoryLoad(body, hint)
-            "historyLoadOlder" -> handleHistoryLoadOlder(body, hint)
-            "historyOpenConversation" -> handleHistoryOpen(body, hint)
+    /**
+     * The facts the gate reads for a history request now (N2, N3). They mirror the history branches of handleCommandInner: the blocked redo, the
+     * storage checks, the G0 store check and the gate answer. An unknown snapshot schedules its refresh, as the first read does.
+     */
+    private fun historyFacts(ctx: Context, type: String): HistoryFacts {
+        val adoptionOpen = !NativeWallet.isLegacyWalletAdoptionSettled() || NativeWallet.isLegacyWalletAdoptionInFlight()
+        val snapFlag = NativeWallet.vault(ctx).snapshotWithKeyOnly()
+        val snap = snapFlag?.state
+        if (snap == null) {
+            scheduleSnapshotRefresh(ctx)
+            return HistoryFacts(clearRedoBlocked, false, false, "", false, adoptionOpen)
+        }
+        if (NoKeyGate.storageAnswer(type, snap) != null) return HistoryFacts(clearRedoBlocked, true, true, "", false, adoptionOpen)
+        val keyOnly = snapFlag?.keyOnly == true
+        val gate = NoKeyGate.gateOf(snap, NativeSessionState.isReady(), keyOnly = keyOnly)
+        var storeIsV3 = false
+        val commandGate = if (gate == NoKeyGate.Gate.G0) {
+            val storeNow = storeCurrentOf(ctx)
+            storeIsV3 = StoreAccountView.of(storeNow, NativeSessionState.readyEoa()) is StoreAccountView.View.V3
+            NoKeyGate.commandGate(snap, NativeSessionState.isReady(), keyOnly, storeNow, NativeSessionState.readyEoa())
+        } else {
+            gate
+        }
+        return HistoryFacts(clearRedoBlocked, true, false, NoKeyGate.answerFor(type, commandGate), storeIsV3, adoptionOpen)
+    }
+
+    /** The gate verdict of a history request now. A parked CLEAR wait drives its own redo, so it never waits for a later command (N3). */
+    private fun historyVerdict(ctx: Context, type: String): HistoryVerdict {
+        val verdict = HistoryWaitJudge.judge(historyFacts(ctx, type))
+        if (verdict is HistoryVerdict.Park && verdict.wait == HistoryParkRegistry.Wait.CLEAR) scheduleClearRedo(ctx)
+        return verdict
+    }
+
+    private val clearRedoRetryQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** One background redo at a time, on the migrate worker (the redo does disk IO). Its success drains the waiting history requests. */
+    private fun scheduleClearRedo(ctx: Context) {
+        if (!clearRedoRetryQueued.compareAndSet(false, true)) return
+        pgpMigrateWorker.execute {
+            try {
+                retryClearRedo(ctx)
+            } finally {
+                clearRedoRetryQueued.set(false)
+            }
         }
     }
 
-    private fun handleHistoryLoad(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
-        val reqId = echoId(body)
-        val options = body.optJSONObject("options")
-        historyCore.start(reqId, HistoryParkRegistry.Kind.LOAD, hint, historyReply(reqId)) { e -> historyCore.serveLoad(e, options, hint) }
+    /** Routes a history command that found no session, or a locked or unprepared store. [hint] is the wait: SESSION or LOCKED. */
+    private fun routeHistoryWait(ctx: Context, type: String, body: JSONObject, hint: HistoryParkRegistry.Wait) {
+        when (type) {
+            "historyRead" -> handleHistoryRead(ctx, body, hint)
+            "historyLoad" -> handleHistoryLoad(ctx, body, hint)
+            "historyLoadOlder" -> handleHistoryLoadOlder(ctx, body, hint)
+            "historyOpenConversation" -> handleHistoryOpen(ctx, body, hint)
+        }
     }
 
-    private fun handleHistoryRead(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
+    private fun handleHistoryLoad(ctx: Context, body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
+        val reqId = echoId(body)
+        val options = body.optJSONObject("options")
+        historyCore.start(reqId, HistoryParkRegistry.Kind.LOAD, hint, historyReply(reqId)) { e ->
+            historyCore.judged(e, historyVerdict(ctx, "historyLoad")) { w -> historyCore.serveLoad(e, options, w) }
+        }
+    }
+
+    private fun handleHistoryRead(ctx: Context, body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
         val reqId = echoId(body)
         val options = body.optJSONObject("options")
         if (options == null || !options.has("limit")) {
@@ -3990,7 +4047,9 @@ object BeamioConetChatModule {
             val caller = options?.optString("caller").orEmpty().ifEmpty { "unknown" }
             Log.i(TAG, "historyRead.unbounded caller=$caller count=$n")
         }
-        historyCore.start(reqId, HistoryParkRegistry.Kind.READ, hint, historyReply(reqId)) { e -> historyCore.serveRead(e, options, hint) }
+        historyCore.start(reqId, HistoryParkRegistry.Kind.READ, hint, historyReply(reqId)) { e ->
+            historyCore.judged(e, historyVerdict(ctx, "historyRead")) { w -> historyCore.serveRead(e, options, w) }
+        }
     }
 
     private fun handleHistoryAppend(body: JSONObject) {
@@ -4110,7 +4169,7 @@ object BeamioConetChatModule {
         emitEvent(NativeHistoryDelete.ack(type, body, refusal, currentSession()?.history?.localStore()))
     }
 
-    private fun handleHistoryOpen(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
+    private fun handleHistoryOpen(ctx: Context, body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
         val reqId = echoId(body)
         val convKey = body.optString("convKey", "").lowercase()
         val vp = viewportOf(body.optJSONObject("viewport"))
@@ -4119,11 +4178,13 @@ object BeamioConetChatModule {
             return
         }
         historyCore.start(reqId, HistoryParkRegistry.Kind.PAGE, hint, historyReply(reqId)) { e ->
-            historyCore.servePage(e, hint) { store -> store.openPage(convKey, vp) }
+            historyCore.judged(e, historyVerdict(ctx, "historyOpenConversation")) { w ->
+                historyCore.servePage(e, w) { store -> store.openPage(convKey, vp) }
+            }
         }
     }
 
-    private fun handleHistoryLoadOlder(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
+    private fun handleHistoryLoadOlder(ctx: Context, body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
         val reqId = echoId(body)
         val convKey = body.optString("convKey", "").lowercase()
         val cursor = body.optString("cursor", "")
@@ -4133,7 +4194,9 @@ object BeamioConetChatModule {
             return
         }
         historyCore.start(reqId, HistoryParkRegistry.Kind.PAGE, hint, historyReply(reqId)) { e ->
-            historyCore.servePage(e, hint) { store -> store.olderPage(convKey, cursor, vp) }
+            historyCore.judged(e, historyVerdict(ctx, "historyLoadOlder")) { w ->
+                historyCore.servePage(e, w) { store -> store.olderPage(convKey, cursor, vp) }
+            }
         }
     }
 

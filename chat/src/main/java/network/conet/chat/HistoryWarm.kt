@@ -134,7 +134,10 @@ internal object HistoryWarm {
  * J71 and J72: the requests that wait for their end condition. Pure: no Android types, so the JVM tests drive every end event.
  * Nothing here sets a time limit. Each request is answered once ([Entry.answer]; the first answer wins) and leaves the registry when it ends.
  */
-internal class HistoryParkRegistry<O : Any> {
+internal class HistoryParkRegistry<O : Any>(
+    /** Receives a throwable from one item of a drain. The module logs its class name only; the tests record it (N4). */
+    private val onItemFailed: (Throwable) -> Unit = {},
+) {
     /** The error a request gets when its wait ends in a real failure. These are the existing public codes. */
     enum class Kind(val failCode: String) {
         READ("history_read_failed"),
@@ -142,8 +145,11 @@ internal class HistoryParkRegistry<O : Any> {
         PAGE("history_read_failed"),
     }
 
-    /** What the request waits for: a session (SESSION), an unlock of a locked store (LOCKED), or a store not prepared yet (STORE). */
-    enum class Wait { SESSION, LOCKED, STORE }
+    /**
+     * What the request waits for: a session (SESSION), an unlock of a locked store (LOCKED), a store not prepared yet (STORE, ended by its prepare),
+     * or a blocked clear redo (CLEAR, drained when a redo succeeds; N3). Only the teardown and the owner change end a CLEAR wait as well.
+     */
+    enum class Wait { SESSION, LOCKED, STORE, CLEAR }
 
     class Entry<O : Any>(
         val reqId: Any?,
@@ -186,10 +192,22 @@ internal class HistoryParkRegistry<O : Any> {
         synchronized(this) { entries.filter { it.owner == null }.forEach { it.owner = current } }
     }
 
-    /** Retries every waiting request once. A request that is still not ready parks again. */
+    /**
+     * Retries every waiting request once. A request that is still not ready parks again. One item that throws is answered with its own failure
+     * code and removed; the rest of the batch is still served (N4).
+     */
     fun drain() {
         val batch = synchronized(this) { ArrayList(entries).also { entries.clear() } }
-        for (e in batch) if (!e.isAnswered()) e.serve(e)
+        for (e in batch) {
+            if (e.isAnswered()) continue
+            try {
+                e.serve(e)
+            } catch (t: Exception) {
+                synchronized(this) { entries.removeAll { it === e } }
+                onItemFailed(t)
+                e.answer(false, null, e.kind.failCode)
+            }
+        }
     }
 
     /** Ends every waiting request that matches with the error [code] of its entry. The others keep waiting. */

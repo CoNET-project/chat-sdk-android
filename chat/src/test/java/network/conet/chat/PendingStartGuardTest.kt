@@ -59,7 +59,8 @@ class PendingStartGuardTest {
     }
 
     /**
-     * The init body is pinned by the SHA-256 of its comment-stripped text. The value equals the 89c76652 body (the B change does not touch init);
+     * The init body is pinned by the SHA-256 of its comment-stripped text. The value is the body at commit 4 (the pin moved to 08e6ba5d, see below); it no
+     * longer equals the 89c76652 body, which the B change left untouched.
      * any later edit to init fails here and must be re-reviewed before the pin moves.
      * Protocol item 4 (commit 4, J72 ③): the pin moved from 75f7d8b7 to 08e6ba5d for one line in handleInit, the adoptOwner and drain hook after the
      * session is set. The prepare completion hook of finishInit is a separate change outside this pinned body; it is not pinned.
