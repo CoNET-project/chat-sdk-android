@@ -183,6 +183,12 @@ class BeamioConetChatHistoryStore(
     private var legacyUpload = false
     /** A 429 asked us not to upload before this local time. */
     private var uploadNotBefore = 0L
+    /**
+     * Protocol item 4 (M1): guards the key buffers, the queue file and the local handle against [destroy]. Held by [prepare] around key set-up,
+     * queue read/write and the local open, and by [destroy] around the close and zeroize. Never held across a signature or a network call.
+     */
+    private val keyLock = Any()
+
     @Volatile
     private var ready = false
     @Volatile
@@ -269,30 +275,36 @@ class BeamioConetChatHistoryStore(
 
     fun isReady(): Boolean = ready
 
+    /**
+     * Returns only after any [prepare] step that holds [keyLock] has finished, so a page store opened after this call never shares the file
+     * with a half-open prewarm store (M1). Blocks for at most one local open or one queue-file write.
+     */
     fun destroy() {
-        // Spec 6.5 order: generation, UI clear, persist, zeroize, close.
-        local?.let {
-            it.bumpGeneration()
-            onLocalEvent?.invoke(LocalChatEvent.Locked)
-            it.lock()
+        synchronized(keyLock) {
+            // Spec 6.5 order: generation, UI clear, persist, zeroize, close.
+            local?.let {
+                it.bumpGeneration()
+                onLocalEvent?.invoke(LocalChatEvent.Locked)
+                it.lock()
+            }
+            local = null
+            destroyed = true
+            synchronized(timers) {
+                flushTimer?.cancel(false)
+                pollTimer?.cancel(false)
+            }
+            timers.shutdownNow()
+            queue.shutdownNow()
+            readQueue.shutdownNow()
+            fetchPool.shutdownNow()
+            // T-49 / spec 6.5 zeroize: the four key buffers are zeroed in place, then their references are dropped.
+            KeyWipe.wipe(master, indexKey, pendingKey, kIdDb)
+            master = null
+            indexKey = null
+            pendingKey = null
+            kIdDb = null
+            ready = false
         }
-        local = null
-        destroyed = true
-        synchronized(timers) {
-            flushTimer?.cancel(false)
-            pollTimer?.cancel(false)
-        }
-        timers.shutdownNow()
-        queue.shutdownNow()
-        readQueue.shutdownNow()
-        fetchPool.shutdownNow()
-        // T-49 / spec 6.5 zeroize: the four key buffers are zeroed in place, then their references are dropped.
-        KeyWipe.wipe(master, indexKey, pendingKey, kIdDb)
-        master = null
-        indexKey = null
-        pendingKey = null
-        kIdDb = null
-        ready = false
     }
 
     private fun publishSnapshot() {
@@ -306,27 +318,45 @@ class BeamioConetChatHistoryStore(
         queue.execute {
             try {
                 val domain = "beamio.chat.history.v1|$chainId|$eoa"
+                // The signature may wait for the wallet (up to its timeout). It runs outside keyLock, so destroy() never waits for it.
                 val domainSig = signer.eip191(domain)
                 val masterBytes = ConetChatCryptoUtil.keccak256(domainSig.toByteArray(Charsets.UTF_8))
-                master = masterBytes
-                indexKey = ConetChatCryptoUtil.hkdf(masterBytes, "index-enc", 32)
-                pendingKey = ConetChatCryptoUtil.hkdf(masterBytes, PENDING_KEY_INFO, 32)
-                val genesis = ConetChatCryptoUtil.hkdf(masterBytes, FRAGMENT_GENESIS_INFO, 32)
-                genesisCid = "0x" + ConetChatCryptoUtil.toHex(genesis)
-                // Restore the queue left by the last run; a write that fell due while closed runs 10–60 s from now.
-                // An unreadable queue file fails prepare: the file is kept untouched and nothing is written over it until a later prepare reads it.
-                pending = try {
-                    readPendingFile() ?: HistoryBatch.PendingState()
-                } catch (e: IOException) {
-                    pendingUnreadable = true
-                    throw e
+                val opened = synchronized(keyLock) {
+                    // M1: key set-up, queue read/write and the local open happen under keyLock. A store destroyed while the signature was pending
+                    // opens nothing and writes nothing; destroy() cannot interleave with the steps below.
+                    if (destroyed) return@synchronized false
+                    master = masterBytes
+                    indexKey = ConetChatCryptoUtil.hkdf(masterBytes, "index-enc", 32)
+                    pendingKey = ConetChatCryptoUtil.hkdf(masterBytes, PENDING_KEY_INFO, 32)
+                    val genesis = ConetChatCryptoUtil.hkdf(masterBytes, FRAGMENT_GENESIS_INFO, 32)
+                    genesisCid = "0x" + ConetChatCryptoUtil.toHex(genesis)
+                    // Restore the queue left by the last run; a write that fell due while closed runs 10–60 s from now.
+                    // An unreadable queue file fails prepare: the file is kept untouched and nothing is written over it until a later prepare reads it.
+                    pending = try {
+                        readPendingFile() ?: HistoryBatch.PendingState()
+                    } catch (e: IOException) {
+                        pendingUnreadable = true
+                        throw e
+                    }
+                    pendingUnreadable = false
+                    HistoryBatch.resume(pending, clock.now(), random)
+                    writePendingFile()
+                    publishSnapshot()
+                    if (destroyed) return@synchronized false
+                    openLocal(masterBytes)
+                    if (destroyed) {
+                        local?.lock()
+                        local = null
+                        return@synchronized false
+                    }
+                    ready = true
+                    true
                 }
-                pendingUnreadable = false
-                HistoryBatch.resume(pending, clock.now(), random)
-                writePendingFile()
-                publishSnapshot()
-                openLocal(masterBytes)
-                ready = true
+                if (!opened) {
+                    log("info", "[history] prepare cancelled: store destroyed")
+                    completion(false)
+                    return@execute
+                }
                 log("info", "[history] ready genesis=${shortCid(genesisCid)} pending=${pending.entries.size}")
                 armTimer()
                 schedulePoll()
@@ -648,13 +678,19 @@ class BeamioConetChatHistoryStore(
     private var kIdDb: ByteArray? = null
 
     /** Spec 9.2: held records are skipped (no download, no decrypt); the rest are fetched once and stored sealed. */
-    private fun ingestLocal(remote: List<IndexRecord>): Boolean {
+    private fun ingestLocal(remote: List<IndexRecord>, stop: () -> Boolean = { false }): Boolean {
         val s = local ?: return false
         if (!s.isUnlocked) return false
         var stored = 0
         var known = 0
         var failed = 0
+        var stopped = false
         for (rec in remote) {
+            // Checked before each record: a stop (budget, destroy) takes no further record, and the pass is not complete.
+            if (stop()) {
+                stopped = true
+                break
+            }
             val sid = rec.sendId.ifEmpty { null }
             if (s.knowsRemote(rec.peer, sid, rec.cid)) {
                 known++
@@ -680,6 +716,7 @@ class BeamioConetChatHistoryStore(
             if (r == ApplyResult.INSERTED || r == ApplyResult.UPDATED) stored++
         }
         log("info", "[history] local ingest records=${remote.size} stored=$stored known=$known failed=$failed")
+        if (stopped) return false
         // The migration is complete only when every record is held; a failed fetch leaves it as it was (the retry runs again).
         if (failed == 0 && s.migration != "complete") s.markMigrationComplete()
         return failed == 0
@@ -716,6 +753,72 @@ class BeamioConetChatHistoryStore(
         }
         // Codes only: no record counts, keys or content in the log.
         log(if (r.opened) "info" else "warn", "[history] local store unlock=$r")
+    }
+
+    /** Outcome of one prewarm pass (protocol item 4). Only [OK] and [EMPTY_CONFIRMED] mean every index record is held. */
+    enum class WarmResult { OK, EMPTY_CONFIRMED, INCOMPLETE, FAILED, CANCELLED }
+
+    /**
+     * Prewarm for a store that no page owns yet (protocol item 4): one head sync on this store's own queue, so it never waits behind a page
+     * request. [budgetMs] stops the taking of new records only. A fetch already in flight is bounded by its connect and read timeouts, not by
+     * the budget, and readSnapshot runs to its own timeouts. [nowMs] and [shouldStop] are injected for tests. Never throws: every outcome
+     * is a [WarmResult], delivered to [done] on the queue.
+     */
+    fun warmSync(
+        budgetMs: Long,
+        nowMs: () -> Long = { System.currentTimeMillis() },
+        shouldStop: () -> Boolean = { false },
+        done: (WarmResult) -> Unit,
+    ) {
+        val start = nowMs()
+        val stop: () -> Boolean = { destroyed || shouldStop() || nowMs() - start >= budgetMs }
+        try {
+            queue.execute {
+                val result = try {
+                    warmBody(stop)
+                } catch (e: Exception) {
+                    // After destroy() a late record meets a locked store (IllegalStateException "locked"): that is a cancel, not a fault.
+                    log("warn", "[history] warm sync ended: ${e.javaClass.simpleName}")
+                    if (destroyed) WarmResult.CANCELLED else WarmResult.FAILED
+                }
+                done(result)
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The queue is shut down by destroy(): nothing ran.
+            done(WarmResult.CANCELLED)
+        }
+    }
+
+    private fun warmBody(stop: () -> Boolean): WarmResult {
+        fun endedBy(): WarmResult = if (destroyed) WarmResult.CANCELLED else WarmResult.INCOMPLETE
+        if (destroyed) return WarmResult.CANCELLED
+        // prepare failed or has not finished: nothing to warm, and that is a failure, not a cancel.
+        if (!ready || indexKey == null) return WarmResult.FAILED
+        if (stop()) return endedBy()
+        local?.setSyncState("running")
+        val snap = net.readSnapshot(eoa)
+        if (snap == null) {
+            // A read that could not be made is FAILED, never "no history".
+            local?.setSyncState("error")
+            return if (destroyed) WarmResult.CANCELLED else WarmResult.FAILED
+        }
+        // readSnapshot returns indexHash == null only for a zero pointer it confirmed at a pinned block.
+        val emptyConfirmed = snap.indexHash == null
+        if (stop()) {
+            local?.setSyncState("error")
+            return endedBy()
+        }
+        if (adoptHead(snap) == null) {
+            local?.setSyncState("error")
+            return if (destroyed) WarmResult.CANCELLED else WarmResult.FAILED
+        }
+        if (ingestLocal(records.toList(), stop)) {
+            local?.markSyncComplete()
+            local?.setSyncState("idle")
+            return if (emptyConfirmed) WarmResult.EMPTY_CONFIRMED else WarmResult.OK
+        }
+        local?.setSyncState("error")
+        return endedBy()
     }
 
     /** Runs a full head sync on the write queue (spec 9.1: the only writer). [done] gets true once it ran. */
@@ -1092,17 +1195,17 @@ class BeamioConetChatHistoryStore(
      * decrypted, parsed or recognised throws [IOException]: the queue is unknown,
      * not empty, and the caller must not write over it.
      */
-    private fun readPendingFile(): HistoryBatch.PendingState? {
-        val file = pendingFile() ?: return null
-        val key = pendingKey ?: return null
-        if (!file.exists()) return null
+    private fun readPendingFile(): HistoryBatch.PendingState? = synchronized(keyLock) {
+        val file = pendingFile() ?: return@synchronized null
+        val key = pendingKey ?: return@synchronized null
+        if (!file.exists()) return@synchronized null
         val state = try {
             val json = String(ConetChatCryptoUtil.aesGcmDecrypt(key, file.readText(Charsets.UTF_8)), Charsets.UTF_8)
             HistoryBatch.PendingState.fromJson(JSONObject(json))
         } catch (e: Exception) {
             throw IOException("pending queue unreadable", e)
         }
-        return state ?: throw IOException("pending queue has an unknown format")
+        state ?: throw IOException("pending queue has an unknown format")
     }
 
     /**
@@ -1111,14 +1214,14 @@ class BeamioConetChatHistoryStore(
      * whole in-memory queue. Refused while the file on disk has not been read.
      * Returns false when the queue is not durable. A memory-only store (no storage directory) returns true by design.
      */
-    private fun writePendingFile(): Boolean {
+    private fun writePendingFile(): Boolean = synchronized(keyLock) {
         if (pendingUnreadable) {
             log("warn", "[history] pending file not read; not overwriting it")
-            return false
+            return@synchronized false
         }
-        val file = pendingFile() ?: return true
-        val key = pendingKey ?: return false
-        return try {
+        val file = pendingFile() ?: return@synchronized true
+        val key = pendingKey ?: return@synchronized false
+        try {
             file.parentFile?.mkdirs()
             val cipher = ConetChatCryptoUtil.aesGcmEncrypt(key, pending.toJson().toString().toByteArray(Charsets.UTF_8))
             val tmp = File(file.parentFile, file.name + ".tmp")
