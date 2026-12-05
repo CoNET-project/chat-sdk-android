@@ -34,7 +34,10 @@ class ReceiptBridgeTest {
     private lateinit var context: Context
     private var reqId = 100
     private val sends = java.util.concurrent.CopyOnWriteArrayList<Pair<JSONObject, String>>()
-    private val dones = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    // A queue, not a list copied and then cleared: an add that lands between the copy and the clear was lost, and its slot was never freed (flaky).
+    private val dones = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
+    /** Takes every queued done atomically, one poll each: an add that races with the drain stays queued for the next round. */
+    private fun drainDones(): List<() -> Unit> = generateSequence { dones.poll() }.toList()
 
     private class TestContext(private val dir: File) : ContextWrapper(null) {
         override fun getApplicationContext(): Context = this
@@ -303,7 +306,7 @@ class ReceiptBridgeTest {
         assertEquals("two in flight, three waiting", 2, sends.size)
         assertEquals(3, s.receipts.queueSize())
         while (dones.isNotEmpty()) {
-            val d = dones.removeAt(0)
+            val d = checkNotNull(dones.poll())
             d()
             settle()
             assertTrue("never above two at once", s.receipts.inFlightCount() <= 2)
@@ -336,7 +339,7 @@ class ReceiptBridgeTest {
         // two in flight at a time: free them as they come
         val end = System.currentTimeMillis() + 5000
         while (sends.size < 3 && System.currentTimeMillis() < end) {
-            dones.toList().also { dones.clear() }.forEach { it() }
+            drainDones().forEach { it() }
             Thread.sleep(10)
         }
         assertEquals(3, sends.size)
@@ -412,7 +415,7 @@ class ReceiptBridgeTest {
         // two at a time: free the slots as they come
         val end = System.currentTimeMillis() + 5000
         while (sends.size < yes.size && System.currentTimeMillis() < end) {
-            dones.toList().also { dones.clear() }.forEach { it() }
+            drainDones().forEach { it() }
             Thread.sleep(10)
         }
         assertEquals(yes.size, sends.size)
