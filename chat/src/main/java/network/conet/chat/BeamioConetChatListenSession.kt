@@ -97,7 +97,7 @@ internal class BeamioConetChatListenSession {
     }
 
     private fun stillAlive(gen: Int): Boolean =
-        synchronized(lock) { running && generation == gen && !paused }
+        synchronized(lock) { ListenGate.alive(running, generation, gen, paused) }
 
     private fun listenLoop(
         app: Context,
@@ -308,7 +308,20 @@ internal class BeamioConetChatListenSession {
                 closedLatch.countDown()
             },
         )
-        synchronized(lock) { sseHandle = handle }
+        // G3: the handle is installed only while this generation is still alive, checked and set under the lock. An older generation
+        // cannot overwrite the handle of a newer one; a handle that is not installed is cancelled here.
+        val installed = synchronized(lock) {
+            if (stillAlive(gen)) {
+                sseHandle = handle
+                true
+            } else {
+                false
+            }
+        }
+        if (!installed) {
+            handle.cancel()
+            return "root_stop"
+        }
 
         openLatch.await(15, TimeUnit.SECONDS)
         if (!stillAlive(gen)) {
@@ -560,4 +573,13 @@ internal class BeamioConetChatListenSession {
             }
         }
     }
+}
+
+/**
+ * The liveness rule of one listen generation (G3, G5). Pure, so the rule that decides whether an older generation may keep or install its
+ * stream handle is the same function the JVM tests run. Callers hold the session lock.
+ */
+internal object ListenGate {
+    fun alive(running: Boolean, generation: Int, gen: Int, paused: Boolean): Boolean =
+        running && generation == gen && !paused
 }

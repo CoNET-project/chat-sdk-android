@@ -1221,24 +1221,27 @@ object BeamioConetChatModule {
                 armIfReady(ctx, existing)
                 return true
             } else {
-                if (listen.isRunning() && !listenConnected) {
-                    // Reconnecting (e.g. the network was blocked in the background):
-                    // retry now instead of waiting out the backoff.
-                    Log.i(TAG, "listen not connected; retrying now for $reason")
-                    startListen(ctx, existing)
-                    return true
-                }
-                if (listen.isRunning()) return true
-                // As 89c76652: an owner check that fails here falls through to the creation path, not to resume.
-                if (sessionOwnsWallet(existing)) {
-                    Log.i(TAG, "listen resumed for $reason")
-                    // Paused by the page in the background: pause again after the call.
-                    main.post {
-                        pauseOwed = true
-                        postIdleCheck()
+                // G2 (lock only, no semantic change): the owned-branch check and the act that follows run under the module lock.
+                synchronized(lock) {
+                    if (listen.isRunning() && !listenConnected) {
+                        // Reconnecting (e.g. the network was blocked in the background):
+                        // retry now instead of waiting out the backoff.
+                        Log.i(TAG, "listen not connected; retrying now for $reason")
+                        startListen(ctx, existing)
+                        return true
                     }
-                    listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
-                    return true
+                    if (listen.isRunning()) return true
+                    // As 89c76652: an owner check that fails here falls through to the creation path, not to resume.
+                    if (sessionOwnsWallet(existing)) {
+                        Log.i(TAG, "listen resumed for $reason")
+                        // Paused by the page in the background: pause again after the call.
+                        main.post {
+                            pauseOwed = true
+                            postIdleCheck()
+                        }
+                        listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+                        return true
+                    }
                 }
             }
         }
@@ -1433,14 +1436,16 @@ object BeamioConetChatModule {
 
     /**
      * Any thread. The stale session of another account (r2 M4): cleared only when, under the lock, it is still the same session and still does not
-     * own the wallet. The voice state of the old account goes first, as on a same-process account switch.
+     * own the wallet. Its voice state is cleared under the same lock, and only on that CLEAR verdict (G1).
      */
     private fun clearStaleSession(existing: Session): StaleSession.Verdict {
-        network.conet.chat.nativekey.VoiceEphemeral.clearAll()
-        VoiceV4CallStage.clear()
         return synchronized(lock) {
             val verdict = StaleSession.verdict(stillCurrent = session === existing, owns = sessionOwnsWallet(existing))
             if (verdict == StaleSession.Verdict.CLEAR) {
+                // G1: the old account's voice state is cleared here, under the lock, only once the verdict is CLEAR
+                // (still the same session and not owning the wallet). A KEEP or CHANGED verdict leaves it untouched.
+                network.conet.chat.nativekey.VoiceEphemeral.clearAll()
+                VoiceV4CallStage.clear()
                 listen.stop()
                 existing.clearReceiptState()
                 existing.history?.destroy()
@@ -1629,21 +1634,24 @@ object BeamioConetChatModule {
             lifecycleKnown = true
             appInForeground = true
             pauseOwed = false
-            val s = currentSession() ?: return@post
-            if (!sessionOwnsWallet(s)) return@post
-            ensureNetworkWatch(ctx)
-            when {
-                // A pending session is armed from fresh material, never resumed here (r2 B1). This re-evaluates the existing session only.
-                s.noPagePending -> armIfReady(ctx, s)
-                !listen.isRunning() -> {
-                    Log.i(TAG, "app in the foreground ($reason); listen resumed")
-                    listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+            // G2 (lock only, no semantic change): the foreground check and the act that follows run under the module lock.
+            synchronized(lock) {
+                val s = currentSession() ?: return@post
+                if (!sessionOwnsWallet(s)) return@post
+                ensureNetworkWatch(ctx)
+                when {
+                    // A pending session is armed from fresh material, never resumed here (r2 B1). This re-evaluates the existing session only.
+                    s.noPagePending -> armIfReady(ctx, s)
+                    !listen.isRunning() -> {
+                        Log.i(TAG, "app in the foreground ($reason); listen resumed")
+                        listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+                    }
+                    !listenConnected -> {
+                        Log.i(TAG, "app in the foreground ($reason); retrying the listen now")
+                        listen.retryNow()
+                    }
+                    else -> resumeListen()
                 }
-                !listenConnected -> {
-                    Log.i(TAG, "app in the foreground ($reason); retrying the listen now")
-                    listen.retryNow()
-                }
-                else -> resumeListen()
             }
         }
     }

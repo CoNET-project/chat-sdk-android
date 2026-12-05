@@ -141,9 +141,12 @@ class PendingStartGuardTest {
     }
 
     @Test
-    fun theVoiceStateIsClearedBeforeTheLockAsOnAnAccountSwitch() {
+    fun theVoiceStateIsClearedUnderTheLockOnlyOnAConfirmedClear() {
         val c = fn("clearStaleSession")
-        assertTrue(c.indexOf("VoiceEphemeral.clearAll()") < c.indexOf("synchronized(lock)"))
+        val clear = c.indexOf("if (verdict == StaleSession.Verdict.CLEAR)")
+        assertTrue("the lock is taken before the verdict", c.indexOf("synchronized(lock)") in 0 until clear)
+        assertTrue("voice clear is inside the CLEAR branch", c.indexOf("VoiceEphemeral.clearAll()") > clear)
+        assertTrue("call stage clear is inside the CLEAR branch", c.indexOf("VoiceV4CallStage.clear()") > clear)
         assertEquals(1, Regex("VoiceEphemeral\\.clearAll\\(\\)").findAll(c).count())
     }
 }
