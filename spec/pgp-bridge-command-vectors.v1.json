@@ -822,7 +822,6 @@
             "reqId": "c3-c-09",
             "code": "pgp_backup_undecryptable",
             "state": "failed",
-            "failureClass": "decrypt_failed",
             "uiKey": "chat.restore_failed.body"
           }
         ]

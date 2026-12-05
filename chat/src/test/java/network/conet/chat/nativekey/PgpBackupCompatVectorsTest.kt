@@ -40,7 +40,7 @@ class PgpBackupCompatVectorsTest {
 
     @Test
     fun theVectorFileIsTheCurrentCopy() {
-        assertEquals("d112fe566387a27ca292b0139b6f0648cde1ce919fea5e2ee22738f3dd47b77a", sha256Hex(raw))  // r3l: D-1, D-2 strict
+        assertEquals("d0cd6ecae628d6659712891bff146ac4fc2ae3f4a54bd36893334042c861b91b", sha256Hex(raw))  // r3l: D-1, D-2 strict
     }
 
     @Test
@@ -88,7 +88,7 @@ class PgpBackupCompatVectorsTest {
     }
 
     /**
-     * Divergence D-2 (recorded, not changed). The vector's native expectation is `decrypt_failed`; this implementation
+     * Divergence D-2 (recorded, not changed). The vector's native expectation is null (no failureClass at the bridge boundary); this implementation
      * refuses the whitespace. The PWA's own result is `ok_lenient` per the vector (P-IMP-PGP decision pending). The check
      * below confirms the strict refusal and that the same blob without the newline decrypts.
      */
@@ -97,8 +97,8 @@ class PgpBackupCompatVectorsTest {
         val d2 = (0 until vectors.getJSONArray("divergences").length())
             .map { vectors.getJSONArray("divergences").getJSONObject(it) }
             .first { it.getString("id") == "D-2" }
-        val expectNative = d2.getJSONObject("expect").getString("native")
-        assertEquals("decrypt_failed", expectNative)
+        // Protocol item 4, commit 5: the native expectation is null, because the bridge boundary carries no failureClass for a backup failure.
+        assertTrue("D-2 native expectation is null", d2.getJSONObject("expect").isNull("native"))
         val withNewline = d2.getJSONObject("backup").getString("base64")
         val pw = d2.getString("passwordString")
         assertTrue(withNewline.contains('\n'))

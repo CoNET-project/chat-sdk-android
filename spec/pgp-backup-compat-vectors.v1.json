@@ -299,7 +299,7 @@
       "expect": {
         "pwa": "decrypt_failed",
         "pwaCurrent": "ok_lenient",
-        "native": "decrypt_failed",
+        "native": null,
         "note": "严格口径（spec §25.30.2，裁定）：PWA 读取端改造后须拒绝；pwaCurrent 为 2026-11-13 现行 PWA 实测（atob 宽容解析）"
       }
     }

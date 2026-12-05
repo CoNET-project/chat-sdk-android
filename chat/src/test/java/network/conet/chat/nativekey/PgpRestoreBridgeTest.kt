@@ -143,6 +143,7 @@ class PgpRestoreBridgeTest {
             val machine = machineFor(chainFor(id), files)
             val event = PgpRestoreBridge.restore(machine)
             assertEquals(id, wantCode, event.getString("code"))
+            if (id == "C-09") assertFalse("C-09: a backup failure carries no failureClass at the bridge", event.has("failureClass"))
             if (wantCode == "ok") {
                 assertEquals(id, 1, machine.counters.localWrites)
                 assertTrue(id, files.map.isNotEmpty())
