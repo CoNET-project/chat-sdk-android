@@ -75,7 +75,14 @@ class NoKeyStorageAnswerTest {
         }
     }
 
-    /** D. Historical reads answer ok:true with source not_ready and no data (25.52DL.1), under unknown and under a storage lock. */
+    /**
+     * D. Historical reads answer ok:true with source not_ready and no data (25.52DL.1), under unknown and under a storage lock.
+     *
+     * Scope: this test covers the pure gate-function layer only (NoKeyGate.storageAnswer and NoKeyGate.historySourceNotReady). At the module
+     * layer, the same four commands are overridden by routeHistoryWait: they wait (SESSION or LOCKED) and never answer not_ready (J71, protocol
+     * item 4 commit 6). That module-level behaviour is covered by the HistoryWaitCore tests and by gate-state-vectors.v3 (G1-NK-K13 and
+     * G1-NK-K14, see HistoryV3ParkVectorTest). The assertions below are unchanged on purpose.
+     */
     @Test
     fun classD_historicalReadsReturnSourceNotReadyNotAnError() {
         for (name in listOf("historyRead", "historyLoad", "historyLoadOlder", "historyOpenConversation")) {
