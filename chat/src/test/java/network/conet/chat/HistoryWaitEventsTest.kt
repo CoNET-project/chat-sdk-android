@@ -335,4 +335,45 @@ class HistoryWaitEventsTest {
         assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
         assertEquals(0, h.core.registry.size())
     }
+
+    @Test
+    fun aRereadThatThrowsAfterADrainAnswersItsKindCodeAndDoesNotEscapeTheCallback() {
+        // G1: the re-serve that parkNotReady runs after a drain goes through serveItem, as a drain does. A throw answers the request with its kind code,
+        // logs the class name only, and does not escape the store's completion callback.
+        val failures = ArrayList<Throwable>()
+        val h = Harness(onItemFailed = { failures.add(it) })
+        val owner = Owner("a")
+        val store = FakeStore().apply { ready = true; holdReads = true }
+        owner.store = store
+        h.current = owner
+        val reply = Reply()
+        var serves = 0
+        h.core.start("r", HistoryParkRegistry.Kind.READ, HistoryParkRegistry.Wait.SESSION, reply::take) { e ->
+            serves++
+            if (serves > 1) throw IllegalStateException("boom")
+            h.core.serveRead(e, null, HistoryParkRegistry.Wait.SESSION)
+        }
+        h.core.drain()
+        store.held!!.invoke(BeamioConetChatHistoryStore.ReadOutcome.NotReady)
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
+        assertEquals(listOf("IllegalStateException"), failures.map { it.javaClass.simpleName })
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aGateWaitThatIsReParkedAsASessionWaitDuringAStartFailureIsEndedByThatFailure() {
+        // G2: the snapshot is unknown when the start fails, so the wait is a gate wait the first pass does not end. The drain of that same failure re-judges it
+        // as NOT_READY, which parks an ordinary SESSION wait; no later event would end it, so the failure ends it with the kind code (history_read_failed).
+        // A verdict of no-key is answered by the drain itself and never needs this second pass.
+        val h = Harness()
+        var f = facts(snapshotKnown = false)
+        val reply = Reply()
+        val seen = ArrayList<HistoryParkRegistry.Entry<Owner>>()
+        h.judgedRead(reply, { f }) { seen.add(it) }
+        assertTrue(seen.last().settlesWithGate)
+        f = facts(answer = NoKeyGate.NOT_READY)
+        h.core.onStartFromStoreFailed()
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
+        assertEquals(0, h.core.registry.size())
+    }
 }

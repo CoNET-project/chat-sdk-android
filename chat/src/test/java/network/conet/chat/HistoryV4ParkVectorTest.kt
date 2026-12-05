@@ -130,6 +130,8 @@ class HistoryV4ParkVectorTest {
 
     @Test
     fun v4RowG1K23ParksOnTheSessionWithoutReadingAndEndsWithTheRowsCode() {
+        // G3 (PM ruling a): both endpoints check their parameters before they wait, so the empty payload {} gets bad_request there. The v4 vector has no
+        // parameter validation; this test drives the core only and therefore reaches the SESSION park. See r6 section 3.
         val code = row(v4(), "G1-NK-K23").getJSONObject("expect").getString("onStartFromStoreFailed")
         val h = Harness()
         val reply = Reply()
@@ -146,6 +148,8 @@ class HistoryV4ParkVectorTest {
 
     @Test
     fun v4RowG1K24ParksOnTheSessionWithoutReadingAndEndsWithTheRowsCode() {
+        // G3 (PM ruling a): both endpoints check their parameters before they wait, so the empty payload {} gets bad_request there. The v4 vector has no
+        // parameter validation; this test drives the core only and therefore reaches the SESSION park. See r6 section 3.
         val code = row(v4(), "G1-NK-K24").getJSONObject("expect").getString("onStartFromStoreFailed")
         val h = Harness()
         val reply = Reply()

@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -138,17 +139,49 @@ class HistoryWaitCoreTest {
     }
 
     @Test
-    fun aWrongPasscodeDoesNotEndTheLockedWaits() {
-        // N5(1), F3: a wrong passcode is refused before any finish (passcodeUnlockAnswer), so the core gets no end event and the locked waits keep
-        // waiting for a retry.
+    fun aLockedWaitStaysParkedAcrossAnEventThatDoesNotOpenTheStore() {
+        // G4: this drives an event that does not open the store. The locked waits are served again, read again, and parked LOCKED again; they are
+        // never answered, and a failed prepare ends only STORE waits, so both stay. The wrong-passcode refusal is in
+        // BeamioConetChatModule.passcodeUnlockAnswer, before any core call; this test does not drive it. It is covered by the source guard
+        // PasscodeAndClearWiringTest.aWrongPasscodeIsRefusedAndDoesNotEndTheLockedWaits.
         val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore().apply {
+            ready = true
+            load = BeamioConetChatHistoryStore.LoadOutcome.NOT_READY
+        }
+        h.current = owner
         val read = Reply()
         val load = Reply()
         h.read(read, HistoryParkRegistry.Wait.LOCKED)
         h.load(load, HistoryParkRegistry.Wait.LOCKED)
         assertEquals(2, h.core.registry.size())
+        h.core.drain()
+        assertEquals("the event that does not open the store keeps both waits", 2, h.core.registry.size())
+        // a failed prepare ends only STORE waits: the locked waits are not STORE, so they stay (the wait kind is checked through this behaviour)
+        h.core.onPrepared(owner, false)
+        assertEquals("a failed prepare ends only STORE waits, so the locked waits stay", 2, h.core.registry.size())
         assertTrue(read.calls.isEmpty())
         assertTrue(load.calls.isEmpty())
+    }
+
+    @Ignore("G6 known residual (协调席 2026-12-05): a read in flight when a prepare fails is served again and parks STORE with nothing left to end it; see r6 section 14")
+    @Test
+    fun aLateReadAfterAFailedPrepareIsNotParkedOnStoreWithoutAnEnder() {
+        // G6, expectation: after onPrepared(owner, false), the in-flight read completes and the request is served again; it must not park STORE with no
+        // ender. The current code does park STORE, so this case is ignored and recorded as a known residual (not a pass).
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore().apply { ready = true; holdReads = true }
+        owner.store = store
+        h.current = owner
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        h.core.onPrepared(owner, false)
+        store.ready = false
+        store.held!!.invoke(BeamioConetChatHistoryStore.ReadOutcome.NotReady)
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
+        assertEquals(0, h.core.registry.size())
     }
 
     @Test

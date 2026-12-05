@@ -113,7 +113,8 @@ internal class HistoryWaitCore<O : Any>(
      * ready parks STORE (ended by its prepare). A locked wait comes only from a verdict (F8).
      */
     private fun parkNotReady(e: HistoryParkRegistry.Entry<O>, store: HistoryStorePort, seqAtStart: Long) {
-        if (drainSeq != seqAtStart) return e.serve(e)
+        // G1: the re-serve runs through serveItem, as a drain does: a throw answers it with its kind code and does not escape the store callback.
+        if (drainSeq != seqAtStart) return registry.serveItem(e)
         park(e, if (store.isReady()) HistoryParkRegistry.Wait.LOCKED else unreadyWait())
     }
 
@@ -219,6 +220,9 @@ internal class HistoryWaitCore<O : Any>(
         // a settled no-key answers no_key, and an unsettled gate parks again.
         registry.failWhere({ it.owner == null && it.wait == HistoryParkRegistry.Wait.SESSION && !it.settlesWithGate }, { it.kind.failCode })
         drain()
+        // G2: the drain may re-park a gate wait as an ordinary SESSION wait (its verdict is NOT_READY). That wait is then ended here with its kind code, as F4
+        // states for an ordinary SESSION wait. A settled no-key never gets here: the drain answers it no_key itself (judged). This failure event has passed, so this is the last end.
+        registry.failWhere({ it.owner == null && it.wait == HistoryParkRegistry.Wait.SESSION && !it.settlesWithGate }, { it.kind.failCode })
     }
 
     /**
