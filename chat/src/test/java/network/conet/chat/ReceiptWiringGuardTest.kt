@@ -42,7 +42,7 @@ class ReceiptWiringGuardTest {
         assertTrue(start > 0)
         val cfg = module.substring(start, module.indexOf("clearReceiptState", start))
         assertTrue(cfg.contains("execute = { io.execute(it) }"))
-        assertTrue(cfg.contains("alive = { !destroyed && currentSession() === this }"))
+        assertTrue(cfg.contains("alive = { !destroyed && currentSession() === this && sessionOwnsWallet(this) }"))
         assertTrue(cfg.contains("ownEoa = { eoa }"))
         val send = body("receiptSend")
         assertTrue(send.contains(".put(\"beamioNoPush\", true)"))
