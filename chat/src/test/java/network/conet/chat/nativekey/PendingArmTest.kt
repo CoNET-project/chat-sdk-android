@@ -8,7 +8,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The pure gates of the pending no-page session (r2 M2 to M5): the arming decision, the route-and-roster condition, and the stale-session verdict.
- * The interleaving test models the main thread as one lock: every attempt runs inside it, as the module runs the gate on the main thread.
+ * Model plus wiring guard. The interleaving tests run the same pure gate against a stand-in for the main-thread lock; they show the gate's logic
+ * under interleavings, not the module's threading. That the module calls the gate inside its lock is checked by PendingStartGuardTest (source
+ * guards), not by these tests.
  */
 class PendingArmTest {
 
@@ -68,7 +70,7 @@ class PendingArmTest {
         assertEquals(StaleSession.Verdict.CHANGED, StaleSession.verdict(stillCurrent = false, owns = true))
     }
 
-    /** Models the module's main thread: the gate and the start run inside one lock, the inputs are written from other threads. */
+    /** Model of the module's main thread (not the module itself): the gate and the start run inside one lock, the inputs are written from other threads. */
     private class ArmHarness {
         private val main = Any()
         @Volatile var signerReady = false

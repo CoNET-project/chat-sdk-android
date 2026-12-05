@@ -8,7 +8,7 @@ import java.io.File
 /**
  * Source guards for the pending no-page session (r2 B1, B2, B4, R2-12, M3, P3, P5). They read the module source with comments stripped, so a
  * comment cannot satisfy a guard. A guard fails when a later edit adds a listen call outside the reviewed functions, drops a pending guard, or
- * changes the init attach rule.
+ * changes the init body (pinned by SHA-256, see theInitBodyIsPinnedBySha256).
  */
 class PendingStartGuardTest {
     private val module = stripComments(File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8))
@@ -49,16 +49,25 @@ class PendingStartGuardTest {
             "startFromStoreInner guards before resume",
             sfi.indexOf("existing.noPagePending") in 0 until sfi.indexOf("listen.resume("),
         )
+        // F1: the owned-complete branch re-checks the owner right before resume (89c76652 fall-through).
+        assertTrue(
+            "owner re-checked before resume",
+            sfi.indexOf("if (sessionOwnsWallet(existing))") in 0 until sfi.indexOf("listen.resume("),
+        )
+        // O1: the skipped store adoption on the pending path is logged, without material.
+        assertTrue("store skip logged", sfi.contains("pending session: published PGP store not adopted (pgpVaultReady=\$pgpReady)"))
     }
 
+    /**
+     * The init body is pinned by the SHA-256 of its comment-stripped text. The value equals the 89c76652 body (the B change does not touch init);
+     * any later edit to init fails here and must be re-reviewed before the pin moves.
+     */
     @Test
-    fun theInitAttachRuleAndItsReplacementAreUnchanged() {
-        val h = fn("handleInit")
-        assertTrue(
-            "attach rule unchanged",
-            h.contains("val attach = running != null && idEoa.isNotEmpty() && running.eoa == idEoa && listen.isActive()"),
-        )
-        assertTrue("replacement still installs the new session", h.contains("session = s"))
+    fun theInitBodyIsPinnedBySha256() {
+        val hex = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(fn("handleInit").toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        assertEquals("75f7d8b7dbcdc49cbefbf0f435cc26b94ff630688be2f8ced8d83001ae29381a", hex)
     }
 
     @Test
@@ -96,6 +105,16 @@ class PendingStartGuardTest {
     fun theSignerRequestNeverStartsTheListenItself() {
         assertTrue(!fn("installSignerForPending").contains("startListen("))
         assertTrue(!fn("provideSignerForPending").contains("startListen("))
+    }
+
+    @Test
+    fun theSignerIsGivenOnlyToTheSessionThatOwnsTheWallet() {
+        // F2: the host's answer installs the global signer only for the owning session, before setNativeSigner.
+        val inst = fn("installSignerForPending")
+        assertTrue("install checks the owner", inst.indexOf("sessionOwnsWallet(s)") in 0 until inst.indexOf("setNativeSigner("))
+        // F2: the key read off the lock is dropped for a lost owner before the host is asked.
+        val prov = fn("provideSignerForPending")
+        assertTrue("provide checks the owner", prov.indexOf("sessionOwnsWallet(s)") in 0 until prov.indexOf("ensureReady"))
     }
 
     @Test

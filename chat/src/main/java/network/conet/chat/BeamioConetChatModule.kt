@@ -1226,7 +1226,11 @@ object BeamioConetChatModule {
                     // retry now instead of waiting out the backoff.
                     Log.i(TAG, "listen not connected; retrying now for $reason")
                     startListen(ctx, existing)
-                } else if (!listen.isRunning()) {
+                    return true
+                }
+                if (listen.isRunning()) return true
+                // As 89c76652: an owner check that fails here falls through to the creation path, not to resume.
+                if (sessionOwnsWallet(existing)) {
                     Log.i(TAG, "listen resumed for $reason")
                     // Paused by the page in the background: pause again after the call.
                     main.post {
@@ -1234,8 +1238,8 @@ object BeamioConetChatModule {
                         postIdleCheck()
                     }
                     listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+                    return true
                 }
-                return true
             }
         }
         // An unreadable stored state is unknown: nothing is adopted and the listen does not start (25.52Y.84).
@@ -1318,6 +1322,10 @@ object BeamioConetChatModule {
         // The published store's fields: a complete start takes them as before; a pending session takes them only under the r2 M1 rule
         // (its own account and a readable PGP private key), and otherwise leaves the route to the account-bound sources.
         val storeFields = pgp.takeIf { pendingDecision?.adoptStore ?: true }
+        if (pendingDecision != null && !pendingDecision.adoptStore) {
+            // The published store is not adopted; only the non-secret readiness flag is logged.
+            Log.i(TAG, "pending session: published PGP store not adopted (pgpVaultReady=$pgpReady) ($reason)")
+        }
         val s = Session().apply {
             eoa = walletEoa
             walletGeneration = verifiedGeneration
@@ -1509,6 +1517,12 @@ object BeamioConetChatModule {
             s.signerInFlight = false
             return
         }
+        // The key belongs to the account the session owns; a session that lost its owner meanwhile gets no signer (F2).
+        if (!sessionOwnsWallet(s)) {
+            key.fill(0)
+            s.signerInFlight = false
+            return
+        }
         val heldKey = key.copyOf()
         key.fill(0)
         BeamioOpenPgpHost.shared(ctx).ensureReady { ok -> installSignerForPending(ctx, s, heldKey, ok) }
@@ -1516,7 +1530,7 @@ object BeamioConetChatModule {
 
     /** Any thread. The host's answer to a pending session's signer request. The key copy is zeroed in every branch. */
     private fun installSignerForPending(ctx: Context, s: Session, heldKey: ByteArray, ok: Boolean) {
-        if (!ok || currentSession() !== s) {
+        if (!ok || currentSession() !== s || !sessionOwnsWallet(s)) {
             heldKey.fill(0)
             s.signerInFlight = false
             return
