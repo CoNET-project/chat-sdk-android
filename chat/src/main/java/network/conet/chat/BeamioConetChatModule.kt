@@ -178,6 +178,18 @@ object BeamioConetChatModule {
         @Volatile internal var pendingKeySource: network.conet.chat.nativekey.NoPageListenPolicy.WalletSource? = null
 
         /**
+         * Protocol item 4: the prewarm store of this session while no page owns it. It is never assigned to [history], so the page's history
+         * commands keep their replies. Read and written under the module lock.
+         */
+        @Volatile internal var warmHistory: BeamioConetChatHistoryStore? = null
+        /** Prewarm state (HistoryWarm). Read and written under the module lock (M4). */
+        internal var warmState: HistoryWarm.State = HistoryWarm.State.IDLE
+        internal var warmAttempts: Int = 0
+        internal var warmLastAttemptMs: Long = 0L
+        /** False for a session created by a WAKE trigger: no prewarm for it. Set once, at creation. */
+        @Volatile internal var warmAllowed: Boolean = true
+
+        /**
          * The sender receipts of this session (routes from the page's `setRoutes`, the queue, the in-flight slots, the dedupe sets). It lives and
          * ends with the session, so a receipt is never made for another account's contacts.
          */
@@ -197,6 +209,18 @@ object BeamioConetChatModule {
         fun clearReceiptState() {
             receipts.clear()
             pendingAcks.clear()
+            cancelWarm()
+        }
+
+        /**
+         * Protocol item 4: ends this session's prewarm. The prewarm store is destroyed here, synchronously (M1), and the state is terminal (M4).
+         * Called under the module lock; destroy() waits at most for one queue write or local open that is in progress.
+         */
+        fun cancelWarm() {
+            val w = warmHistory
+            warmHistory = null
+            warmState = HistoryWarm.State.CLOSED
+            w?.destroy()
         }
     }
 
@@ -1156,6 +1180,8 @@ object BeamioConetChatModule {
             history.onLocalEvent = { ev -> emitEvent(localEventJson(ev)) }
             s.history?.destroy()
             s.history = history
+            // Protocol item 4 (M1): the prewarm store is destroyed before the page store is prepared, so the two never open the same file.
+            synchronized(lock) { s.cancelWarm() }
             // Enqueue independent wallet-signature history preparation before the init ack exposes
             // the session, so an immediate /chat historyRead queues behind it rather than failing.
             history.prepare { }
@@ -1187,7 +1213,10 @@ object BeamioConetChatModule {
     fun startFromStore(context: Context, reason: String): Boolean {
         val t0 = network.conet.chat.nativekey.DiagTiming.now()
         try {
-            return startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
+            val started = startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
+            // Protocol item 4: the prewarm is considered once the start has answered; it never changes the result.
+            if (started) currentSession()?.let { kickWarm(context.applicationContext, it) }
+            return started
         } finally {
             network.conet.chat.nativekey.DiagTiming.log("startFromStore:$reason", t0)
         }
@@ -1339,6 +1368,7 @@ object BeamioConetChatModule {
             deferAck = true
             noPagePending = pendingDecision != null
             pendingKeySource = if (pendingDecision != null) source else null
+            warmAllowed = trigger != network.conet.chat.nativekey.StartTrigger.WAKE
         }
         synchronized(lock) {
             if (session != null) {
@@ -1358,7 +1388,9 @@ object BeamioConetChatModule {
                 }
                 BeamioConetChatSignBroker.setNativeSigner(heldKey)
                 heldKey.fill(0)
+                s.signerReady = true
                 startListen(ctx, s)
+                kickWarm(ctx, s)
             }
         } else {
             // The PGP material or the roster is not complete: the signer is given now, and the listen starts only through armIfReady.
@@ -1544,6 +1576,7 @@ object BeamioConetChatModule {
         heldKey.fill(0)
         s.signerReady = true
         s.signerInFlight = false
+        kickWarm(ctx, s)
         armIfReady(ctx, s)
     }
 
@@ -1653,6 +1686,7 @@ object BeamioConetChatModule {
                     else -> resumeListen()
                 }
             }
+            currentSession()?.let { kickWarm(ctx, it) }
         }
     }
 
@@ -4766,6 +4800,92 @@ object BeamioConetChatModule {
     private const val PENDING_ACK_TTL_MS = 10 * 60 * 1000L
 
     private fun markSeen(armorHash: String): Boolean = seenArmor.markSeen(armorHash)
+
+    // ---- protocol item 4: no-page history prewarm ----------------------------------------
+
+    /**
+     * Protocol item 4: starts the history prewarm of [s] when [HistoryWarm.decide] allows it. The decision and the state change happen under the
+     * module lock (M4). The pass runs on the prewarm store's own queue; nothing in it changes a return value, an ack or the listen.
+     */
+    private fun kickWarm(ctx: Context, s: Session) {
+        val now = System.currentTimeMillis()
+        val warm: BeamioConetChatHistoryStore = synchronized(lock) {
+            if (session !== s) return
+            val decision = HistoryWarm.decide(
+                warmAllowed = s.warmAllowed,
+                hasPageHistory = s.history != null,
+                destroyed = s.destroyed,
+                signerReady = s.signerReady,
+                state = s.warmState,
+                attempts = s.warmAttempts,
+                lastAttemptMs = s.warmLastAttemptMs,
+                nowMs = now,
+            )
+            if (decision != HistoryWarm.Decision.START || !warmOwns(s)) return
+            s.warmAttempts += 1
+            s.warmLastAttemptMs = now
+            s.warmState = HistoryWarm.State.RUNNING
+            buildWarmStore(ctx, s).also { s.warmHistory = it }
+        }
+        Log.i(TAG, "[history] warm start attempt=${s.warmAttempts}")
+        warm.prepare { }
+        warm.warmSync(HistoryWarm.BUDGET_MS) { result -> onWarmDone(s, warm, result) }
+    }
+
+    /** Queue thread of the prewarm store, after its pass. The state changes only while this store is still the session's (M4). */
+    private fun onWarmDone(s: Session, warm: BeamioConetChatHistoryStore, result: BeamioConetChatHistoryStore.WarmResult) {
+        val current = synchronized(lock) {
+            if (s.warmHistory !== warm) {
+                false
+            } else {
+                s.warmState = HistoryWarm.afterResult(result)
+                true
+            }
+        }
+        Log.i(TAG, "[history] warm result=${result.name.lowercase()}${if (current) "" else " superseded"}")
+    }
+
+    /** Lock-free: the session is live and still owns its wallet. Used inside the store's key lock, where no module lock may be taken. */
+    private fun warmOwns(s: Session): Boolean = !s.destroyed && sessionOwnsWallet(s)
+
+    /** Protocol item 4 (M5): the local-DB root of [s]'s account, derived only from that account's own key and only while the session owns it. */
+    private fun warmRoot(s: Session): ByteArray? {
+        if (!warmOwns(s)) return null
+        val root = BeamioConetChatSignBroker.deriveLocalRootForAccount(s.eoa, "default") ?: return null
+        if (!warmOwns(s)) {
+            root.fill(0)
+            return null
+        }
+        return root
+    }
+
+    /**
+     * Protocol item 4 (M2, M5): the prewarm store of [s]. Its log goes to logcat only (never event:log to the page), it has no event sink, and
+     * its signature and local-DB root are taken only for [s]'s own account, while the session still owns the wallet.
+     */
+    private fun buildWarmStore(ctx: Context, s: Session): BeamioConetChatHistoryStore =
+        BeamioConetChatHistoryStore(
+            eoa = s.eoa,
+            chainId = s.chainId,
+            conetRpcUrl = s.conetRpcUrl,
+            ipfsBaseUrl = s.ipfsBaseUrl,
+            ipfsWriteBaseUrl = s.ipfsWriteBaseUrl.ifBlank { null },
+            apiBaseUrl = s.apiBaseUrl,
+            registryAddress = s.chatIndexRegistryAddress,
+            storageDir = java.io.File(ctx.filesDir, "conet-chat"),
+            signer = object : HistorySigner {
+                override fun eip191(message: String): String {
+                    if (!warmOwns(s)) throw IllegalStateException("warm_owner_changed")
+                    val signature = BeamioConetChatSignBroker.signEip191ForAccount(s.eoa, message)
+                    if (!warmOwns(s)) throw IllegalStateException("warm_owner_changed")
+                    return signature
+                }
+
+                override fun eip712(typedData: JSONObject): String = throw IllegalStateException("not_used_by_prewarm")
+            },
+            dbRootProvider = { warmRoot(s) },
+            log = { level, msg -> if (level == "warn") Log.w(TAG, msg) else Log.i(TAG, msg) },
+        )
 
     private fun currentSession(): Session? = synchronized(lock) {
         session?.takeIf { !it.destroyed }

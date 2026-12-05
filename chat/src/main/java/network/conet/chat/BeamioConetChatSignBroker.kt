@@ -101,6 +101,38 @@ object BeamioConetChatSignBroker {
     fun setEmit(emit: ((JSONObject) -> Unit)?) = Unit
 
     /**
+     * Protocol item 4 (M5): EIP-191 for [eoa] only. The held key must derive to [eoa]; otherwise this throws and signs nothing. Used by the
+     * prewarm store, so its signature is never taken from another account's key.
+     */
+    @Synchronized
+    fun signEip191ForAccount(eoa: String, message: String): String {
+        val key = localKey ?: throw IllegalStateException("no_key")
+        val copy = key.copyOf()
+        try {
+            if (WalletAddress.fromPrivateKey(copy)?.lowercase() != eoa.lowercase()) throw IllegalStateException("account_mismatch")
+            return Eip191Signer.sign(copy, message.toByteArray(Charsets.UTF_8)) ?: throw IllegalStateException("sign_failed")
+        } finally {
+            copy.fill(0)
+        }
+    }
+
+    /**
+     * Protocol item 4 (M5): the local-DB root R_db of [eoa] only. Null when no key is held or the held key is another account's. Unlike
+     * [deriveLocalRoot], it does not hand a root of an unchecked key to the prewarm store.
+     */
+    @Synchronized
+    fun deriveLocalRootForAccount(eoa: String, workspace: String): ByteArray? {
+        val key = localKey ?: return null
+        val p = key.copyOf()
+        try {
+            if (WalletAddress.fromPrivateKey(p)?.lowercase() != eoa.lowercase()) return null
+            return network.conet.chat.localread.LocalChatIds.rootDbFromPrivateKey(p, eoa.lowercase(), workspace)
+        } finally {
+            p.fill(0)
+        }
+    }
+
+    /**
      * Request EIP-191 `personal_sign(message)`, signed in native code with the vault key. Without a key the completion
      * fails with [NO_KEY] at once, and nothing is sent to the page.
      */
