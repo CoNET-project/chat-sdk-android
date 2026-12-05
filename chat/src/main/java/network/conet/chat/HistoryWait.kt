@@ -80,6 +80,9 @@ internal class HistoryWaitCore<O : Any>(
      */
     private val failedOwners: MutableSet<O> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<O, Boolean>())
 
+    /** Test hook (⑬): how many owners are kept as failed. Read-only; no behaviour depends on it. */
+    internal val failedOwnerCount: Int get() = failedOwners.size
+
     private fun isCurrent(owner: O): Boolean = HistoryRequestOwnership.isCurrent(owner, currentOwner(), isDestroyed(owner))
 
     private fun park(e: HistoryParkRegistry.Entry<O>, wait: HistoryParkRegistry.Wait) {
@@ -232,7 +235,8 @@ internal class HistoryWaitCore<O : Any>(
             failedOwners.remove(owner)
         } else {
             // ⑫ (G6): the failure is kept for this owner until it is replaced or a later prepare succeeds.
-            failedOwners.add(owner)
+            // ⑬ (review): a destroyed owner (replaced or torn down) is not kept. Its late failure may arrive after onOwnerReplaced, and nothing would remove it.
+            if (!isDestroyed(owner)) failedOwners.add(owner)
             registry.failWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })
         }
         drain()

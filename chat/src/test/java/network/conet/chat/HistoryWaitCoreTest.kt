@@ -246,6 +246,60 @@ class HistoryWaitCoreTest {
     }
 
     @Test
+    fun aPrepareFailureArrivingAfterTheOwnerWasReplacedIsNotKept() {
+        // ⑬ (review): the replaced owner is destroyed before onOwnerReplaced is posted, and its late prepare failure is posted after that. The failure must
+        // not record the destroyed owner again. Red on ⑫: the owner was added after its removal.
+        val h = Harness()
+        val old = Owner("a")
+        old.store = FakeStore()
+        h.current = old
+        old.destroyed = true
+        h.core.onOwnerReplaced(old)
+        h.core.onPrepared(old, false)
+        assertEquals(0, h.core.failedOwnerCount)
+    }
+
+    @Test
+    fun aPrepareFailureOfTheLiveOwnerIsKept() {
+        // ⑬ guard, passes on ⑫ too: the same failure for a live owner is still kept, so the fix did not remove the G6 state.
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        h.core.onPrepared(owner, false)
+        assertEquals(1, h.core.failedOwnerCount)
+    }
+
+    @Test
+    fun aTeardownClearsTheFailedOwners() {
+        // ⑬ guard, passes on ⑫ too: a teardown leaves no failed owner behind.
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        h.core.onPrepared(owner, false)
+        assertEquals(1, h.core.failedOwnerCount)
+        h.core.onTeardown()
+        assertEquals(0, h.core.failedOwnerCount)
+    }
+
+    @Test
+    fun aPageRequestOfAFailedOwnerIsEndedWithItsKindCode() {
+        // ⑬ coverage: the servePage branch of waitForPrepareOrEnd. A page whose local store is not open, for a failed owner, is ended with the PAGE code.
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        h.core.onPrepared(owner, false)
+        val reply = Reply()
+        h.core.start("pg", HistoryParkRegistry.Kind.PAGE, HistoryParkRegistry.Wait.SESSION, reply::take) { e ->
+            h.core.servePage(e, HistoryParkRegistry.Wait.SESSION) { _ -> null }
+        }
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
     fun aStorageFailureAfterAVerifiedPasscodeTakesTheStorePathAndEndsTheLockedWaitsWithTheirKindCodes() {
         // F3: a real storage failure after a verified passcode. The locked waits of the owner take the store path, and end as a failed prepare ends the
         // store waits: with their kind's code.
