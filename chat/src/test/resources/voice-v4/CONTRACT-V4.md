@@ -114,8 +114,6 @@ PWA 是本端用户挂断意图唯一产生者，向宿主发一次 `voiceV4Hang
 
 权威目录为本仓库 `spec/voice-v4/`；`node spec/voice-v4/generate.mjs --check` 验证固定测试 PGP 夹具可解密、四份指纹不同、EIP-191 恢复地址与生成内容完全一致，并逐字节比对全部 JSON 与 `SHA256SUMS`。无参数运行可重新生成相同字节。夹具中的私钥是公开、一次性、**仅测试用**密钥，不得用于真实账户、生产签名或网络投递。向量覆盖 wire、crypto、ephemeral、hello、lifecycle 的正反例，负例给出相对正例的单点变异与期望。跨语言实现必须执行变异，不能仅对照期望文字。〔Astra 方案 §2；§94.4、§96.4、§108.9、§119.3、§148.4、§176.4〕
 
-五包只读副本实际路径（均相对于 `/Users/peter/Downloads/BeamioContract/src/`）：PWA `.worktrees/beamio-UI/call-v4-pwa/spec/voice-v4/`；iOS SDK `.worktrees/chat-sdk-ios/call-v4-sdk/Tests/ConetChatSDKTests/Resources/voice-v4/`；Android SDK `.worktrees/chat-sdk-android/call-v4-sdk/chat/src/test/resources/voice-v4/`；iOS 壳 `.worktrees/Beamio-iOS/call-v4-host/CashTrees_iOSTests/Fixtures/voice-v4/`；Android 壳 `.worktrees/Android/call-v4-host/app/src/test/resources/voice-v4/`。本席不改五包仓库；各包写入席须按实际工作树整体替换为 r5 `spec/voice-v4/`，执行 `node generate.mjs --check`、`shasum -a 256 -c SHA256SUMS` 并核权威清单 SHA256，交付同件源码/制品哈希与 r5 验收。不可只替换单一 JSON。当前 PWA r6 与两宿主 r6 仍是本地候选，不能宣称五包已同步或原生主链已开。
-
 验收必须分别证明：真实临时 PGP 签解密、四通道唯一性、签名/类型/有效零值与故障分流；重复 prepare、forget 后调用、超时迟到清理；旧壳与纯浏览器；CVC2 媒体乱序/去重、认证挂断当即结束、控制丢失 25 秒兜底；SSE 重建与冷启动无钥恢复；PWA↔PWA 及 iOS/Android/PWA 六个跨平台方向的双向音视频、静音、路由、拒接、挂断和系统界面。各端报告实际源码/制品 SHA、SDK 锁、安装版本、冷启动结果。上线仍遵守 PWA 先于双壳 QA 的门槛，不因契约冻结视为发布授权。〔Astra 方案 §4；语音规则 §2、§7；Beamio 发布顺序规则〕
 
 ## 8. r2 参数、替代关系和待验边界
