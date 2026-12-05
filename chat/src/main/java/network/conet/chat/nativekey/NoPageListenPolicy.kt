@@ -17,8 +17,21 @@ internal object NoPageListenPolicy {
 
     sealed class Decision {
         class Start(val eoa: String, val source: WalletSource) : Decision()
+
+        /**
+         * Only with allowPending: the wallet is known, the PGP material is not complete yet. [adoptStore] says the published store may supply its
+         * public armor, route and mailbox (see [storeAdoptable]). [missing] is the refusal code the same call gives without allowPending.
+         */
+        class Pending(val eoa: String, val source: WalletSource, val adoptStore: Boolean, val missing: String) : Decision()
         class Refuse(val diag: String) : Decision()
     }
+
+    /**
+     * The published store's fields are used only for the wallet's own account, and only when the PGP private key is readable (r2 M1). This is the
+     * same condition the start of a complete listen rests on, except that the native vault's readiness alone does not pass a mismatched account.
+     */
+    fun storeAdoptable(eoa: String, pgpVaultReady: Boolean, pgpStoreHasPrivate: Boolean, pgpStoreEoa: String?): Boolean =
+        (pgpVaultReady || pgpStoreHasPrivate) && !pgpStoreEoa.isNullOrBlank() && pgpStoreEoa.equals(eoa, ignoreCase = true)
 
     fun decide(
         vault: NativeWalletVault.State?,
@@ -29,6 +42,7 @@ internal object NoPageListenPolicy {
         pgpStorePresent: Boolean = true,
         routePublicPresent: Boolean = true,
         sessionReadyEoa: String? = null,
+        allowPending: Boolean = false,
     ): Decision {
         val (eoa, source) = when (vault) {
             null -> return Decision.Refuse("vault_unknown")
@@ -48,16 +62,23 @@ internal object NoPageListenPolicy {
                 is MnemonicSetStore.Current.Unknown -> return Decision.Refuse("store_unknown")
             }
         }
-        if (!pgpVaultReady) {
-            if (!pgpStoreHasPrivate) return Decision.Refuse("pgp_not_ready")
-            if (pgpStoreEoa.isNullOrBlank() || !pgpStoreEoa.equals(eoa, ignoreCase = true)) {
-                return Decision.Refuse("pgp_store_eoa_mismatch")
-            }
+        // The first refusal in this order is the code; the order is the one this policy has always used.
+        val missing = when {
+            !pgpVaultReady && !pgpStoreHasPrivate -> "pgp_not_ready"
+            !pgpVaultReady && (pgpStoreEoa.isNullOrBlank() || !pgpStoreEoa.equals(eoa, ignoreCase = true)) -> "pgp_store_eoa_mismatch"
+            // The published PGP store supplies the public and the route armor and the mailbox; without the store the listen has no identity.
+            !pgpStorePresent -> "pgp_store_missing"
+            // The route public key is used by the listen (route registration and the listen's own route check): its absence refuses with a code.
+            !routePublicPresent -> "route_public_missing"
+            else -> null
         }
-        // The published PGP store supplies the public and the route armor and the mailbox; without the store the listen has no identity.
-        if (!pgpStorePresent) return Decision.Refuse("pgp_store_missing")
-        // The route public key is used by the listen (route registration and the listen's own route check): its absence refuses with a code.
-        if (!routePublicPresent) return Decision.Refuse("route_public_missing")
-        return Decision.Start(eoa.lowercase(), source)
+        if (missing == null) return Decision.Start(eoa.lowercase(), source)
+        if (!allowPending) return Decision.Refuse(missing)
+        return Decision.Pending(
+            eoa = eoa.lowercase(),
+            source = source,
+            adoptStore = pgpStorePresent && storeAdoptable(eoa, pgpVaultReady, pgpStoreHasPrivate, pgpStoreEoa),
+            missing = missing,
+        )
     }
 }

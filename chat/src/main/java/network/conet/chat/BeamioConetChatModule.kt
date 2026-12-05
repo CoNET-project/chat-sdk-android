@@ -15,6 +15,9 @@ import network.conet.chat.nativekey.PwaSyncCipher
 import network.conet.chat.nativekey.SessionKeyHolder
 import network.conet.chat.nativekey.StoreKeyAdapter
 import network.conet.chat.nativekey.NoPageListenPolicy
+import network.conet.chat.nativekey.PendingArm
+import network.conet.chat.nativekey.StaleSession
+import network.conet.chat.nativekey.StartTrigger
 import network.conet.chat.nativekey.StoreSessionAdoption
 import network.conet.chat.nativekey.PrereadStoreAnswer
 import network.conet.chat.nativekey.NativeMessageSigner
@@ -163,6 +166,18 @@ object BeamioConetChatModule {
         val pendingAcks = java.util.concurrent.ConcurrentHashMap<String, PendingAck>()
 
         /**
+         * A no-page session created while its PGP material or roster was incomplete (r2 R2-3, R2-7). Its listen starts only from [armIfReady],
+         * which clears this mark first; no other path may start the listen of such a session.
+         */
+        @Volatile var noPagePending: Boolean = false
+        /** The signer holds the wallet key. Only a pending session waits for this; a complete start sets its signer before it listens. */
+        @Volatile var signerReady: Boolean = false
+        /** A signer attempt is on its way (ensureReady not yet answered); a second attempt is not made meanwhile (r2 M2). */
+        @Volatile var signerInFlight: Boolean = false
+        /** The wallet key's source, kept so the key can be read again without the lock (r2 M2). */
+        @Volatile internal var pendingKeySource: network.conet.chat.nativekey.NoPageListenPolicy.WalletSource? = null
+
+        /**
          * The sender receipts of this session (routes from the page's `setRoutes`, the queue, the in-flight slots, the dedupe sets). It lives and
          * ends with the session, so a receipt is never made for another account's contacts.
          */
@@ -212,6 +227,8 @@ object BeamioConetChatModule {
             kickOwnRouteCheck()
             listen.stop()
         }
+        // A stored roster that was just refreshed may complete a pending no-page session (r2 R2-14, P5).
+        BeamioGuardianNodeWatch.onRosterStored = { c -> kickPendingForRoster(c) }
     }
     private val voiceSessions = HashSet<String>()
     private val seenArmor = network.conet.chat.nativekey.SeenArmor()
@@ -1170,36 +1187,56 @@ object BeamioConetChatModule {
     fun startFromStore(context: Context, reason: String): Boolean {
         val t0 = network.conet.chat.nativekey.DiagTiming.now()
         try {
-            return startFromStoreInner(context, reason)
+            return startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
         } finally {
             network.conet.chat.nativekey.DiagTiming.log("startFromStore:$reason", t0)
         }
     }
 
-    private fun startFromStoreInner(context: Context, reason: String): Boolean {
+    private fun startFromStoreInner(
+        context: Context,
+        reason: String,
+        trigger: network.conet.chat.nativekey.StartTrigger,
+        retry: Boolean = false,
+    ): Boolean {
         val ctx = context.applicationContext
         val ownerGenerationAtStart = network.conet.chat.nativekey.AccountPointerEvents.generation()
         appContext = ctx
         installSignAbsentAnswer(ctx)
         ensurePreread(ctx, "startFromStore")
-        currentSession()?.let { existing ->
-            if (!sessionOwnsWallet(existing)) return false
-            if (listen.isRunning() && !listenConnected) {
-                // Reconnecting (e.g. the network was blocked in the background):
-                // retry now instead of waiting out the backoff.
-                Log.i(TAG, "listen not connected; retrying now for $reason")
-                startListen(ctx, existing)
-            } else if (!listen.isRunning()) {
-                if (!sessionOwnsWallet(existing)) return@let
-                Log.i(TAG, "listen resumed for $reason")
-                // Paused by the page in the background: pause again after the call.
-                main.post {
-                    pauseOwed = true
-                    postIdleCheck()
+        val existing = currentSession()
+        if (existing != null) {
+            if (!sessionOwnsWallet(existing)) {
+                // A session of another account is stale (r2 M4). The wake never replaces it; a shell start does, under the lock check.
+                if (trigger == network.conet.chat.nativekey.StartTrigger.WAKE) return false
+                when (clearStaleSession(existing)) {
+                    network.conet.chat.nativekey.StaleSession.Verdict.CLEAR -> Log.i(TAG, "stale session of another account replaced ($reason)")
+                    network.conet.chat.nativekey.StaleSession.Verdict.CHANGED ->
+                        return if (retry) false else startFromStoreInner(context, reason, trigger, retry = true)
+                    network.conet.chat.nativekey.StaleSession.Verdict.KEEP -> return false
                 }
-                listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+            } else if (existing.noPagePending) {
+                // A pending session is re-read and armed from fresh material; the wake, the shell and the page do not start its listen directly.
+                Log.i(TAG, "pending no-page session re-armed ($reason)")
+                armIfReady(ctx, existing)
+                return true
+            } else {
+                if (listen.isRunning() && !listenConnected) {
+                    // Reconnecting (e.g. the network was blocked in the background):
+                    // retry now instead of waiting out the backoff.
+                    Log.i(TAG, "listen not connected; retrying now for $reason")
+                    startListen(ctx, existing)
+                } else if (!listen.isRunning()) {
+                    Log.i(TAG, "listen resumed for $reason")
+                    // Paused by the page in the background: pause again after the call.
+                    main.post {
+                        pauseOwed = true
+                        postIdleCheck()
+                    }
+                    listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+                }
+                return true
             }
-            return true
         }
         // An unreadable stored state is unknown: nothing is adopted and the listen does not start (25.52Y.84).
         // 2026-11-20 (G-LR-2): the legacy report reader is injected here, before any adoption; the reader itself stays at this site.
@@ -1237,26 +1274,30 @@ object BeamioConetChatModule {
             pgpStorePresent = pgp != null,
             routePublicPresent = pgp?.hasRoutePublic == true,
             sessionReadyEoa = NativeSessionState.readyEoa(),
+            // Only a shell start may create a pending session; the wake keeps the complete-start decision (r2 R2-2, R2-11).
+            allowPending = trigger != network.conet.chat.nativekey.StartTrigger.WAKE,
         )
-        val refused = (decision as? NoPageListenPolicy.Decision.Refuse)?.diag
-        if (refused != null) {
-            Log.w(TAG, "no-page listen not started: diag=$refused ($reason)")
-            return false
+        val (walletEoa, source) = when (decision) {
+            is NoPageListenPolicy.Decision.Start -> decision.eoa to decision.source
+            is NoPageListenPolicy.Decision.Pending -> decision.eoa to decision.source
+            is NoPageListenPolicy.Decision.Refuse -> {
+                Log.w(TAG, "no-page listen not started: diag=${decision.diag} ($reason)")
+                return false
+            }
         }
-        val start = decision as NoPageListenPolicy.Decision.Start
-        val walletEoa = start.eoa
-        // decide() refuses with pgp_store_missing and route_public_missing before this point; the store is non-null here.
-        val pgpStore = pgp ?: run {
+        val pendingDecision = decision as? NoPageListenPolicy.Decision.Pending
+        // A complete start needs the published store (decide() refuses without it); a pending session takes what the store has, if anything.
+        if (pendingDecision == null && pgp == null) {
             Log.w(TAG, "no-page listen not started: diag=pgp_store_missing ($reason)")
             return false
         }
-        // Only stored nodes that carry a PGP key can be entries; none keyed means the listen does not start.
-        val nodes = BeamioChatPgpStore.noPageRoster(BeamioChatPgpStore.loadSiNodes(ctx))
-        if (nodes == null) {
+        // Only stored nodes that carry a PGP key can be entries. A complete start needs them; a pending session waits for them.
+        val rosterNodes = BeamioChatPgpStore.noPageRoster(BeamioChatPgpStore.loadSiNodes(ctx))
+        if (rosterNodes == null && pendingDecision == null) {
             Log.w(TAG, "no-page listen: no stored node has a PGP key ($reason); open the app once to refresh the roster")
             return false
         }
-        val walletKey: ByteArray = when (start.source) {
+        val walletKey: ByteArray = when (source) {
             NoPageListenPolicy.WalletSource.VAULT -> vault.unlock()
             NoPageListenPolicy.WalletSource.STORE_PLAIN -> StoreKeyAdapter.plainKey(storeCurrent)
             NoPageListenPolicy.WalletSource.STORE_SESSION -> StoreKeyAdapter.sessionKey(storeCurrent)
@@ -1274,14 +1315,19 @@ object BeamioConetChatModule {
             heldKey.fill(0)
             return false
         }
+        // The published store's fields: a complete start takes them as before; a pending session takes them only under the r2 M1 rule
+        // (its own account and a readable PGP private key), and otherwise leaves the route to the account-bound sources.
+        val storeFields = pgp.takeIf { pendingDecision?.adoptStore ?: true }
         val s = Session().apply {
             eoa = walletEoa
             walletGeneration = verifiedGeneration
-            pgpPublicKeyArmored = pgpStore.publicKeyArmor
-            ownRouteArmoredPublicKey = pgpStore.routePublicKeyArmor
-            mailboxIp = pgpStore.mailboxIp
-            this.nodes = nodes.map { Node(it.ip, it.domain, it.region, it.armoredPublicKey) }
+            pgpPublicKeyArmored = storeFields?.publicKeyArmor.orEmpty()
+            ownRouteArmoredPublicKey = storeFields?.takeIf { it.hasRoutePublic }?.routePublicKeyArmor.orEmpty()
+            mailboxIp = storeFields?.mailboxIp.orEmpty()
+            this.nodes = rosterNodes?.map { Node(it.ip, it.domain, it.region, it.armoredPublicKey) } ?: emptyList()
             deferAck = true
+            noPagePending = pendingDecision != null
+            pendingKeySource = if (pendingDecision != null) source else null
         }
         synchronized(lock) {
             if (session != null) {
@@ -1291,22 +1337,207 @@ object BeamioConetChatModule {
             session = s
         }
         network.conet.chat.nativekey.FirstIdentityEvents.flush()
-        Log.i(TAG, "no-page listen starting for $reason")
         val host = BeamioOpenPgpHost.shared(ctx)
-        host.ensureReady { ok ->
-            if (!ok || currentSession() !== s) {
+        if (pendingDecision == null) {
+            Log.i(TAG, "no-page listen starting for $reason")
+            host.ensureReady { ok ->
+                if (!ok || currentSession() !== s) {
+                    heldKey.fill(0)
+                    return@ensureReady
+                }
+                BeamioConetChatSignBroker.setNativeSigner(heldKey)
                 heldKey.fill(0)
-                return@ensureReady
+                startListen(ctx, s)
             }
-            BeamioConetChatSignBroker.setNativeSigner(heldKey)
-            heldKey.fill(0)
-            startListen(ctx, s)
+        } else {
+            // The PGP material or the roster is not complete: the signer is given now, and the listen starts only through armIfReady.
+            Log.i(TAG, "no-page listen pending for $reason: ${pendingDecision.missing}")
+            s.signerInFlight = true
+            network.conet.chat.nativekey.VaultWarmUp.start(ctx, kpgpTriggerFor(ctx))
+            host.ensureReady { ok -> installSignerForPending(ctx, s, heldKey, ok) }
         }
         main.post {
             pauseOwed = true
             postIdleCheck()
         }
         return true
+    }
+
+    // ---- no-page pending session (r2 B; M1 to M4) -------------------------------------------
+
+    /** The material a pending session is armed from. */
+    private class PendingMaterials(
+        val publicArmor: String,
+        val route: String,
+        val mailboxIp: String,
+        val nodes: List<Node>,
+    )
+
+    /**
+     * Any thread, disk reads only. The published store is used under the r2 M1 rule (its own account and a readable PGP private key); the
+     * route falls back to the one this process recorded for the account after a verified registration; the roster is the stored one.
+     */
+    private fun readPendingMaterials(ctx: Context, eoa: String): PendingMaterials {
+        val pgp = try { BeamioChatPgpStore.load(ctx) } catch (_: IOException) { null }
+        val pgpVaultReady = try {
+            NativeWallet.pgp(ctx).state() is NativePgpVault.State.Ready
+        } catch (_: Exception) {
+            false
+        }
+        val rows = try { BeamioChatPgpStore.loadSiNodes(ctx) } catch (_: Exception) { emptyList() }
+        val roster = BeamioChatPgpStore.noPageRoster(rows)
+        val adopt = pgp != null && NoPageListenPolicy.storeAdoptable(
+            eoa, pgpVaultReady, LegacyPgpReader.shippedArmor(ctx) != null, pgp.eoa,
+        )
+        val fields = pgp.takeIf { adopt }
+        val storeRoute = fields?.takeIf { it.hasRoutePublic }?.routePublicKeyArmor.orEmpty()
+        return PendingMaterials(
+            publicArmor = fields?.publicKeyArmor.orEmpty(),
+            route = storeRoute.ifEmpty { accountBoundRoute(eoa, rows) },
+            mailboxIp = fields?.mailboxIp.orEmpty(),
+            nodes = roster?.map { Node(it.ip, it.domain, it.region, it.armoredPublicKey) }.orEmpty(),
+        )
+    }
+
+    /** The route this process recorded for [eoa] from a verified registration, passed through the same check the route refresh uses. */
+    private fun accountBoundRoute(eoa: String, rows: List<BeamioChatPgpStore.SiNode>): String {
+        val roster = rows.map { it.domain to it.armoredPublicKey }
+        val routeArmor = network.conet.chat.nativekey.FirstIdentityRegistered.routeArmor(eoa, roster) ?: return ""
+        return SessionRouteRefresh.verifiedRouteForSession(
+            sessionEoa = eoa, activeSessionEoa = eoa, registeredEoa = eoa, routeArmor = routeArmor,
+        ).orEmpty()
+    }
+
+    /** The wallet key from the source a pending session was created with (r2 M2). Null when it is not readable now. */
+    private fun readWalletKeyFor(ctx: Context, source: NoPageListenPolicy.WalletSource?): ByteArray? {
+        if (source == null) return null
+        val storeCurrent = try {
+            MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY)).current()
+        } catch (_: Exception) {
+            MnemonicSetStore.Current.Unknown("store_unreadable")
+        }
+        return when (source) {
+            NoPageListenPolicy.WalletSource.VAULT -> NativeWallet.vault(ctx).unlock()
+            NoPageListenPolicy.WalletSource.STORE_PLAIN -> StoreKeyAdapter.plainKey(storeCurrent)
+            NoPageListenPolicy.WalletSource.STORE_SESSION -> StoreKeyAdapter.sessionKey(storeCurrent)
+        }
+    }
+
+    /**
+     * Any thread. The stale session of another account (r2 M4): cleared only when, under the lock, it is still the same session and still does not
+     * own the wallet. The voice state of the old account goes first, as on a same-process account switch.
+     */
+    private fun clearStaleSession(existing: Session): StaleSession.Verdict {
+        network.conet.chat.nativekey.VoiceEphemeral.clearAll()
+        VoiceV4CallStage.clear()
+        return synchronized(lock) {
+            val verdict = StaleSession.verdict(stillCurrent = session === existing, owns = sessionOwnsWallet(existing))
+            if (verdict == StaleSession.Verdict.CLEAR) {
+                listen.stop()
+                existing.clearReceiptState()
+                existing.history?.destroy()
+                existing.destroyed = true
+                session = null
+            }
+            verdict
+        }
+    }
+
+    /**
+     * Any thread. Arms a pending session from fresh material (r2 M3): the disk is read here, the session is touched on the main thread. A session
+     * without its signer gets one here (r2 M2), so a failed first attempt does not leave it stuck. A complete session is not affected.
+     */
+    private fun armIfReady(ctx: Context, s: Session) {
+        if (!s.noPagePending) return
+        io.execute {
+            val material = try { readPendingMaterials(ctx, s.eoa) } catch (_: Exception) { null }
+            provideSignerForPending(ctx, s)
+            main.post {
+                material?.let { applyPendingMaterials(s, it) }
+                startPendingIfReady(ctx, s)
+            }
+        }
+    }
+
+    /** Main thread. Fills the fields the pending session still lacks; a field already set is not replaced. */
+    private fun applyPendingMaterials(s: Session, m: PendingMaterials) {
+        if (s.nodes.isEmpty() && m.nodes.isNotEmpty()) s.nodes = m.nodes
+        if (s.ownRouteArmoredPublicKey.isEmpty() && m.route.isNotEmpty()) s.ownRouteArmoredPublicKey = m.route
+        if (s.mailboxIp.isEmpty() && m.mailboxIp.isNotEmpty()) s.mailboxIp = m.mailboxIp
+        if (s.pgpPublicKeyArmored.isEmpty() && m.publicArmor.isNotEmpty()) s.pgpPublicKeyArmored = m.publicArmor
+    }
+
+    /**
+     * Main thread. The one place a pending session's listen is started (S3). The mark is cleared before the start; when the owner changed and the
+     * start was skipped, the mark is put back so the session is not left as a running-looking, silent one.
+     */
+    private fun startPendingIfReady(ctx: Context, s: Session) {
+        when (PendingArm.decide(
+            isCurrent = currentSession() === s,
+            pending = s.noPagePending,
+            owns = sessionOwnsWallet(s),
+            listenActive = listen.isActive(),
+            signerReady = s.signerReady,
+            canListen = PendingArm.canListen(s.ownRouteArmoredPublicKey, s.nodes.size),
+        )) {
+            PendingArm.Action.NONE, PendingArm.Action.WAIT -> Unit
+            PendingArm.Action.CLEAR_PENDING -> s.noPagePending = false
+            PendingArm.Action.START -> {
+                s.noPagePending = false
+                startListen(ctx, s)
+                if (!sessionOwnsWallet(s)) s.noPagePending = true
+            }
+        }
+    }
+
+    /**
+     * Any thread. Gives a pending session its signer when it has none and no attempt is under way (r2 M2). The key is read off the lock; the claim
+     * of the attempt is made under the lock.
+     */
+    private fun provideSignerForPending(ctx: Context, s: Session) {
+        val claimed = synchronized(lock) {
+            if (session !== s || s.signerReady || s.signerInFlight) {
+                false
+            } else {
+                s.signerInFlight = true
+                true
+            }
+        }
+        if (!claimed) return
+        val key = try { readWalletKeyFor(ctx, s.pendingKeySource) } catch (_: Exception) { null }
+        if (key == null) {
+            s.signerInFlight = false
+            return
+        }
+        val heldKey = key.copyOf()
+        key.fill(0)
+        BeamioOpenPgpHost.shared(ctx).ensureReady { ok -> installSignerForPending(ctx, s, heldKey, ok) }
+    }
+
+    /** Any thread. The host's answer to a pending session's signer request. The key copy is zeroed in every branch. */
+    private fun installSignerForPending(ctx: Context, s: Session, heldKey: ByteArray, ok: Boolean) {
+        if (!ok || currentSession() !== s) {
+            heldKey.fill(0)
+            s.signerInFlight = false
+            return
+        }
+        BeamioConetChatSignBroker.setNativeSigner(heldKey)
+        heldKey.fill(0)
+        s.signerReady = true
+        s.signerInFlight = false
+        armIfReady(ctx, s)
+    }
+
+    /** Any thread, after a verified registration of [eoa] (the route refresh, or the submit): a pending session of that account is armed (M3). */
+    private fun kickPendingSession(ctx: Context, eoa: String) {
+        val s = currentSession() ?: return
+        if (s.noPagePending && s.eoa.equals(eoa, ignoreCase = true)) armIfReady(ctx, s)
+    }
+
+    /** Any thread, after the stored roster was refreshed (the guardian watch, P5): a pending session is armed from the new roster. */
+    private fun kickPendingForRoster(ctx: Context) {
+        val s = currentSession() ?: return
+        if (s.noPagePending) armIfReady(ctx, s)
     }
 
     // ---- background pause vs. calls ------------------------------------------------------
@@ -1388,6 +1619,8 @@ object BeamioConetChatModule {
             if (!sessionOwnsWallet(s)) return@post
             ensureNetworkWatch(ctx)
             when {
+                // A pending session is armed from fresh material, never resumed here (r2 B1). This re-evaluates the existing session only.
+                s.noPagePending -> armIfReady(ctx, s)
                 !listen.isRunning() -> {
                     Log.i(TAG, "app in the foreground ($reason); listen resumed")
                     listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
@@ -2047,6 +2280,8 @@ object BeamioConetChatModule {
                         else trigger.release(eoa, System.currentTimeMillis())
                         if (code == "keep_existing" || code == "upgraded_from_L" || code == "upgraded_from_chain" || code == network.conet.chat.nativekey.KpgpUpgrade.FIRST_IDENTITY_REGISTERED) {
                             refreshSessionRouteAfterVerifiedRegistration(ctxIn, eoa)
+                            // Unconditional on the refresh's own early returns (r2 M3): a pending session of this account is re-armed.
+                            kickPendingSession(ctxIn, eoa)
                         }
                         // The page learns the state through the event channel; success is silent, a retry state shows the existing retry notice.
                         // The first-identity codes go to the QA state events only (FirstIdentityEvents), never to the page's retry notice.
@@ -2837,6 +3072,8 @@ object BeamioConetChatModule {
             is network.conet.chat.nativekey.ChatRouteSubmit.Outcome.Submitted -> {
                 network.conet.chat.nativekey.FirstIdentityRegistered.record(eoa, request.routeKeyID)
                 refreshSessionRouteAfterVerifiedRegistration(ctx, eoa)
+                // Unconditional on the refresh's own early returns (r2 M3): a pending session of this account is re-armed.
+                kickPendingSession(ctx, eoa)
                 ack(reqId, true, result = JSONObject().put("code", "submitted"))
             }
             is network.conet.chat.nativekey.ChatRouteSubmit.Outcome.UnverifiedSubmit -> ack(reqId, false, error = "unverified_submit")
@@ -2990,7 +3227,8 @@ object BeamioConetChatModule {
      * PGP copies come from the PWA's init, and are not used here.
      */
     private fun identityPublicSource(app: Context): IdentityPublic.Source = network.conet.chat.nativekey.SnapshotIdentitySource(
-        eoaOf = { currentSession()?.eoa },
+        // A session that does not own the wallet (a stale one of another account) answers for no account: not_ready (r2 R2-4 ④, P3).
+        eoaOf = { currentSession()?.takeIf { sessionOwnsWallet(it) }?.eoa },
         // The public identity comes from the in-memory snapshot (PublicIdentitySnapshot), never from an open of the record on this
         // thread. With no valid entry the answer is not_ready and one refresh is asked for on the warm-up thread.
         factsOf = { publicIdentityFacts(app) },
@@ -3327,7 +3565,8 @@ object BeamioConetChatModule {
     fun wake(context: Context, reason: String): Boolean {
         val t0 = network.conet.chat.nativekey.DiagTiming.now()
         try {
-            return startFromStore(context, reason)
+            // The native wake is always WAKE: it never creates a pending session, whatever its reason string says (r2 R2-2).
+            return startFromStoreInner(context, reason, StartTrigger.WAKE)
         } finally {
             network.conet.chat.nativekey.DiagTiming.log("wake:$reason", t0)
         }
@@ -3986,6 +4225,8 @@ object BeamioConetChatModule {
 
     private fun startListen(ctx: Context, s: Session) {
         if (!sessionOwnsWallet(s)) return
+        // A pending session starts only through armIfReady, which clears the mark before it calls here (r2 R2-1 fallback).
+        if (s.noPagePending) return
         ensureNetworkWatch(ctx)
         listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
         main.post {
@@ -4106,6 +4347,11 @@ object BeamioConetChatModule {
         val ctx = appContext ?: return
         val s = currentSession() ?: return
         if (!sessionOwnsWallet(s)) return
+        // A pending session is armed, not resumed (r2 B1): the page's resume and the finish of init both reach this function.
+        if (s.noPagePending) {
+            armIfReady(ctx, s)
+            return
+        }
         if (listen.isRunning()) {
             // Connected (or reconnecting by itself) and recently heard: keep it.
             val quietMs = listen.msSinceLastMailboxFrame()

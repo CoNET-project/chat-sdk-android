@@ -48,6 +48,11 @@ object BeamioGuardianNodeWatch {
         Thread(r, "conet-guardian-watch").apply { isDaemon = true }
     }
     private val running = AtomicBoolean(false)
+
+    /**
+     * Called after the stored roster was refreshed (r2 P5). The module sets it to re-arm a pending no-page session. Not called on failure.
+     */
+    @Volatile var onRosterStored: ((Context) -> Unit)? = null
     @Volatile private var lastPoll = 0L
     @Volatile private var lastFullRead = 0L
     @Volatile private var failures = 0
@@ -136,6 +141,7 @@ object BeamioGuardianNodeWatch {
             val nodes = rows.map { it.node }
             val mailbox = matchMailbox(ctx, rows)
             if (!BeamioChatPgpStore.storeChainRoster(ctx, nodes, mailbox)) return fail("store")
+            onRosterStored?.invoke(ctx)
             if (root.isEmpty() && !proofUnsupported) (storageRoot(target) as? Rpc.Ok)?.let { root = it.value as String }
             prefs.edit().putString("root", root).putLong("block", target)
                 .putLong("builtAt", System.currentTimeMillis()).apply()

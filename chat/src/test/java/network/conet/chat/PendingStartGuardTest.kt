@@ -1,0 +1,130 @@
+package network.conet.chat
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * Source guards for the pending no-page session (r2 B1, B2, B4, R2-12, M3, P3, P5). They read the module source with comments stripped, so a
+ * comment cannot satisfy a guard. A guard fails when a later edit adds a listen call outside the reviewed functions, drops a pending guard, or
+ * changes the init attach rule.
+ */
+class PendingStartGuardTest {
+    private val module = stripComments(File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8))
+    private val guardianWatch = stripComments(File("src/main/java/network/conet/chat/BeamioGuardianNodeWatch.kt").readText(Charsets.UTF_8))
+
+    private fun stripComments(src: String): String =
+        src.replace(Regex("/\\*[\\s\\S]*?\\*/"), "").lines().joinToString("\n") { it.replace(Regex("//.*$"), "") }
+
+    /**
+     * The text of the function [name], from its declaration to the next member at the same indentation. A member starts with a letter, `@`,
+     * `/` (KDoc) or `}`; a wrapped parameter list closes with `):` and is part of the function.
+     */
+    private fun fn(name: String): String {
+        val start = Regex("\\n    (?:private |internal )?fun $name\\(").find(module)?.range?.first
+            ?: error("$name is not declared")
+        val next = Regex("\\n    [A-Za-z@/}]").find(module, start + 1)?.range?.first ?: module.length
+        return module.substring(start, next)
+    }
+
+    @Test
+    fun theOnlyFunctionsThatStartOrResumeAListenAreTheReviewedFive() {
+        val sites = Regex("listen\\.(?:resume|start)\\(").findAll(module).map { m ->
+            Regex("fun (\\w+)\\(").findAll(module.substring(0, m.range.first)).last().groupValues[1]
+        }.toSet()
+        assertEquals(setOf("startFromStoreInner", "appForeground", "resumeListen", "startListen", "reopenListen"), sites)
+    }
+
+    @Test
+    fun aPendingSessionIsGuardedBeforeEveryResumeOrStart() {
+        val fg = fn("appForeground")
+        assertTrue("appForeground guards before resume", fg.indexOf("s.noPagePending") in 0 until fg.indexOf("listen.resume("))
+        val rl = fn("resumeListen")
+        assertTrue("resumeListen guards before resume", rl.indexOf("if (s.noPagePending)") in 0 until rl.indexOf("listen.resume("))
+        val sl = fn("startListen")
+        assertTrue("startListen guards before start", sl.indexOf("if (s.noPagePending) return") in 0 until sl.indexOf("listen.start("))
+        val sfi = fn("startFromStoreInner")
+        assertTrue(
+            "startFromStoreInner guards before resume",
+            sfi.indexOf("existing.noPagePending") in 0 until sfi.indexOf("listen.resume("),
+        )
+    }
+
+    @Test
+    fun theInitAttachRuleAndItsReplacementAreUnchanged() {
+        val h = fn("handleInit")
+        assertTrue(
+            "attach rule unchanged",
+            h.contains("val attach = running != null && idEoa.isNotEmpty() && running.eoa == idEoa && listen.isActive()"),
+        )
+        assertTrue("replacement still installs the new session", h.contains("session = s"))
+    }
+
+    @Test
+    fun theNativeWakeIsAlwaysTheFailClosedWake() {
+        val w = fn("wake")
+        assertTrue("wake uses StartTrigger.WAKE", w.contains("startFromStoreInner(context, reason, StartTrigger.WAKE)"))
+        assertTrue("wake does not go through the reason mapping", !w.contains("startFromStore("))
+    }
+
+    @Test
+    fun theShellEntryMapsReasonsThroughTheWhitelist() {
+        assertTrue(fn("startFromStore").contains("StartTrigger.of(reason)"))
+    }
+
+    @Test
+    fun aStaleSessionIsClearedOnlyUnderTheLockCheck() {
+        val c = fn("clearStaleSession")
+        assertTrue(c.contains("synchronized(lock)"))
+        assertTrue(c.contains("StaleSession.verdict(stillCurrent = session === existing, owns = sessionOwnsWallet(existing))"))
+        assertTrue(c.contains("existing.destroyed = true"))
+    }
+
+    @Test
+    fun aPendingArmReadsOffTheMainThreadAndStartsOnIt() {
+        val a = fn("armIfReady")
+        assertTrue(a.contains("io.execute"))
+        assertTrue(a.contains("readPendingMaterials(ctx, s.eoa)"))
+        assertTrue(a.contains("main.post"))
+        val p = fn("startPendingIfReady")
+        assertTrue("the mark is put back when the start is skipped", p.contains("if (!sessionOwnsWallet(s)) s.noPagePending = true"))
+        assertTrue(p.indexOf("s.noPagePending = false") < p.indexOf("startListen(ctx, s)"))
+    }
+
+    @Test
+    fun theSignerRequestNeverStartsTheListenItself() {
+        assertTrue(!fn("installSignerForPending").contains("startListen("))
+        assertTrue(!fn("provideSignerForPending").contains("startListen("))
+    }
+
+    @Test
+    fun theIdentityAnswerIsOnlyForAnOwnedSession() {
+        assertTrue(module.contains("eoaOf = { currentSession()?.takeIf { sessionOwnsWallet(it) }?.eoa },"))
+    }
+
+    @Test
+    fun theRouteRefreshSitesReArmAPendingSession() {
+        val afterKpgp = Regex("refreshSessionRouteAfterVerifiedRegistration\\(ctxIn, eoa\\)[\\s\\S]{0,240}kickPendingSession\\(ctxIn, eoa\\)")
+        val afterSubmit = Regex("refreshSessionRouteAfterVerifiedRegistration\\(ctx, eoa\\)[\\s\\S]{0,240}kickPendingSession\\(ctx, eoa\\)")
+        assertTrue("kpgp site", afterKpgp.containsMatchIn(module))
+        assertTrue("submit site", afterSubmit.containsMatchIn(module))
+    }
+
+    @Test
+    fun theRosterCallbackIsWiredAfterTheStoreSucceeds() {
+        assertTrue(module.contains("BeamioGuardianNodeWatch.onRosterStored = { c -> kickPendingForRoster(c) }"))
+        assertTrue(
+            "callback after storeChainRoster success",
+            Regex("storeChainRoster\\(ctx, nodes, mailbox\\)\\) return fail\\(\"store\"\\)\\n\\s*onRosterStored\\?\\.invoke\\(ctx\\)")
+                .containsMatchIn(guardianWatch),
+        )
+    }
+
+    @Test
+    fun theVoiceStateIsClearedBeforeTheLockAsOnAnAccountSwitch() {
+        val c = fn("clearStaleSession")
+        assertTrue(c.indexOf("VoiceEphemeral.clearAll()") < c.indexOf("synchronized(lock)"))
+        assertEquals(1, Regex("VoiceEphemeral\\.clearAll\\(\\)").findAll(c).count())
+    }
+}
