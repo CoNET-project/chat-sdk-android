@@ -7,7 +7,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -165,11 +164,10 @@ class HistoryWaitCoreTest {
         assertTrue(load.calls.isEmpty())
     }
 
-    @Ignore("G6 known residual (协调席 2026-12-05): a read in flight when a prepare fails is served again and parks STORE with nothing left to end it; see r6 section 14")
     @Test
     fun aLateReadAfterAFailedPrepareIsNotParkedOnStoreWithoutAnEnder() {
-        // G6, expectation: after onPrepared(owner, false), the in-flight read completes and the request is served again; it must not park STORE with no
-        // ender. The current code does park STORE, so this case is ignored and recorded as a known residual (not a pass).
+        // G6 (⑫): after onPrepared(owner, false), the in-flight read completes and the request is served again; it must not park STORE with no ender.
+        // Red on ⑪ (the case was @Ignore'd there): the re-served read parked STORE. Green on ⑫: the owner's failed prepare ends it with its kind code.
         val h = Harness()
         val owner = Owner("a")
         val store = FakeStore().apply { ready = true; holdReads = true }
@@ -182,6 +180,69 @@ class HistoryWaitCoreTest {
         store.held!!.invoke(BeamioConetChatHistoryStore.ReadOutcome.NotReady)
         assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
         assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aNewReadAfterAFailedPrepareIsEndedWithItsKindCodeAndIsNotParkedOnStore() {
+        // G6 (⑫): the prepare of this owner failed, so no prepare result is left to end a STORE wait. A new read of that owner gets its kind code.
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        h.core.onPrepared(owner, false)
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aNewLoadAfterAFailedPrepareIsEndedWithItsKindCodeAndIsNotParkedOnStore() {
+        // G6 (⑫): the same rule for the load step; its kind code is history_load_incomplete.
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        h.core.onPrepared(owner, false)
+        val reply = Reply()
+        h.load(reply, HistoryParkRegistry.Wait.SESSION)
+        assertEquals(listOf(Triple(false, null, "history_load_incomplete")), reply.calls)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aSuccessfulPrepareClearsTheFailedStateSoAReadParksOnStoreAgain() {
+        // G6 (⑫) guard, passes on ⑪ too: after a later successful prepare the failed state is cleared, so a read with a store that is still not ready
+        // parks STORE and is not answered. A clearing that was missing would answer it here.
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        h.core.onPrepared(owner, false)
+        h.core.onPrepared(owner, true)
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        assertTrue(reply.calls.isEmpty())
+        assertEquals(1, h.core.registry.size())
+    }
+
+    @Test
+    fun aFailedPrepareOfAnOwnerDoesNotEndTheReadOfTheNewOwner() {
+        // G6 (⑫) guard, passes on ⑪ too: the failed state belongs to one owner identity. After that owner is replaced, a read of the new owner with a store
+        // that is not ready still parks STORE.
+        val h = Harness()
+        val old = Owner("a")
+        old.store = FakeStore()
+        h.current = old
+        h.core.onPrepared(old, false)
+        h.core.onOwnerReplaced(old)
+        val fresh = Owner("b")
+        fresh.store = FakeStore()
+        h.current = fresh
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        assertTrue(reply.calls.isEmpty())
+        assertEquals(1, h.core.registry.size())
     }
 
     @Test

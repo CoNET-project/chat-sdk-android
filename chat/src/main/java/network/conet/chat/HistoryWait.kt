@@ -73,6 +73,13 @@ internal class HistoryWaitCore<O : Any>(
      */
     private var drainSeq = 0L
 
+    /**
+     * Owners whose store prepare failed (⑫, G6). Such an owner gets no further prepare result, so a request that finds its store not ready is ended with its
+     * kind code instead of parking on STORE. Identity, as the waits compare owners. Cleared when the owner is replaced or torn down, and when a later prepare
+     * of the owner succeeds.
+     */
+    private val failedOwners: MutableSet<O> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<O, Boolean>())
+
     private fun isCurrent(owner: O): Boolean = HistoryRequestOwnership.isCurrent(owner, currentOwner(), isDestroyed(owner))
 
     private fun park(e: HistoryParkRegistry.Entry<O>, wait: HistoryParkRegistry.Wait) {
@@ -85,6 +92,15 @@ internal class HistoryWaitCore<O : Any>(
      * passes SESSION, so the old LOCKED branch was never reached.
      */
     private fun unreadyWait(): HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.STORE
+
+    /**
+     * A request whose store is not ready (⑫, G6). When the prepare of its owner failed, no prepare result is left to end a STORE wait, so the request is ended
+     * now with its kind code. Otherwise it parks STORE and waits for the prepare.
+     */
+    private fun waitForPrepareOrEnd(e: HistoryParkRegistry.Entry<O>, owner: O) {
+        if (owner in failedOwners) return e.answer(false, null, e.kind.failCode)
+        park(e, unreadyWait())
+    }
 
     /** The store a read may use: the page store when ready, else the prewarm store when ready. */
     private fun readable(owner: O): HistoryStorePort? =
@@ -115,13 +131,15 @@ internal class HistoryWaitCore<O : Any>(
     private fun parkNotReady(e: HistoryParkRegistry.Entry<O>, store: HistoryStorePort, seqAtStart: Long) {
         // G1: the re-serve runs through serveItem, as a drain does: a throw answers it with its kind code and does not escape the store callback.
         if (drainSeq != seqAtStart) return registry.serveItem(e)
-        park(e, if (store.isReady()) HistoryParkRegistry.Wait.LOCKED else unreadyWait())
+        if (store.isReady()) return park(e, HistoryParkRegistry.Wait.LOCKED)
+        val owner = e.owner ?: return park(e, unreadyWait())
+        waitForPrepareOrEnd(e, owner)
     }
 
     fun serveRead(e: HistoryParkRegistry.Entry<O>, options: JSONObject?, hint: HistoryParkRegistry.Wait) {
         val owner = e.owner ?: return park(e, hint)
         if (!isCurrent(owner)) return e.answer(false, null, OWNER_CHANGED)
-        val store = readable(owner) ?: return park(e, unreadyWait())
+        val store = readable(owner) ?: return waitForPrepareOrEnd(e, owner)
         val seqAtStart = drainSeq
         store.readLocalThenRestore(options) { outcome ->
             post {
@@ -139,7 +157,7 @@ internal class HistoryWaitCore<O : Any>(
     fun serveLoad(e: HistoryParkRegistry.Entry<O>, options: JSONObject?, hint: HistoryParkRegistry.Wait) {
         val owner = e.owner ?: return park(e, hint)
         if (!isCurrent(owner)) return e.answer(false, null, OWNER_CHANGED)
-        val store = storeOf(owner)?.takeIf { it.isReady() } ?: return park(e, unreadyWait())
+        val store = storeOf(owner)?.takeIf { it.isReady() } ?: return waitForPrepareOrEnd(e, owner)
         val seqAtStart = drainSeq
         store.load(
             options,
@@ -169,8 +187,8 @@ internal class HistoryWaitCore<O : Any>(
     fun servePage(e: HistoryParkRegistry.Entry<O>, hint: HistoryParkRegistry.Wait, read: (HistoryStorePort) -> LocalPage?) {
         val owner = e.owner ?: return park(e, hint)
         if (!isCurrent(owner)) return e.answer(false, null, OWNER_CHANGED)
-        val store = storeOf(owner) ?: return park(e, unreadyWait())
-        val page = read(store) ?: return park(e, unreadyWait())
+        val store = storeOf(owner) ?: return waitForPrepareOrEnd(e, owner)
+        val page = read(store) ?: return waitForPrepareOrEnd(e, owner)
         when {
             // A cursor that does not decode is a malformed request, not a lock (F5). bad_request is the code of the other parameter checks.
             page.source == LocalSource.LOCKED && page.error == CURSOR_INVALID -> e.answer(false, null, BAD_REQUEST)
@@ -210,7 +228,13 @@ internal class HistoryWaitCore<O : Any>(
 
     /** The prepare of [owner]'s store completed. A failure ends that owner's store waits with their error; a locked wait keeps waiting (J72). */
     fun onPrepared(owner: O, ok: Boolean) {
-        if (!ok) registry.failWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })
+        if (ok) {
+            failedOwners.remove(owner)
+        } else {
+            // ⑫ (G6): the failure is kept for this owner until it is replaced or a later prepare succeeds.
+            failedOwners.add(owner)
+            registry.failWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })
+        }
         drain()
     }
 
@@ -245,11 +269,13 @@ internal class HistoryWaitCore<O : Any>(
     /** The session of [old] is replaced. Its waits end with history_owner_changed (the StaleSession clear). */
     fun onOwnerReplaced(old: O) {
         registry.failWhere({ it.owner === old }, { OWNER_CHANGED })
+        failedOwners.remove(old)
     }
 
     /** The identity clear (endPageSession). Every wait ends with history_owner_changed and nothing is left behind (J72 ③). */
     fun onTeardown() {
         registry.failWhere({ true }, { OWNER_CHANGED })
+        failedOwners.clear()
     }
 
     companion object {
