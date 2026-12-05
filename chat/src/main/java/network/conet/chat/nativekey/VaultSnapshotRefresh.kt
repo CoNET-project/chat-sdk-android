@@ -24,6 +24,10 @@ internal object VaultSnapshotRefresh {
     @Volatile private var notBefore = 0L
     @Volatile private var failures = 0
 
+    /** Called after a snapshot is computed without error. The module drains the history waits held for an unknown snapshot (protocol item 4, J71). */
+    @Volatile
+    internal var onSnapshotReady: (() -> Unit)? = null
+
     /** Schedules one computation unless one is pending or the backoff has not passed. Never blocks. */
     fun schedule(app: Context) {
         if (System.currentTimeMillis() < notBefore) {
@@ -52,6 +56,7 @@ internal object VaultSnapshotRefresh {
             failures = 0
             notBefore = 0L
             DiagTiming.log("snapshotRefresh", t0, "ok")
+            onSnapshotReady?.invoke()
             true
         } catch (e: Exception) {
             failures++

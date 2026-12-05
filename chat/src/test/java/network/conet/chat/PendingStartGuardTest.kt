@@ -61,8 +61,8 @@ class PendingStartGuardTest {
     /**
      * The init body is pinned by the SHA-256 of its comment-stripped text. The value equals the 89c76652 body (the B change does not touch init);
      * any later edit to init fails here and must be re-reviewed before the pin moves.
-     * Protocol item 4 (commit 4, J72 Q6): the prepare completion in handleInit now ends the store waits with their error when prepare is false. That hunk
-     * is the only change to init, and the pin moved to 08e6ba5d for the PM's review of exactly that hunk.
+     * Protocol item 4 (commit 4, J72 ③): the pin moved from 75f7d8b7 to 08e6ba5d for one line in handleInit, the adoptOwner and drain hook after the
+     * session is set. The prepare completion hook of finishInit is a separate change outside this pinned body; it is not pinned.
      */
     @Test
     fun theInitBodyIsPinnedBySha256() {

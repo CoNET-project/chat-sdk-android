@@ -210,30 +210,40 @@ class HistoryWarmWiringTest {
         assertTrue(prepare.contains("completion(false)"))
     }
     @Test
-    fun historyReadsAndLoadsWaitInTheRegistryAndTheRemovedCodesAreGone() {
-        // J71 and J72: a not-ready read or load waits in the module registry and an event retries it. No timer and no not-ready answer.
-        assertTrue(module.contains("private val historyParking = HistoryParkRegistry<Session>()"))
+    fun historyReadsAndLoadsWaitInTheCoreAndTheRemovedShapesAreGone() {
+        // J71, J72, F1, F2, F5: a history request waits in the wait core, and an event ends or retries it. No timer, no not-ready answer.
+        assertTrue(module.contains("private val historyCore = HistoryWaitCore<Session>("))
+        assertTrue(module.contains("private val historyParking: HistoryParkRegistry<Session> get() = historyCore.registry"))
         assertTrue(module.contains("private val HISTORY_WAIT_COMMANDS: Set<String> = setOf(\"historyRead\", \"historyLoad\", \"historyLoadOlder\", \"historyOpenConversation\")"))
-        assertTrue(module.contains("if (answer == NoKeyGate.StorageAnswer.HISTORY_SOURCE_NOT_READY && type in HISTORY_WAIT_COMMANDS)"))
-        assertTrue(fn("handleHistoryLoad").contains("startHistory("))
-        assertTrue(fn("handleHistoryRead").contains("startHistory("))
-        assertTrue(fn("serveHistoryRead").contains("readLocalThenRestore("))
-        assertTrue(fn("serveHistoryRead").contains("parkHistory(e,"))
-        assertTrue(fn("serveHistoryLoad").contains("parkHistory(e,"))
-        assertTrue(fn("serveHistoryLoad").contains("\"history_load_incomplete\""))
-        assertTrue(fn("serveHistoryRead").contains("\"history_read_failed\""))
-        assertTrue(fn("servePage").contains("\"history_read_failed\""))
-        assertTrue(fn("serveHistoryRead").contains("\"history_owner_changed\""))
+        assertTrue(module.contains("routeHistoryWait(type, body, if (snap == null) HistoryParkRegistry.Wait.SESSION else HistoryParkRegistry.Wait.LOCKED)"))
+        assertTrue("G0 while the adoption is in flight waits", module.contains("routeHistoryWait(type, body, HistoryParkRegistry.Wait.SESSION)"))
+        assertTrue(
+            "G1 waits, and a v3 store is locked",
+            module.contains("routeHistoryWait(type, body, if (storeView is StoreAccountView.View.V3) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.SESSION)"),
+        )
+        assertTrue(fn("handleHistoryLoad").contains("historyCore.start("))
+        assertTrue(fn("handleHistoryRead").contains("historyCore.start("))
+        assertTrue(fn("handleHistoryOpen").contains("historyCore.servePage("))
+        assertTrue(fn("handleHistoryLoadOlder").contains("historyCore.servePage("))
         assertTrue(module.contains("main.post { historyParking.adoptOwner(s); drainParkedHistory() }"))
-        assertTrue(module.contains("if (!ok) historyParking.failWhere({ it.owner === s && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })"))
-        assertTrue(module.contains("historyParking.failWhere({ it.owner == null }, { it.kind.failCode })"))
-        assertTrue(module.contains("historyParking.failWhere({ it.owner === existing }, { \"history_owner_changed\" })"))
-        assertTrue(module.contains("historyParking.failWhere({ true }, { \"history_owner_changed\" })"))
-        assertTrue(fn("finishUnlock").contains("historyParking.failWhere({ it.wait == HistoryParkRegistry.Wait.LOCKED }, { it.kind.failCode })"))
+        assertTrue(module.contains("main.post { historyCore.onPrepared(s, ok) }"))
+        assertTrue(module.contains("main.post { historyCore.onStartFromStoreFailed() }"))
+        assertTrue(module.contains("main.post { historyCore.onOwnerReplaced(existing) }"))
+        assertTrue(module.contains("historyCore.onTeardown()"))
+        assertTrue(fn("finishUnlock").contains("main.post { historyCore.onUnlockFailed() }"))
+        assertTrue(module.contains("NativeSessionState.onReadyChanged = { MainPoster.post { drainParkedHistory() } }"))
+        assertTrue(module.contains("NativeWallet.onLegacyAdoptionFinished = { MainPoster.post { drainParkedHistory() } }"))
+        assertTrue(module.contains("VaultSnapshotRefresh.onSnapshotReady = { MainPoster.post { drainParkedHistory() } }"))
+        // J74: both pwaWalletSync write paths make a committed write an unlock event for the locked waits
+        assertTrue("a committed plaintext sync drains the waits", fn("pwaWalletSyncCommand").contains("if (storeCommitted) MainPoster.post { historyCore.onWalletCommitted() }"))
+        assertTrue("a committed cipher sync drains the waits", fn("pwaWalletSyncCipher").contains("MainPoster.post { historyCore.onWalletCommitted() }"))
         assertTrue(fn("kickWarm").contains("warm.prepare { main.post { drainParkedHistory() } }"))
         assertTrue(fn("onWarmDone").contains("main.post { drainParkedHistory() }"))
-        for (gone in listOf("waitHistory", "expireHistory", "claimHistory", "class ParkedHistory", "ParkedHistory)", "ParkedHistory?", "HistoryPark.", "WAIT_MS", "postDelayed(t", "history_read_unavailable", "lockedPage")) {
-            assertFalse("$gone is removed by J71 and J72", module.contains(gone))
+        for (gone in listOf(
+            "waitHistory", "expireHistory", "claimHistory", "class ParkedHistory", "ParkedHistory)", "ParkedHistory?", "HistoryPark.",
+            "WAIT_MS", "postDelayed(t", "history_read_unavailable", "lockedPage", "startHistory(", "serveHistoryRead", "serveHistoryLoad", "parkHistory(",
+        )) {
+            assertFalse("$gone is removed by J71, J72 and the F-round", module.contains(gone))
         }
     }
 }

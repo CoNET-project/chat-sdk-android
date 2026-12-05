@@ -24,7 +24,16 @@ object NativeSessionState {
     /** `true` when the native session is unlocked for [account] (case-insensitive). */
     fun isReadyFor(account: String): Boolean = readyEoa?.let { it == account.lowercase() } == true
 
+    /** Called after the session is marked ready, on every unlock path. The module drains the history waits from it (protocol item 4, F2). */
+    @Volatile
+    internal var onReadyChanged: (() -> Unit)? = null
+
     internal fun markReady(eoa: String) {
+        setReady(eoa)
+        onReadyChanged?.invoke()
+    }
+
+    private fun setReady(eoa: String) {
         val next = eoa.lowercase()
         if (readyEoa != null && readyEoa != next) SessionKeyHolder.clear()
         readyEoa = next
@@ -35,8 +44,10 @@ object NativeSessionState {
      * and only then is the key of [eoa] held. The order is fixed here, so the new account's key is never cleared by its own ready mark.
      */
     internal fun unlockWith(eoa: String, privateKey: ByteArray) {
-        markReady(eoa)
+        setReady(eoa)
         SessionKeyHolder.put(eoa, privateKey)
+        // After the key is held: a waiting read runs only once the key of this account is in place.
+        onReadyChanged?.invoke()
     }
 
     internal fun reset() {

@@ -254,6 +254,10 @@ object BeamioConetChatModule {
         }
         // A stored roster that was just refreshed may complete a pending no-page session (r2 R2-14, P5).
         BeamioGuardianNodeWatch.onRosterStored = { c -> kickPendingForRoster(c) }
+        // J71, F2 (protocol item 4, commit 6): an unlock, a legacy adoption that finishes and a computed snapshot each drain the waiting history requests.
+        network.conet.chat.nativekey.NativeSessionState.onReadyChanged = { MainPoster.post { drainParkedHistory() } }
+        network.conet.chat.nativekey.NativeWallet.onLegacyAdoptionFinished = { MainPoster.post { drainParkedHistory() } }
+        network.conet.chat.nativekey.VaultSnapshotRefresh.onSnapshotReady = { MainPoster.post { drainParkedHistory() } }
     }
     private val voiceSessions = HashSet<String>()
     private val seenArmor = network.conet.chat.nativekey.SeenArmor()
@@ -360,7 +364,13 @@ object BeamioConetChatModule {
                 // answer was already decided for it. Nothing is written by this path.
                 Log.w(TAG, "command $type failed: ${e.javaClass.simpleName}")
                 if (CommandAnswerGuard.firstAnswer(answered, reqId)) {
-                    ack(reqId, false, error = NoKeyGate.NOT_READY)
+                    // J71 (protocol item 4, commit 6): a history command never answers not_ready, not even for an escaped exception.
+                    val failCode = when (type) {
+                        "historyLoad" -> HistoryParkRegistry.Kind.LOAD.failCode
+                        in HISTORY_WAIT_COMMANDS -> HistoryParkRegistry.Kind.PAGE.failCode
+                        else -> NoKeyGate.NOT_READY
+                    }
+                    ack(reqId, false, error = failCode)
                 }
             }) { handleCommandInner(context, body, emit) }
         } finally {
@@ -557,7 +567,7 @@ object BeamioConetChatModule {
             NoKeyGate.storageAnswer(type, snap)?.let { answer ->
                 // J71 and J72: a history read waits for its end condition; historyListConversations keeps its answer (PM Q5).
                 if (answer == NoKeyGate.StorageAnswer.HISTORY_SOURCE_NOT_READY && type in HISTORY_WAIT_COMMANDS) {
-                    routeHistoryWait(type, body)
+                    routeHistoryWait(type, body, if (snap == null) HistoryParkRegistry.Wait.SESSION else HistoryParkRegistry.Wait.LOCKED)
                     return
                 }
                 answerStorageUnknown(reqId, answer)
@@ -675,6 +685,11 @@ object BeamioConetChatModule {
                     // (would strand the page while Keystore work runs on startupExecutor).
                     if (!NativeWallet.isLegacyWalletAdoptionSettled() || NativeWallet.isLegacyWalletAdoptionInFlight()) {
                         scheduleSnapshotRefresh(context)
+                        // J71 (protocol item 4, commit 6): a history command waits for the adoption to settle, which drains it; never not_ready.
+                        if (type in HISTORY_WAIT_COMMANDS) {
+                            routeHistoryWait(type, body, HistoryParkRegistry.Wait.SESSION)
+                            return
+                        }
                         ack(reqId, false, error = NoKeyGate.NOT_READY)
                         return
                     }
@@ -682,6 +697,11 @@ object BeamioConetChatModule {
                     return
                 }
                 NoKeyGate.NOT_READY -> {
+                    // J71 (protocol item 4, commit 6): a history command waits, never not_ready. A v3 account needing the passcode is locked (F2).
+                    if (type in HISTORY_WAIT_COMMANDS) {
+                        routeHistoryWait(type, body, if (storeView is StoreAccountView.View.V3) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.SESSION)
+                        return
+                    }
                     // A v3 account that is not unlocked exists and needs the passcode; a store that cannot be read is unknown. Neither is no_key.
                     when (storeView) {
                         is StoreAccountView.View.V3 -> notReadyAck(reqId, NoKeyGate.NOT_READY_PASSCODE_REQUIRED)
@@ -1192,10 +1212,7 @@ object BeamioConetChatModule {
             // Enqueue independent wallet-signature history preparation before the init ack exposes
             // the session, so an immediate /chat historyRead queues behind it rather than failing.
             history.prepare { ok ->
-                main.post {
-                    if (!ok) historyParking.failWhere({ it.owner === s && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })
-                    drainParkedHistory()
-                }
+                main.post { historyCore.onPrepared(s, ok) }
             }
             // Listen first: it must not wait on the (sign-dependent) history key derivation.
             emitEvent(InitReadyAnswer.payload(reqId, pgpStoreUnreadable(ctx)))
@@ -1226,7 +1243,7 @@ object BeamioConetChatModule {
         val t0 = network.conet.chat.nativekey.DiagTiming.now()
         try {
             val started = startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
-            if (!started && currentSession() == null) main.post { historyParking.failWhere({ it.owner == null }, { it.kind.failCode }) }
+            if (!started && currentSession() == null) main.post { historyCore.onStartFromStoreFailed() }
             // Protocol item 4: the prewarm is considered once the start has answered; it never changes the result.
             if (started) currentSession()?.let { kickWarmGuarded(context.applicationContext, it) }
             return started
@@ -1496,7 +1513,7 @@ object BeamioConetChatModule {
                 existing.clearReceiptState()
                 existing.history?.destroy()
                 existing.destroyed = true
-                main.post { historyParking.failWhere({ it.owner === existing }, { "history_owner_changed" }) }
+                main.post { historyCore.onOwnerReplaced(existing) }
                 session = null
             }
             verdict
@@ -2288,6 +2305,9 @@ object BeamioConetChatModule {
             }
             // Decision 5: a phrase that derives the account it is stored under prepares that account's session in the SDK.
             if (storeCommitted && key != null && derived == eoa) prepareSession(eoa, key)
+            // J74 (protocol item 4, commit 6): a committed write is an unlock event for the locked history waits, as on iOS. The drain serves them
+            // again; a wait that is still locked parks again.
+            if (storeCommitted) MainPoster.post { historyCore.onWalletCommitted() }
             publishAfterSync(seq, ctx)
             if (!storeCommitted) {
                 return writeFailedAck(reqId, if (commit == MnemonicSetStore.Commit.READBACK_MISMATCH) NativeSyncAck.INTERNAL_STATE else NativeSyncAck.STORAGE_WRITE)
@@ -2463,6 +2483,8 @@ object BeamioConetChatModule {
                     key?.fill(0)
                 }
                 Log.i(TAG, "pwaWalletSync cipher stored decrypted=${out.decrypted}")
+                // J74 (protocol item 4, commit 6): the stored write is an unlock event for the locked history waits (see pwaWalletSyncCommand).
+                MainPoster.post { historyCore.onWalletCommitted() }
                 // Decision 10: after the commit, the existing warm-up runs.
                 network.conet.chat.nativekey.VaultWarmUp.start(ctx, kpgpTriggerFor(ctx))
                 val result = JSONObject().put("code", NativeSyncAck.OK).put("stored", true).put("readback", "match").put("decrypted", out.decrypted)
@@ -3523,7 +3545,7 @@ object BeamioConetChatModule {
             phrase.fill(0)
         }
         if (!ready) {
-            main.post { historyParking.failWhere({ it.wait == HistoryParkRegistry.Wait.LOCKED }, { it.kind.failCode }) }
+            main.post { historyCore.onUnlockFailed() }
             return UnlockAnswer(false, null, NoKeyGate.NOT_READY)
         }
         main.post { drainParkedHistory() }
@@ -3906,151 +3928,60 @@ object BeamioConetChatModule {
     /** Unbounded historyRead calls since start. Phase one (interface spec v0.2 12.2): counted, never refused. */
     private val unboundedHistoryReads = java.util.concurrent.atomic.AtomicInteger(0)
 
-    // ---- J71 and J72: a history request waits for its end condition. No time limit: events end the wait, and an underlying
-    // IO timeout turns into an error. The registry is module scope, so a request with no session is listed too (J72 ③).
+    // ---- J71, J72 and the F-round (protocol item 4, commit 6): a history request waits for its end event and is never answered not ready. The wait
+    // rules are in HistoryWait.kt; this module supplies the session, the stores and the events.
 
-    private val historyParking = HistoryParkRegistry<Session>()
+    private val historyCore = HistoryWaitCore<Session>(
+        post = { task -> MainPoster.post { task() } },
+        currentOwner = { currentSession() },
+        isDestroyed = { it.destroyed },
+        storeOf = { s -> s.history?.let { BeamioHistoryStore(it) } },
+        warmOf = { s -> s.warmHistory?.let { BeamioHistoryStore(it) } },
+        emitRows = { peer, entries, isTail -> emitHistoryBuffer(peer, entries, isTail) },
+        renderPage = { page -> pageJson(page) },
+    )
 
-    /** Commands whose not-ready storage answer becomes a wait (J71 ②). historyListConversations keeps its answer (PM Q5). */
+    /** The waiting requests of the wait core. The init body names it (pinned by SHA-256): keep the name. */
+    private val historyParking: HistoryParkRegistry<Session> get() = historyCore.registry
+
+    /** Commands whose not-ready answer becomes a wait (J71 ②). historyListConversations keeps its answer (PM Q5). */
     private val HISTORY_WAIT_COMMANDS: Set<String> = setOf("historyRead", "historyLoad", "historyLoadOlder", "historyOpenConversation")
 
-    private fun drainParkedHistory() = historyParking.drain()
+    private fun drainParkedHistory() = historyCore.drain()
 
-    private fun parkHistory(e: HistoryParkRegistry.Entry<Session>, wait: HistoryParkRegistry.Wait) {
-        e.wait = wait
-        historyParking.park(e)
-    }
-
-    /** A new history request is served at once. Each step that is not ready parks it; no step answers "not ready". */
-    private fun startHistory(reqId: Any?, kind: HistoryParkRegistry.Kind, serve: (HistoryParkRegistry.Entry<Session>) -> Unit) {
-        val e = HistoryParkRegistry.Entry<Session>(
-            reqId = reqId,
-            kind = kind,
-            wait = HistoryParkRegistry.Wait.SESSION,
-            owner = currentSession(),
-            serve = serve,
-            reply = { ok, result, error -> ack(reqId, ok, result = result, error = error) },
+    private fun emitHistoryBuffer(peer: String, entries: List<BeamioConetChatHistoryStore.Entry>, isTail: Boolean) {
+        emitEvent(
+            JSONObject().put("type", "event:historyBuffer").put(
+                "payload",
+                JSONObject()
+                    .put("peer", peer)
+                    .put("entries", JSONArray().also { arr -> entries.forEach { arr.put(it.toJson()) } })
+                    .put("isTail", isTail),
+            ),
         )
-        serve(e)
     }
 
-    /** A history command that arrived while the storage is locked or unknown (J71 ②) waits; it is not answered with not_ready. */
-    private fun routeHistoryWait(type: String, body: JSONObject) {
+    private fun historyReply(reqId: Any): (Boolean, Any?, String?) -> Unit = { ok, result, error ->
+        ack(reqId, ok, result = result, error = error)
+    }
+
+    /** Routes a history command that found no session, or a locked or unprepared store. [hint] is the wait: SESSION or LOCKED. */
+    private fun routeHistoryWait(type: String, body: JSONObject, hint: HistoryParkRegistry.Wait) {
         when (type) {
-            "historyRead" -> handleHistoryRead(body)
-            "historyLoad" -> handleHistoryLoad(body)
-            "historyLoadOlder" -> handleHistoryLoadOlder(body)
-            "historyOpenConversation" -> handleHistoryOpen(body)
+            "historyRead" -> handleHistoryRead(body, hint)
+            "historyLoad" -> handleHistoryLoad(body, hint)
+            "historyLoadOlder" -> handleHistoryLoadOlder(body, hint)
+            "historyOpenConversation" -> handleHistoryOpen(body, hint)
         }
     }
 
-    private fun serveHistoryRead(e: HistoryParkRegistry.Entry<Session>, options: JSONObject?) {
-        val owner = e.owner ?: run {
-            parkHistory(e, HistoryParkRegistry.Wait.SESSION)
-            return
-        }
-        if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
-            e.answer(false, null, "history_owner_changed")
-            return
-        }
-        val page = owner.history
-        val store = if (page?.isReady() == true) page else owner.warmHistory?.takeIf { it.isReady() }
-        if (store == null) {
-            parkHistory(e, HistoryParkRegistry.Wait.STORE)
-            return
-        }
-        store.readLocalThenRestore(options) { outcome ->
-            if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
-                e.answer(false, null, "history_owner_changed")
-                return@readLocalThenRestore
-            }
-            when (outcome) {
-                // A prepared store that answers NotReady is locked (the wait ends on unlock); an unprepared one waits for its prepare.
-                BeamioConetChatHistoryStore.ReadOutcome.NotReady ->
-                    parkHistory(e, if (store.isReady()) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.STORE)
-                BeamioConetChatHistoryStore.ReadOutcome.Failed -> e.answer(false, null, "history_read_failed")
-                is BeamioConetChatHistoryStore.ReadOutcome.Available -> e.answer(
-                    true,
-                    JSONArray().also { arr -> outcome.entries.forEach { arr.put(it.toJson()) } },
-                    null,
-                )
-            }
-        }
-    }
-
-    private fun serveHistoryLoad(e: HistoryParkRegistry.Entry<Session>, options: JSONObject?) {
-        val owner = e.owner ?: run {
-            parkHistory(e, HistoryParkRegistry.Wait.SESSION)
-            return
-        }
-        if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
-            e.answer(false, null, "history_owner_changed")
-            return
-        }
-        val hist = owner.history
-        if (hist == null || !hist.isReady()) {
-            parkHistory(e, HistoryParkRegistry.Wait.STORE)
-            return
-        }
-        hist.load(
-            options,
-            emitBuffer = { peer, entries, isTail ->
-                // A late read from a replaced session must never publish rows into the new account's page.
-                if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) return@load
-                emitEvent(
-                    JSONObject().put("type", "event:historyBuffer").put(
-                        "payload",
-                        JSONObject()
-                            .put("peer", peer)
-                            .put("entries", JSONArray().also { arr -> entries.forEach { arr.put(it.toJson()) } })
-                            .put("isTail", isTail),
-                    ),
-                )
-            },
-            done = { outcome ->
-                if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
-                    e.answer(false, null, "history_owner_changed")
-                    return@load
-                }
-                when (outcome) {
-                    BeamioConetChatHistoryStore.LoadOutcome.NOT_READY ->
-                        parkHistory(e, if (hist.isReady()) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.STORE)
-                    BeamioConetChatHistoryStore.LoadOutcome.FAILED,
-                    BeamioConetChatHistoryStore.LoadOutcome.INCOMPLETE,
-                    -> e.answer(false, null, "history_load_incomplete")
-                    // J71: a completed load is ok:true with a null result; the rows arrive as historyBuffer events.
-                    BeamioConetChatHistoryStore.LoadOutcome.ACCEPTED -> e.answer(true, JSONObject.NULL, null)
-                }
-            },
-        )
-    }
-
-    /** historyLoadOlder and historyOpenConversation: the page from the local store, or a wait while that store is not there. */
-    private fun servePage(e: HistoryParkRegistry.Entry<Session>, read: (LocalChatStore) -> LocalPage?) {
-        val owner = e.owner ?: run {
-            parkHistory(e, HistoryParkRegistry.Wait.SESSION)
-            return
-        }
-        if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
-            e.answer(false, null, "history_owner_changed")
-            return
-        }
-        val hist = owner.history
-        val store = hist?.localStore()
-        if (store == null) {
-            parkHistory(e, if (hist?.isReady() == true) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.STORE)
-            return
-        }
-        val page = read(store)
-        if (page == null) e.answer(false, null, "history_read_failed") else e.answer(true, pageJson(page), null)
-    }
-
-    private fun handleHistoryLoad(body: JSONObject) {
+    private fun handleHistoryLoad(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
+        val reqId = echoId(body)
         val options = body.optJSONObject("options")
-        startHistory(echoId(body), HistoryParkRegistry.Kind.LOAD) { e -> serveHistoryLoad(e, options) }
+        historyCore.start(reqId, HistoryParkRegistry.Kind.LOAD, hint, historyReply(reqId)) { e -> historyCore.serveLoad(e, options, hint) }
     }
 
-    private fun handleHistoryRead(body: JSONObject) {
+    private fun handleHistoryRead(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
         val reqId = echoId(body)
         val options = body.optJSONObject("options")
         if (options == null || !options.has("limit")) {
@@ -4059,7 +3990,7 @@ object BeamioConetChatModule {
             val caller = options?.optString("caller").orEmpty().ifEmpty { "unknown" }
             Log.i(TAG, "historyRead.unbounded caller=$caller count=$n")
         }
-        startHistory(reqId, HistoryParkRegistry.Kind.READ) { e -> serveHistoryRead(e, options) }
+        historyCore.start(reqId, HistoryParkRegistry.Kind.READ, hint, historyReply(reqId)) { e -> historyCore.serveRead(e, options, hint) }
     }
 
     private fun handleHistoryAppend(body: JSONObject) {
@@ -4179,27 +4110,31 @@ object BeamioConetChatModule {
         emitEvent(NativeHistoryDelete.ack(type, body, refusal, currentSession()?.history?.localStore()))
     }
 
-    private fun handleHistoryOpen(body: JSONObject) {
+    private fun handleHistoryOpen(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
         val reqId = echoId(body)
         val convKey = body.optString("convKey", "").lowercase()
         val vp = viewportOf(body.optJSONObject("viewport"))
         if (convKey.isEmpty() || vp == null) {
-            ack(reqId, false, error = "bad_request")
+            ack(reqId, false, error = HistoryWaitCore.BAD_REQUEST)
             return
         }
-        startHistory(reqId, HistoryParkRegistry.Kind.PAGE) { e -> servePage(e) { store -> store.openConversation(convKey, vp) } }
+        historyCore.start(reqId, HistoryParkRegistry.Kind.PAGE, hint, historyReply(reqId)) { e ->
+            historyCore.servePage(e, hint) { store -> store.openPage(convKey, vp) }
+        }
     }
 
-    private fun handleHistoryLoadOlder(body: JSONObject) {
+    private fun handleHistoryLoadOlder(body: JSONObject, hint: HistoryParkRegistry.Wait = HistoryParkRegistry.Wait.SESSION) {
         val reqId = echoId(body)
         val convKey = body.optString("convKey", "").lowercase()
         val cursor = body.optString("cursor", "")
         val vp = viewportOf(body.optJSONObject("viewport"))
         if (convKey.isEmpty() || cursor.isEmpty() || vp == null) {
-            ack(reqId, false, error = "bad_request")
+            ack(reqId, false, error = HistoryWaitCore.BAD_REQUEST)
             return
         }
-        startHistory(reqId, HistoryParkRegistry.Kind.PAGE) { e -> servePage(e) { store -> store.loadOlder(convKey, cursor, vp) } }
+        historyCore.start(reqId, HistoryParkRegistry.Kind.PAGE, hint, historyReply(reqId)) { e ->
+            historyCore.servePage(e, hint) { store -> store.olderPage(convKey, cursor, vp) }
+        }
     }
 
     private fun handleHistoryReportLayout(body: JSONObject) {
@@ -4569,7 +4504,7 @@ object BeamioConetChatModule {
             session = null
             voiceSessions.clear()
         }
-        historyParking.failWhere({ true }, { "history_owner_changed" })
+        historyCore.onTeardown()
     }
 
     /** Last listen status was `listening` (connected). */

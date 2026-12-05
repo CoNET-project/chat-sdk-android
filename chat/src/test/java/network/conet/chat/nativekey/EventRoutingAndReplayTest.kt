@@ -192,7 +192,8 @@ class EventRoutingAndReplayTest {
         // the failure answer is inside that call, not in a catch around it (the registration would be gone by then)
         val frame = module.substringAfter("fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {").substringBefore("private fun handleCommandInner(")
         assertFalse("no catch outside the router's scope", frame.contains("catch (e: Exception)"))
-        assertTrue(frame.indexOf("router.commandGuarded(") < frame.indexOf("ack(reqId, false, error = NoKeyGate.NOT_READY)"))
+        // F1 (protocol item 4, commit 6): the failure answer is `failCode`, which is not_ready only for the commands that keep it
+        assertTrue(frame.indexOf("router.commandGuarded(") < frame.indexOf("ack(reqId, false, error = failCode)"))
         assertFalse("no assignment of the emit inside a command", Regex("""\bemitFn = emit\b""").containsMatchIn(module))
         val emit = module.substringAfter("private fun emitEvent(payload: JSONObject) {").substringBefore("/** The reqId as the page sent it")
         assertTrue(emit.contains("val replySink = router.replyFor(payload)"))

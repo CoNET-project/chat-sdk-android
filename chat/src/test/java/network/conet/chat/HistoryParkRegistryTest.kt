@@ -172,4 +172,38 @@ class HistoryParkRegistryTest {
         assertEquals("a request ended by failWhere is not served by drain", 0, served)
         assertEquals(listOf(Triple(false, null, "history_load_incomplete")), rec.answers)
     }
+
+    @Test
+    fun aConcurrentParkDrainAndEndAnswersEveryRequestExactlyOnce() {
+        val reg = HistoryParkRegistry<Owner>()
+        val a = Owner("a")
+        val n = 300
+        val answers = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+        val entries = (0 until n).map { i ->
+            HistoryParkRegistry.Entry<Owner>(
+                reqId = i,
+                kind = HistoryParkRegistry.Kind.READ,
+                wait = HistoryParkRegistry.Wait.STORE,
+                owner = a,
+                serve = { x -> reg.park(x) },
+                reply = { _, _, _ -> answers.merge(i, 1, Int::plus) },
+            )
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val tasks = ArrayList<java.util.concurrent.Future<*>>()
+        for (e in entries) tasks.add(pool.submit(Runnable { start.await(); reg.park(e) }))
+        for (t in 0 until 4) tasks.add(pool.submit(Runnable { start.await(); repeat(50) { reg.drain() } }))
+        tasks.add(pool.submit(Runnable {
+            start.await()
+            repeat(20) { reg.failWhere({ it.owner === a && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode }) }
+        }))
+        start.countDown()
+        tasks.forEach { it.get(30, java.util.concurrent.TimeUnit.SECONDS) }
+        pool.shutdown()
+        reg.failWhere({ true }, { "history_owner_changed" })
+        assertEquals("every request got exactly one answer", n, answers.size)
+        assertTrue(answers.values.all { it == 1 })
+        assertEquals(0, reg.size())
+    }
 }

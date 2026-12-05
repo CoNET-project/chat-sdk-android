@@ -1,0 +1,306 @@
+package network.conet.chat
+
+import network.conet.chat.localread.LocalPage
+import network.conet.chat.localread.LocalSource
+import network.conet.chat.localread.LocalViewport
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The J71, J72 and F-round wait rules, driven through the real seam of [HistoryWaitCore]: the same functions the module calls, with a fake store and a
+ * fake session. A request is registered, an event arrives, and the request is answered once (protocol item 4, commit 6).
+ */
+class HistoryWaitCoreTest {
+    private class Owner(val name: String) {
+        var destroyed = false
+        var store: HistoryStorePort? = null
+        var warm: HistoryStorePort? = null
+    }
+
+    /** A store whose read can be held, so a test decides when the read completes. */
+    private class FakeStore : HistoryStorePort {
+        var ready = false
+        var read: BeamioConetChatHistoryStore.ReadOutcome = BeamioConetChatHistoryStore.ReadOutcome.NotReady
+        var holdReads = false
+        var held: ((BeamioConetChatHistoryStore.ReadOutcome) -> Unit)? = null
+        var load: BeamioConetChatHistoryStore.LoadOutcome = BeamioConetChatHistoryStore.LoadOutcome.ACCEPTED
+        var open: LocalPage? = null
+        var older: LocalPage? = null
+
+        override fun isReady(): Boolean = ready
+
+        override fun readLocalThenRestore(options: JSONObject?, completion: (BeamioConetChatHistoryStore.ReadOutcome) -> Unit) {
+            if (holdReads) held = completion else completion(read)
+        }
+
+        override fun load(
+            options: JSONObject?,
+            emitBuffer: (peer: String, entries: List<BeamioConetChatHistoryStore.Entry>, isTail: Boolean) -> Unit,
+            done: (BeamioConetChatHistoryStore.LoadOutcome) -> Unit,
+        ) {
+            emitBuffer("peer", emptyList(), true)
+            done(load)
+        }
+
+        override fun openPage(convKey: String, vp: LocalViewport): LocalPage? = open
+
+        override fun olderPage(convKey: String, cursor: String, vp: LocalViewport): LocalPage? = older
+    }
+
+    private class Reply {
+        val calls = ArrayList<Triple<Boolean, Any?, String?>>()
+        fun take(ok: Boolean, result: Any?, error: String?) {
+            calls.add(Triple(ok, result, error))
+        }
+    }
+
+    private class Harness {
+        var current: Owner? = null
+        val rows = ArrayList<String>()
+        val core = HistoryWaitCore<Owner>(
+            post = { task -> task() },
+            currentOwner = { current },
+            isDestroyed = { it.destroyed },
+            storeOf = { it.store },
+            warmOf = { it.warm },
+            emitRows = { peer, entries, _ -> rows.add("$peer:${entries.size}") },
+            renderPage = { page -> "page:${page.items.size}" },
+        )
+
+        fun read(reply: Reply, hint: HistoryParkRegistry.Wait) {
+            core.start("r", HistoryParkRegistry.Kind.READ, hint, reply::take) { e -> core.serveRead(e, null, hint) }
+        }
+
+        fun load(reply: Reply, hint: HistoryParkRegistry.Wait) {
+            core.start("l", HistoryParkRegistry.Kind.LOAD, hint, reply::take) { e -> core.serveLoad(e, null, hint) }
+        }
+    }
+
+    private val viewport = LocalViewport(widthPt = 320.0, heightPt = 640.0, orientation = "portrait", fontScale = 1.0, layoutVersion = 1)
+
+    private fun entry() = BeamioConetChatHistoryStore.Entry(seq = 1, ts = 1L, peer = "p", dir = "in", sendId = "s", body = "b")
+
+    @Test
+    fun aColdStartReadWaitsForTheSessionThenForItsStoreThenAnswersItsRows() {
+        // G1 (no session yet): the request waits for the session, then for the prepare of its store, then it is answered.
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore()
+        owner.store = store
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        assertEquals(1, h.core.registry.size())
+        assertTrue(reply.calls.isEmpty())
+        h.current = owner
+        h.core.adopt(owner)
+        assertEquals("the session exists but the store is not prepared: it waits for the prepare", 1, h.core.registry.size())
+        assertTrue(reply.calls.isEmpty())
+        store.ready = true
+        store.read = BeamioConetChatHistoryStore.ReadOutcome.Available(listOf(entry()))
+        h.core.onPrepared(owner, true)
+        assertEquals(0, h.core.registry.size())
+        assertEquals(1, reply.calls.size)
+        assertTrue(reply.calls[0].first)
+        assertEquals(1, (reply.calls[0].second as JSONArray).length())
+    }
+
+    @Test
+    fun aLockedReadWaitsForTheUnlockAndAnswersOnceItIsDrained() {
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore().apply { ready = true; read = BeamioConetChatHistoryStore.ReadOutcome.NotReady }
+        owner.store = store
+        h.current = owner
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        assertEquals("a ready store that reports NotReady is locked: the request waits", 1, h.core.registry.size())
+        assertTrue("a locked read is never answered as an empty history", reply.calls.isEmpty())
+        store.read = BeamioConetChatHistoryStore.ReadOutcome.Available(emptyList())
+        h.core.drain()
+        assertEquals(listOf(Triple(true, reply.calls[0].second, null)), reply.calls)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aFailedStartFromStoreEndsOnlyTheSessionWaitsAndNotTheLockedOnes() {
+        val h = Harness()
+        val session = Reply()
+        val locked = Reply()
+        h.read(session, HistoryParkRegistry.Wait.SESSION)
+        h.read(locked, HistoryParkRegistry.Wait.LOCKED)
+        h.core.onStartFromStoreFailed()
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), session.calls)
+        assertTrue("a lock is not an error and does not end with the start failure (J58, J41)", locked.calls.isEmpty())
+        assertEquals(1, h.core.registry.size())
+    }
+
+    @Test
+    fun anExplicitUnlockFailureEndsTheLockedWaitsWithTheirKindCodes() {
+        val h = Harness()
+        val read = Reply()
+        val load = Reply()
+        h.read(read, HistoryParkRegistry.Wait.LOCKED)
+        h.load(load, HistoryParkRegistry.Wait.LOCKED)
+        h.core.onUnlockFailed()
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), read.calls)
+        assertEquals(listOf(Triple(false, null, "history_load_incomplete")), load.calls)
+        assertEquals(0, h.core.registry.size())
+    }
+
+    @Test
+    fun aFailedPrepareEndsOnlyTheStoreWaitsOfItsOwnerWithTheReadCode() {
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        val store = Reply()
+        val locked = Reply()
+        h.read(store, HistoryParkRegistry.Wait.SESSION)
+        h.read(locked, HistoryParkRegistry.Wait.LOCKED)
+        assertEquals(2, h.core.registry.size())
+        h.core.onPrepared(owner, false)
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), store.calls)
+        assertTrue("a locked wait does not end with the prepare failure", locked.calls.isEmpty())
+        assertEquals(1, h.core.registry.size())
+    }
+
+    @Test
+    fun aTeardownEndsEveryWaitWithOwnerChangedAndNothingIsServedAfterwards() {
+        val h = Harness()
+        val owner = Owner("a")
+        owner.store = FakeStore()
+        h.current = owner
+        val first = Reply()
+        val second = Reply()
+        val third = Reply()
+        h.read(first, HistoryParkRegistry.Wait.SESSION)
+        h.read(second, HistoryParkRegistry.Wait.LOCKED)
+        h.load(third, HistoryParkRegistry.Wait.SESSION)
+        h.current = null
+        h.core.onTeardown()
+        for (r in listOf(first, second, third)) assertEquals(listOf(Triple(false, null, "history_owner_changed")), r.calls)
+        assertEquals("teardown leaves nothing behind", 0, h.core.registry.size())
+        h.core.drain()
+        assertEquals(1, first.calls.size)
+        assertEquals(1, second.calls.size)
+        assertEquals(1, third.calls.size)
+    }
+
+    @Test
+    fun aReplacedSessionEndsOnlyItsOwnWaits() {
+        val h = Harness()
+        val a = Owner("a").apply { store = FakeStore() }
+        val b = Owner("b").apply { store = FakeStore() }
+        h.current = a
+        val ra = Reply()
+        h.read(ra, HistoryParkRegistry.Wait.SESSION)
+        h.current = b
+        val rb = Reply()
+        h.read(rb, HistoryParkRegistry.Wait.SESSION)
+        h.core.onOwnerReplaced(a)
+        assertEquals(listOf(Triple(false, null, "history_owner_changed")), ra.calls)
+        assertTrue("the other owner's wait keeps waiting", rb.calls.isEmpty())
+        assertEquals(1, h.core.registry.size())
+    }
+
+    @Test
+    fun aSecondAnswerToTheSameRequestIsDropped() {
+        val h = Harness()
+        val reply = Reply()
+        h.core.start("d", HistoryParkRegistry.Kind.READ, HistoryParkRegistry.Wait.SESSION, reply::take) { e ->
+            e.answer(false, null, "history_read_failed")
+            e.answer(true, JSONArray(), null)
+        }
+        assertEquals(listOf(Triple(false, null, "history_read_failed")), reply.calls)
+    }
+
+    @Test
+    fun aFailedLoadEndsWithTheLoadCodeAndACompletedLoadAnswersNullWithItsRowsAsEvents() {
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore().apply { ready = true; load = BeamioConetChatHistoryStore.LoadOutcome.FAILED }
+        owner.store = store
+        h.current = owner
+        val failed = Reply()
+        h.load(failed, HistoryParkRegistry.Wait.SESSION)
+        assertEquals(listOf(Triple(false, null, "history_load_incomplete")), failed.calls)
+        assertEquals("the rows are events, not the answer", listOf("peer:0"), h.rows)
+        store.load = BeamioConetChatHistoryStore.LoadOutcome.ACCEPTED
+        val ok = Reply()
+        h.load(ok, HistoryParkRegistry.Wait.SESSION)
+        assertEquals(listOf(Triple(true, JSONObject.NULL, null)), ok.calls)
+    }
+
+    @Test
+    fun aPageOfALockedStoreWaitsForItsUnlockAndAMalformedCursorIsBadRequest() {
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore().apply { ready = true }
+        owner.store = store
+        h.current = owner
+        // F5: a locked data key is a successful-shaped page with source locked; it is a wait, not an answer.
+        store.open = LocalPage(emptyList(), null, false, LocalSource.LOCKED, "locked")
+        val page = Reply()
+        h.core.start("p", HistoryParkRegistry.Kind.PAGE, HistoryParkRegistry.Wait.SESSION, page::take) { e ->
+            h.core.servePage(e, HistoryParkRegistry.Wait.SESSION) { it.openPage("c", viewport) }
+        }
+        assertTrue(page.calls.isEmpty())
+        assertEquals(1, h.core.registry.size())
+        store.open = LocalPage(emptyList(), null, false, LocalSource.LOCAL, null)
+        h.core.drain()
+        assertEquals(listOf(Triple(true, "page:0", null)), page.calls)
+        val cursor = Reply()
+        store.older = LocalPage(emptyList(), null, false, LocalSource.LOCKED, "cursor_invalid")
+        h.core.start("q", HistoryParkRegistry.Kind.PAGE, HistoryParkRegistry.Wait.SESSION, cursor::take) { e ->
+            h.core.servePage(e, HistoryParkRegistry.Wait.SESSION) { it.olderPage("c", "bad", viewport) }
+        }
+        assertEquals(listOf(Triple(false, null, "bad_request")), cursor.calls)
+    }
+
+    @Test
+    fun aCommittedWalletWriteRetriesTheLockedWaitsAndAnswersThemOnceTheStoreReads() {
+        // J74: pwaWalletSync accepts unconditionally; a committed write is an unlock event, with no unlock delivered. A wait that is still locked parks
+        // again, and a wait the store can now read is answered once.
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore().apply { ready = true; read = BeamioConetChatHistoryStore.ReadOutcome.NotReady }
+        owner.store = store
+        h.current = owner
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        assertEquals(1, h.core.registry.size())
+        h.core.onWalletCommitted()
+        assertEquals("the store is still locked: the wait parks again and nothing is answered", 1, h.core.registry.size())
+        assertTrue(reply.calls.isEmpty())
+        store.read = BeamioConetChatHistoryStore.ReadOutcome.Available(listOf(entry()))
+        h.core.onWalletCommitted()
+        assertEquals(0, h.core.registry.size())
+        assertEquals(1, reply.calls.size)
+        assertTrue(reply.calls[0].first)
+        h.core.onWalletCommitted()
+        assertEquals("a second write after the answer answers nothing again", 1, reply.calls.size)
+    }
+
+    @Test
+    fun aReadThatCompletesAfterItsOwnerIsReplacedAnswersOwnerChanged() {
+        val h = Harness()
+        val owner = Owner("a")
+        val store = FakeStore().apply {
+            ready = true
+            read = BeamioConetChatHistoryStore.ReadOutcome.Available(emptyList())
+            holdReads = true
+        }
+        owner.store = store
+        h.current = owner
+        val reply = Reply()
+        h.read(reply, HistoryParkRegistry.Wait.SESSION)
+        assertTrue("an in-flight read is not parked", reply.calls.isEmpty())
+        assertEquals(0, h.core.registry.size())
+        h.current = Owner("b")
+        store.held?.invoke(store.read)
+        assertEquals(listOf(Triple(false, null, "history_owner_changed")), reply.calls)
+    }
+}

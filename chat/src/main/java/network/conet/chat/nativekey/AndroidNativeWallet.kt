@@ -413,6 +413,10 @@ object NativeWallet {
     private val legacyPgpGate = MigrationGate(now = { System.currentTimeMillis() })
     private val legacyAdoptionKick = AtomicBoolean(false)
 
+    /** Called when a legacy adoption kick finishes. The module drains the history waits that were held for it (protocol item 4, J71). */
+    @Volatile
+    internal var onLegacyAdoptionFinished: (() -> Unit)? = null
+
     private fun isMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
     /**
@@ -430,6 +434,7 @@ object NativeWallet {
                 if (walletAdopted || pgpAdopted) refreshVaultSnapshotAfterLegacy(app)
             } finally {
                 legacyAdoptionKick.set(false)
+                onLegacyAdoptionFinished?.invoke()
             }
         }
     }
