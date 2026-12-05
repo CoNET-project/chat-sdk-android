@@ -183,15 +183,19 @@ class HistoryWarmWiringTest {
         assertFalse("no direct construction in buildWarmStore", fn("buildWarmStore").contains("BeamioConetChatHistoryStore("))
         val factory = warmSource.substringAfter("fun newStore(").substringBefore("fun replaceStore(")
         assertTrue("the factory sets autoFlush = false", factory.contains("autoFlush = false"))
+        assertTrue("R-3: the factory fixes writesEnabled to false", factory.contains("writesEnabled = false"))
+        assertFalse("R-3: the factory takes no writesEnabled parameter", factory.contains("writesEnabled: Boolean"))
     }
 
     @Test
     fun aRetryReplacesThePreviousPrewarmStoreAndEveryKickIsGuarded() {
         // F-2 and S-2: kickWarm replaces the previous store through HistoryWarm.replaceStore. The four call sites go through kickWarmGuarded,
         // which is the only caller of kickWarm.
-        assertTrue(fn("kickWarm").contains("HistoryWarm.replaceStore(s.warmHistory)"))
+        assertTrue(fn("kickWarm").contains("HistoryWarm.replaceStore(\n                s.warmHistory,"))
+        assertTrue("R-1: a failed build records FAILED and drops the reference", fn("kickWarm").contains("onFailed = { s.warmState = HistoryWarm.State.FAILED; s.warmHistory = null }"))
         assertFalse("the old store is not overwritten without a destroy", fn("kickWarm").contains("buildWarmStore(ctx, s).also"))
-        assertTrue(fn("kickWarmGuarded").contains("runCatching { kickWarm(ctx, s) }"))
+        assertTrue("R-2: the guard catches Exception only", fn("kickWarmGuarded").contains("catch (e: Exception)"))
+        assertFalse("R-2: no runCatching in the guard", fn("kickWarmGuarded").contains("runCatching"))
         assertEquals("kickWarm is called only inside kickWarmGuarded", 1, Regex("(?<!fun )kickWarm\\(").findAll(module).count())
         assertEquals("four call sites and the declaration use kickWarmGuarded", 5, Regex("kickWarmGuarded\\(").findAll(module).count())
     }
@@ -204,5 +208,32 @@ class HistoryWarmWiringTest {
         val prepare = storeSource.substring(prepareStart, storeSource.indexOf("\n    fun load(", prepareStart))
         assertTrue(prepare.contains("catch (_: java.util.concurrent.RejectedExecutionException)"))
         assertTrue(prepare.contains("completion(false)"))
+    }
+    @Test
+    fun historyReadsAndLoadsWaitInTheRegistryAndTheRemovedCodesAreGone() {
+        // J71 and J72: a not-ready read or load waits in the module registry and an event retries it. No timer and no not-ready answer.
+        assertTrue(module.contains("private val historyParking = HistoryParkRegistry<Session>()"))
+        assertTrue(module.contains("private val HISTORY_WAIT_COMMANDS: Set<String> = setOf(\"historyRead\", \"historyLoad\", \"historyLoadOlder\", \"historyOpenConversation\")"))
+        assertTrue(module.contains("if (answer == NoKeyGate.StorageAnswer.HISTORY_SOURCE_NOT_READY && type in HISTORY_WAIT_COMMANDS)"))
+        assertTrue(fn("handleHistoryLoad").contains("startHistory("))
+        assertTrue(fn("handleHistoryRead").contains("startHistory("))
+        assertTrue(fn("serveHistoryRead").contains("readLocalThenRestore("))
+        assertTrue(fn("serveHistoryRead").contains("parkHistory(e,"))
+        assertTrue(fn("serveHistoryLoad").contains("parkHistory(e,"))
+        assertTrue(fn("serveHistoryLoad").contains("\"history_load_incomplete\""))
+        assertTrue(fn("serveHistoryRead").contains("\"history_read_failed\""))
+        assertTrue(fn("servePage").contains("\"history_read_failed\""))
+        assertTrue(fn("serveHistoryRead").contains("\"history_owner_changed\""))
+        assertTrue(module.contains("main.post { historyParking.adoptOwner(s); drainParkedHistory() }"))
+        assertTrue(module.contains("if (!ok) historyParking.failWhere({ it.owner === s && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })"))
+        assertTrue(module.contains("historyParking.failWhere({ it.owner == null }, { it.kind.failCode })"))
+        assertTrue(module.contains("historyParking.failWhere({ it.owner === existing }, { \"history_owner_changed\" })"))
+        assertTrue(module.contains("historyParking.failWhere({ true }, { \"history_owner_changed\" })"))
+        assertTrue(fn("finishUnlock").contains("historyParking.failWhere({ it.wait == HistoryParkRegistry.Wait.LOCKED }, { it.kind.failCode })"))
+        assertTrue(fn("kickWarm").contains("warm.prepare { main.post { drainParkedHistory() } }"))
+        assertTrue(fn("onWarmDone").contains("main.post { drainParkedHistory() }"))
+        for (gone in listOf("waitHistory", "expireHistory", "claimHistory", "class ParkedHistory", "ParkedHistory)", "ParkedHistory?", "HistoryPark.", "WAIT_MS", "postDelayed(t", "history_read_unavailable", "lockedPage")) {
+            assertFalse("$gone is removed by J71 and J72", module.contains(gone))
+        }
     }
 }

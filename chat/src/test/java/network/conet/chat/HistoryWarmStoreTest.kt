@@ -83,14 +83,23 @@ class HistoryWarmStoreTest {
         signer: HistorySigner = TestSigner,
         sql: (File?) -> SqlDb = { JdbcSqlDb.open(it) },
         replace: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
-        writes: Boolean = false,
     ): BeamioConetChatHistoryStore = HistoryWarm.newStore(
         eoa = eoa, chainId = 224422, conetRpcUrl = "", ipfsBaseUrl = "", ipfsWriteBaseUrl = null, apiBaseUrl = "",
         registryAddress = "0x1511Caa71081C84d8a591490D1b83879088EED72", log = { _, _ -> }, storageDir = dir,
         net = net, clock = FixedClock, signer = signer,
         dbRootProvider = { LocalChatIds.rootDbFromPrivateKey(testKey, eoa, "default") },
-        sqlDbFactory = sql, writesEnabled = writes, replaceFile = replace,
+        sqlDbFactory = sql, replaceFile = replace,
     )
+
+    /** R-3: a writer for the tests that need one. The prewarm factory never writes, so this is built through the constructor with writesEnabled = true. */
+    private fun writer(dir: File?, net: HistoryNet, sql: (File?) -> SqlDb = { JdbcSqlDb.open(it) }): BeamioConetChatHistoryStore =
+        BeamioConetChatHistoryStore(
+            eoa = eoa, chainId = 224422, conetRpcUrl = "", ipfsBaseUrl = "", ipfsWriteBaseUrl = null, apiBaseUrl = "",
+            registryAddress = "0x1511Caa71081C84d8a591490D1b83879088EED72", log = { _, _ -> }, storageDir = dir,
+            net = net, clock = FixedClock, signer = TestSigner, autoFlush = false,
+            dbRootProvider = { LocalChatIds.rootDbFromPrivateKey(testKey, eoa, "default") },
+            sqlDbFactory = sql, writesEnabled = true, replaceFile = { from, to -> from.renameTo(to) },
+        )
 
     /** A stand-in chain of one account: its fragments and head pointer, shared by a writer store and a prewarm store. */
     private class Chain {
@@ -377,7 +386,7 @@ class HistoryWarmStoreTest {
         // Warm OK with real records: a writer store seeds an in-memory chain, then a prewarm store (built by the factory, no page) takes the
         // records in one pass: the result is OK and both records are readable from its local store, with no timer armed.
         val chain = Chain()
-        val writer = store(null, ChainNet(chain), writes = true)
+        val writer = writer(null, ChainNet(chain))
         assertEquals(true, prepareWait(writer))
         appendRecord(writer, "in", 1000L, "WARM-OK one", "sid-1")
         appendRecord(writer, "out", 1001L, "WARM-OK two", null)
@@ -395,10 +404,11 @@ class HistoryWarmStoreTest {
         prewarm.destroy()
     }
 
+    /** R-4: replaceStore 返回时旧库已关闭. */
     @Test
-    fun aReplacedPrewarmStoreIsDestroyedBeforeTheNewOneOpensTheFile() {
+    fun replaceStoreReturnsWithTheOldLibraryClosed() {
         // F-2: a retry replaces the session's prewarm store through HistoryWarm.replaceStore. The old store is destroyed (its handle closed)
-        // before the new one opens the same file, so two handles are never open at once, and the old store is no longer usable.
+        // before the new one is built on the same file, so two handles are never open at once, and the old store is no longer usable.
         val chain = Chain()
         val handles = Handles()
         val old = store(null, ChainNet(chain), sql = handles::open)
@@ -415,5 +425,39 @@ class HistoryWarmStoreTest {
         assertEquals("two handles were never open at once", 1, handles.peak.get())
         fresh.destroy()
         assertEquals(0, handles.live.get())
+    }
+    private fun readWait(s: BeamioConetChatHistoryStore): BeamioConetChatHistoryStore.ReadOutcome? {
+        val latch = CountDownLatch(1)
+        var out: BeamioConetChatHistoryStore.ReadOutcome? = null
+        s.readLocalThenRestore(null) {
+            out = it
+            latch.countDown()
+        }
+        return if (latch.await(30, TimeUnit.SECONDS)) out else null
+    }
+
+    @Test
+    fun aFailedRestoreWithNothingHeldIsAFailedReadNotAnEmptyHistory() {
+        // J70: nothing is held and the restore failed, so the page gets a real failure, not an empty list.
+        val s = store(null, StubNet(null))
+        assertEquals(true, prepareWait(s))
+        assertEquals(BeamioConetChatHistoryStore.ReadOutcome.Failed, readWait(s))
+    }
+
+    @Test
+    fun aCompletedRestoreWithNothingHeldIsGenuinelyEmpty() {
+        // J70: the restore answered with a zero head, so an empty list is the true answer.
+        val s = store(null, StubNet(HistorySnapshot(indexHash = null, ts = "0", seq = "0", nonce = "0")))
+        assertEquals(true, prepareWait(s))
+        val out = readWait(s)
+        assertTrue(out is BeamioConetChatHistoryStore.ReadOutcome.Available)
+        assertTrue((out as BeamioConetChatHistoryStore.ReadOutcome.Available).entries.isEmpty())
+    }
+
+    @Test
+    fun aReadBeforePrepareIsNotReadyAndTheModuleWaits() {
+        // J67: a store that is not ready answers NotReady, which the module parks; it is never an empty list or a failure here.
+        val s = store(null, StubNet(null))
+        assertEquals(BeamioConetChatHistoryStore.ReadOutcome.NotReady, readWait(s))
     }
 }

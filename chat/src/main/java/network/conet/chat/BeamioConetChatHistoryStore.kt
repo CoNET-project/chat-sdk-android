@@ -891,8 +891,9 @@ class BeamioConetChatHistoryStore(
     /**
      * Chat's first-screen path: answer from the current EOA's local store first. If it is empty or
      * unreadable, perform one read-only chain/IPFS restore and read the same account's local store
-     * again. A failed restore is logged distinctly, while the page receives an empty display result
-     * after the bounded recovery attempt. No pointer or history record is written by this path.
+     * again. Terminal outcomes (J70): rows obtained are returned; a completed restore with an empty corpus is
+     * Available(empty); nothing held after a failed restore or a failed read is Failed; NotReady asks the caller to wait.
+     * No pointer or history record is written by this path.
      */
     fun readLocalThenRestore(options: JSONObject?, completion: (ReadOutcome) -> Unit) {
         // Queue behind prepare so a first Chat request arriving immediately after init does not
@@ -912,16 +913,19 @@ class BeamioConetChatHistoryStore(
                     return@read
                 }
                 startFullSync { restored ->
-                    if (!restored) log("warn", "[history] read restore ended unavailable; returning no display rows")
+                    if (!restored) log("warn", "[history] read restore ended unavailable")
                     read(options) { afterRestore ->
-                        if (afterRestore is ReadOutcome.Available && afterRestore.entries.isNotEmpty()) {
-                            completion(afterRestore)
-                        } else {
-                            if (afterRestore is ReadOutcome.Failed) {
-                                log("warn", "[history] read after restore unavailable; returning no display rows")
-                            }
-                            completion(ReadOutcome.Available(emptyList()))
-                        }
+                        completion(
+                            when {
+                                // Rows obtained, from the local store or from a partly successful restore, are returned as they are (J70).
+                                afterRestore is ReadOutcome.Available && afterRestore.entries.isNotEmpty() -> afterRestore
+                                afterRestore == ReadOutcome.NotReady -> ReadOutcome.NotReady
+                                // The restore answered and the held corpus is empty: genuinely no history.
+                                restored && afterRestore is ReadOutcome.Available -> ReadOutcome.Available(emptyList())
+                                // Nothing held and the restore or the local read failed: a real failure, not an empty history (J70).
+                                else -> ReadOutcome.Failed
+                            },
+                        )
                     }
                 }
             }

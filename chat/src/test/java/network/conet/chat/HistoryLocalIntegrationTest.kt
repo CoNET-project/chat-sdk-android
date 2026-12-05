@@ -236,7 +236,7 @@ class HistoryLocalIntegrationTest {
     }
 
     @Test
-    fun firstScreenReadRestoresIpfsAfterLocalEmptyAndReturnsEmptyAfterFailedRecovery() {
+    fun firstScreenReadRestoresIpfsAfterLocalEmptyAndFailsAfterFailedRecovery() {
         val chain = Chain()
         seedChat(chain)
         val net = FakeNet(chain)
@@ -254,8 +254,9 @@ class HistoryLocalIntegrationTest {
         prepare(failed)
         val failedOutcomes = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.ReadOutcome>()
         failed.readLocalThenRestore(null) { failedOutcomes.add(it) }
-        val display = failedOutcomes.poll(30, TimeUnit.SECONDS) as BeamioConetChatHistoryStore.ReadOutcome.Available
-        assertTrue("failed restore has a valid empty display result", display.entries.isEmpty())
+        // J70: nothing held and the restore failed is a real failure, not an empty history.
+        val failedOutcome = failedOutcomes.poll(30, TimeUnit.SECONDS)
+        assertEquals("failed restore with nothing held is Failed", BeamioConetChatHistoryStore.ReadOutcome.Failed, failedOutcome)
         assertTrue("failed restore remains distinguishable internally from no RPC record", failedNet.snapCalls.get() > 0)
     }
 

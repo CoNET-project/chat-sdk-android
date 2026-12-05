@@ -92,6 +92,7 @@ import network.conet.chat.nativekey.NoKeyGate
 import network.conet.chat.nativekey.InitNodesGate
 import network.conet.chat.nativekey.ShellRecordPolicy
 import network.conet.chat.localread.LocalChatEvent
+import network.conet.chat.localread.LocalChatStore
 import network.conet.chat.localread.NativeHistoryDelete
 import network.conet.chat.localread.LocalMediaKind
 import network.conet.chat.localread.LocalPage
@@ -554,6 +555,11 @@ object BeamioConetChatModule {
             val snap = snapFlag?.state
             if (snap == null) scheduleSnapshotRefresh(context)
             NoKeyGate.storageAnswer(type, snap)?.let { answer ->
+                // J71 and J72: a history read waits for its end condition; historyListConversations keeps its answer (PM Q5).
+                if (answer == NoKeyGate.StorageAnswer.HISTORY_SOURCE_NOT_READY && type in HISTORY_WAIT_COMMANDS) {
+                    routeHistoryWait(type, body)
+                    return
+                }
                 answerStorageUnknown(reqId, answer)
                 return
             }
@@ -874,6 +880,7 @@ object BeamioConetChatModule {
                 session?.clearReceiptState()
                 session?.history?.destroy()
                 session = s
+                main.post { historyParking.adoptOwner(s); drainParkedHistory() }
             }
         }
         main.post { pauseOwed = false }
@@ -1184,7 +1191,12 @@ object BeamioConetChatModule {
             synchronized(lock) { s.cancelWarm() }
             // Enqueue independent wallet-signature history preparation before the init ack exposes
             // the session, so an immediate /chat historyRead queues behind it rather than failing.
-            history.prepare { }
+            history.prepare { ok ->
+                main.post {
+                    if (!ok) historyParking.failWhere({ it.owner === s && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })
+                    drainParkedHistory()
+                }
+            }
             // Listen first: it must not wait on the (sign-dependent) history key derivation.
             emitEvent(InitReadyAnswer.payload(reqId, pgpStoreUnreadable(ctx)))
             if (attach) {
@@ -1214,6 +1226,7 @@ object BeamioConetChatModule {
         val t0 = network.conet.chat.nativekey.DiagTiming.now()
         try {
             val started = startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
+            if (!started && currentSession() == null) main.post { historyParking.failWhere({ it.owner == null }, { it.kind.failCode }) }
             // Protocol item 4: the prewarm is considered once the start has answered; it never changes the result.
             if (started) currentSession()?.let { kickWarmGuarded(context.applicationContext, it) }
             return started
@@ -1376,6 +1389,7 @@ object BeamioConetChatModule {
                 return true
             }
             session = s
+            main.post { historyParking.adoptOwner(s); drainParkedHistory() }
         }
         network.conet.chat.nativekey.FirstIdentityEvents.flush()
         val host = BeamioOpenPgpHost.shared(ctx)
@@ -1482,6 +1496,7 @@ object BeamioConetChatModule {
                 existing.clearReceiptState()
                 existing.history?.destroy()
                 existing.destroyed = true
+                main.post { historyParking.failWhere({ it.owner === existing }, { "history_owner_changed" }) }
                 session = null
             }
             verdict
@@ -3507,7 +3522,11 @@ object BeamioConetChatModule {
         } finally {
             phrase.fill(0)
         }
-        if (!ready) return UnlockAnswer(false, null, NoKeyGate.NOT_READY)
+        if (!ready) {
+            main.post { historyParking.failWhere({ it.wait == HistoryParkRegistry.Wait.LOCKED }, { it.kind.failCode }) }
+            return UnlockAnswer(false, null, NoKeyGate.NOT_READY)
+        }
+        main.post { drainParkedHistory() }
         return UnlockAnswer(true, JSONObject().put("unlocked", true).put("eoa", eoa), null)
     }
 
@@ -3884,16 +3903,97 @@ object BeamioConetChatModule {
 
     // ---- history ------------------------------------------------------------------
 
-    private fun handleHistoryLoad(body: JSONObject) {
-        val reqId = echoId(body)
-        val owner = currentSession()
-        val hist = owner?.history
-        if (owner == null || owner.destroyed || hist == null || !hist.isReady()) {
-            ack(reqId, true, result = NoKeyGate.historySourceNotReady())
+    /** Unbounded historyRead calls since start. Phase one (interface spec v0.2 12.2): counted, never refused. */
+    private val unboundedHistoryReads = java.util.concurrent.atomic.AtomicInteger(0)
+
+    // ---- J71 and J72: a history request waits for its end condition. No time limit: events end the wait, and an underlying
+    // IO timeout turns into an error. The registry is module scope, so a request with no session is listed too (J72 ③).
+
+    private val historyParking = HistoryParkRegistry<Session>()
+
+    /** Commands whose not-ready storage answer becomes a wait (J71 ②). historyListConversations keeps its answer (PM Q5). */
+    private val HISTORY_WAIT_COMMANDS: Set<String> = setOf("historyRead", "historyLoad", "historyLoadOlder", "historyOpenConversation")
+
+    private fun drainParkedHistory() = historyParking.drain()
+
+    private fun parkHistory(e: HistoryParkRegistry.Entry<Session>, wait: HistoryParkRegistry.Wait) {
+        e.wait = wait
+        historyParking.park(e)
+    }
+
+    /** A new history request is served at once. Each step that is not ready parks it; no step answers "not ready". */
+    private fun startHistory(reqId: Any?, kind: HistoryParkRegistry.Kind, serve: (HistoryParkRegistry.Entry<Session>) -> Unit) {
+        val e = HistoryParkRegistry.Entry<Session>(
+            reqId = reqId,
+            kind = kind,
+            wait = HistoryParkRegistry.Wait.SESSION,
+            owner = currentSession(),
+            serve = serve,
+            reply = { ok, result, error -> ack(reqId, ok, result = result, error = error) },
+        )
+        serve(e)
+    }
+
+    /** A history command that arrived while the storage is locked or unknown (J71 ②) waits; it is not answered with not_ready. */
+    private fun routeHistoryWait(type: String, body: JSONObject) {
+        when (type) {
+            "historyRead" -> handleHistoryRead(body)
+            "historyLoad" -> handleHistoryLoad(body)
+            "historyLoadOlder" -> handleHistoryLoadOlder(body)
+            "historyOpenConversation" -> handleHistoryOpen(body)
+        }
+    }
+
+    private fun serveHistoryRead(e: HistoryParkRegistry.Entry<Session>, options: JSONObject?) {
+        val owner = e.owner ?: run {
+            parkHistory(e, HistoryParkRegistry.Wait.SESSION)
+            return
+        }
+        if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
+            e.answer(false, null, "history_owner_changed")
+            return
+        }
+        val page = owner.history
+        val store = if (page?.isReady() == true) page else owner.warmHistory?.takeIf { it.isReady() }
+        if (store == null) {
+            parkHistory(e, HistoryParkRegistry.Wait.STORE)
+            return
+        }
+        store.readLocalThenRestore(options) { outcome ->
+            if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
+                e.answer(false, null, "history_owner_changed")
+                return@readLocalThenRestore
+            }
+            when (outcome) {
+                // A prepared store that answers NotReady is locked (the wait ends on unlock); an unprepared one waits for its prepare.
+                BeamioConetChatHistoryStore.ReadOutcome.NotReady ->
+                    parkHistory(e, if (store.isReady()) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.STORE)
+                BeamioConetChatHistoryStore.ReadOutcome.Failed -> e.answer(false, null, "history_read_failed")
+                is BeamioConetChatHistoryStore.ReadOutcome.Available -> e.answer(
+                    true,
+                    JSONArray().also { arr -> outcome.entries.forEach { arr.put(it.toJson()) } },
+                    null,
+                )
+            }
+        }
+    }
+
+    private fun serveHistoryLoad(e: HistoryParkRegistry.Entry<Session>, options: JSONObject?) {
+        val owner = e.owner ?: run {
+            parkHistory(e, HistoryParkRegistry.Wait.SESSION)
+            return
+        }
+        if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
+            e.answer(false, null, "history_owner_changed")
+            return
+        }
+        val hist = owner.history
+        if (hist == null || !hist.isReady()) {
+            parkHistory(e, HistoryParkRegistry.Wait.STORE)
             return
         }
         hist.load(
-            body.optJSONObject("options"),
+            options,
             emitBuffer = { peer, entries, isTail ->
                 // A late read from a replaced session must never publish rows into the new account's page.
                 if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) return@load
@@ -3908,20 +4008,47 @@ object BeamioConetChatModule {
                 )
             },
             done = { outcome ->
-                if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed) || outcome == BeamioConetChatHistoryStore.LoadOutcome.NOT_READY) {
-                    ack(reqId, true, result = NoKeyGate.historySourceNotReady())
-                } else if (outcome == BeamioConetChatHistoryStore.LoadOutcome.FAILED || outcome == BeamioConetChatHistoryStore.LoadOutcome.INCOMPLETE) {
-                    ack(reqId, false, error = "history_load_incomplete")
-                } else {
-                    // Accepted does not mean empty; historyBuffer events and the separate local read carry the data.
-                    ack(reqId, true, result = JSONObject.NULL)
+                if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
+                    e.answer(false, null, "history_owner_changed")
+                    return@load
+                }
+                when (outcome) {
+                    BeamioConetChatHistoryStore.LoadOutcome.NOT_READY ->
+                        parkHistory(e, if (hist.isReady()) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.STORE)
+                    BeamioConetChatHistoryStore.LoadOutcome.FAILED,
+                    BeamioConetChatHistoryStore.LoadOutcome.INCOMPLETE,
+                    -> e.answer(false, null, "history_load_incomplete")
+                    // J71: a completed load is ok:true with a null result; the rows arrive as historyBuffer events.
+                    BeamioConetChatHistoryStore.LoadOutcome.ACCEPTED -> e.answer(true, JSONObject.NULL, null)
                 }
             },
         )
     }
 
-    /** Unbounded historyRead calls since start. Phase one (interface spec v0.2 12.2): counted, never refused. */
-    private val unboundedHistoryReads = java.util.concurrent.atomic.AtomicInteger(0)
+    /** historyLoadOlder and historyOpenConversation: the page from the local store, or a wait while that store is not there. */
+    private fun servePage(e: HistoryParkRegistry.Entry<Session>, read: (LocalChatStore) -> LocalPage?) {
+        val owner = e.owner ?: run {
+            parkHistory(e, HistoryParkRegistry.Wait.SESSION)
+            return
+        }
+        if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
+            e.answer(false, null, "history_owner_changed")
+            return
+        }
+        val hist = owner.history
+        val store = hist?.localStore()
+        if (store == null) {
+            parkHistory(e, if (hist?.isReady() == true) HistoryParkRegistry.Wait.LOCKED else HistoryParkRegistry.Wait.STORE)
+            return
+        }
+        val page = read(store)
+        if (page == null) e.answer(false, null, "history_read_failed") else e.answer(true, pageJson(page), null)
+    }
+
+    private fun handleHistoryLoad(body: JSONObject) {
+        val options = body.optJSONObject("options")
+        startHistory(echoId(body), HistoryParkRegistry.Kind.LOAD) { e -> serveHistoryLoad(e, options) }
+    }
 
     private fun handleHistoryRead(body: JSONObject) {
         val reqId = echoId(body)
@@ -3932,27 +4059,7 @@ object BeamioConetChatModule {
             val caller = options?.optString("caller").orEmpty().ifEmpty { "unknown" }
             Log.i(TAG, "historyRead.unbounded caller=$caller count=$n")
         }
-        val owner = currentSession()
-        val hist = owner?.history
-        if (owner == null || owner.destroyed || hist == null) {
-            ack(reqId, false, error = "history_read_unavailable")
-            return
-        }
-        hist.readLocalThenRestore(options) { outcome ->
-            if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
-                ack(reqId, false, error = "history_owner_changed")
-                return@readLocalThenRestore
-            }
-            when (outcome) {
-                BeamioConetChatHistoryStore.ReadOutcome.NotReady -> ack(reqId, false, error = "history_read_unavailable")
-                BeamioConetChatHistoryStore.ReadOutcome.Failed -> ack(reqId, false, error = "history_read_failed")
-                is BeamioConetChatHistoryStore.ReadOutcome.Available -> ack(
-                    reqId,
-                    true,
-                    result = JSONArray().also { arr -> outcome.entries.forEach { arr.put(it.toJson()) } },
-                )
-            }
-        }
+        startHistory(reqId, HistoryParkRegistry.Kind.READ) { e -> serveHistoryRead(e, options) }
     }
 
     private fun handleHistoryAppend(body: JSONObject) {
@@ -3969,9 +4076,6 @@ object BeamioConetChatModule {
     }
 
     // ---- local read store (interface spec v0.2 6.2–6.4) -----------------------------
-
-    private fun lockedPage(error: String): LocalPage =
-        LocalPage(emptyList(), null, false, LocalSource.LOCKED, error)
 
     private fun viewportOf(o: JSONObject?): LocalViewport? {
         if (o == null) return null
@@ -4083,8 +4187,7 @@ object BeamioConetChatModule {
             ack(reqId, false, error = "bad_request")
             return
         }
-        val store = currentSession()?.history?.localStore()
-        ack(reqId, true, result = pageJson(store?.openConversation(convKey, vp) ?: lockedPage("not_ready")))
+        startHistory(reqId, HistoryParkRegistry.Kind.PAGE) { e -> servePage(e) { store -> store.openConversation(convKey, vp) } }
     }
 
     private fun handleHistoryLoadOlder(body: JSONObject) {
@@ -4096,8 +4199,7 @@ object BeamioConetChatModule {
             ack(reqId, false, error = "bad_request")
             return
         }
-        val store = currentSession()?.history?.localStore()
-        ack(reqId, true, result = pageJson(store?.loadOlder(convKey, cursor, vp) ?: lockedPage("not_ready")))
+        startHistory(reqId, HistoryParkRegistry.Kind.PAGE) { e -> servePage(e) { store -> store.loadOlder(convKey, cursor, vp) } }
     }
 
     private fun handleHistoryReportLayout(body: JSONObject) {
@@ -4467,6 +4569,7 @@ object BeamioConetChatModule {
             session = null
             voiceSessions.clear()
         }
+        historyParking.failWhere({ true }, { "history_owner_changed" })
     }
 
     /** Last listen status was `listening` (connected). */
@@ -4826,10 +4929,13 @@ object BeamioConetChatModule {
             s.warmLastAttemptMs = now
             s.warmState = HistoryWarm.State.RUNNING
             // F-2: a retry destroys the previous prewarm store before the new one is built: one local file, one handle, and cancelWarm ends it.
-            HistoryWarm.replaceStore(s.warmHistory) { buildWarmStore(ctx, s) }.also { s.warmHistory = it }
+            HistoryWarm.replaceStore(
+                s.warmHistory,
+                onFailed = { s.warmState = HistoryWarm.State.FAILED; s.warmHistory = null },
+            ) { buildWarmStore(ctx, s) }.also { s.warmHistory = it }
         }
         Log.i(TAG, "[history] warm start attempt=${s.warmAttempts}")
-        warm.prepare { }
+        warm.prepare { main.post { drainParkedHistory() } }
         warm.warmSync(HistoryWarm.BUDGET_MS) { result -> onWarmDone(s, warm, result) }
     }
 
@@ -4838,7 +4944,11 @@ object BeamioConetChatModule {
      * never reaches the caller, so the return value of startFromStore and the foreground post are unaffected.
      */
     private fun kickWarmGuarded(ctx: Context, s: Session) {
-        runCatching { kickWarm(ctx, s) }.onFailure { Log.w(TAG, "[history] warm start skipped: ${it.javaClass.simpleName}") }
+        try {
+            kickWarm(ctx, s)
+        } catch (e: Exception) {
+            Log.w(TAG, "[history] warm start skipped: ${e.javaClass.simpleName}")
+        }
     }
 
     /** Queue thread of the prewarm store, after its pass. The state changes only while this store is still the session's (M4). */
@@ -4852,6 +4962,7 @@ object BeamioConetChatModule {
             }
         }
         Log.i(TAG, "[history] warm result=${result.name.lowercase()}${if (current) "" else " superseded"}")
+        main.post { drainParkedHistory() }
     }
 
     /** Lock-free: the session is live and still owns its wallet. Used inside the store's key lock, where no module lock may be taken. */

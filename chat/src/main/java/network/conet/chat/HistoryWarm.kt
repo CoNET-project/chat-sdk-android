@@ -70,7 +70,8 @@ internal object HistoryWarm {
 
     /**
      * F-1: the only constructor of a prewarm store, used by the module's buildWarmStore and by the JVM tests. autoFlush is false: the store
-     * arms no write timer and no head poll, so after its pass nothing runs by itself. The parameters after [log] are the constructor's own;
+     * arms no write timer and no head poll, so after its pass nothing runs by itself. writesEnabled is fixed to false (R-3): a prewarm never
+     * writes, and the JVM tests that need a writer build the store through the constructor. The parameters after [log] are the constructor's own;
      * the module passes its Android values for the first ones, tests pass JVM stand-ins.
      */
     fun newStore(
@@ -88,7 +89,6 @@ internal object HistoryWarm {
         signer: HistorySigner? = null,
         dbRootProvider: (() -> ByteArray?)? = null,
         sqlDbFactory: (File?) -> SqlDb = { AndroidSqlDb.open(it) },
-        writesEnabled: Boolean = BuildConfig.HISTORY_WRITES,
         replaceFile: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
     ): BeamioConetChatHistoryStore = BeamioConetChatHistoryStore(
         eoa = eoa,
@@ -106,7 +106,7 @@ internal object HistoryWarm {
         autoFlush = false,
         dbRootProvider = dbRootProvider,
         sqlDbFactory = sqlDbFactory,
-        writesEnabled = writesEnabled,
+        writesEnabled = false,
         replaceFile = replaceFile,
     )
 
@@ -114,8 +114,94 @@ internal object HistoryWarm {
      * F-2: the store that takes over the session's prewarm from [current]. [current] is destroyed first, so its local file is closed before the
      * new store can open the same file: at most one prewarm store holds it at any time. Called under the module lock.
      */
-    fun replaceStore(current: BeamioConetChatHistoryStore?, build: () -> BeamioConetChatHistoryStore): BeamioConetChatHistoryStore {
+    fun replaceStore(
+        current: BeamioConetChatHistoryStore?,
+        onFailed: () -> Unit = {},
+        build: () -> BeamioConetChatHistoryStore,
+    ): BeamioConetChatHistoryStore {
         current?.destroy()
-        return build()
+        return try {
+            build()
+        } catch (t: Throwable) {
+            // R-1: the old store is already closed and no new one exists; the caller records FAILED and drops the reference.
+            onFailed()
+            throw t
+        }
     }
+}
+
+/**
+ * J71 and J72: the requests that wait for their end condition. Pure: no Android types, so the JVM tests drive every end event.
+ * Nothing here sets a time limit. Each request is answered once ([Entry.answer]; the first answer wins) and leaves the registry when it ends.
+ */
+internal class HistoryParkRegistry<O : Any> {
+    /** The error a request gets when its wait ends in a real failure. These are the existing public codes. */
+    enum class Kind(val failCode: String) {
+        READ("history_read_failed"),
+        LOAD("history_load_incomplete"),
+        PAGE("history_read_failed"),
+    }
+
+    /** What the request waits for: a session (SESSION), an unlock of a locked store (LOCKED), or a store not prepared yet (STORE). */
+    enum class Wait { SESSION, LOCKED, STORE }
+
+    class Entry<O : Any>(
+        val reqId: Any?,
+        val kind: Kind,
+        var wait: Wait,
+        var owner: O?,
+        /** Retries the request once: it answers, or parks again with its wait. */
+        val serve: (Entry<O>) -> Unit,
+        private val reply: (ok: Boolean, result: Any?, error: String?) -> Unit,
+    ) {
+        private var answered = false
+
+        @Synchronized
+        private fun claim(): Boolean {
+            if (answered) return false
+            answered = true
+            return true
+        }
+
+        @Synchronized
+        fun isAnswered(): Boolean = answered
+
+        /** The one answer of this request. A later answer is dropped. */
+        fun answer(ok: Boolean, result: Any?, error: String?) {
+            if (claim()) reply(ok, result, error)
+        }
+    }
+
+    private val entries = ArrayList<Entry<O>>()
+
+    /** Registers [e] to wait for its [Entry.wait]. An answered request is not registered. */
+    fun park(e: Entry<O>) {
+        synchronized(this) {
+            if (!e.isAnswered() && entries.none { it === e }) entries.add(e)
+        }
+    }
+
+    /** Waiting requests that have no session yet take [current] as their owner, once the session exists. */
+    fun adoptOwner(current: O) {
+        synchronized(this) { entries.filter { it.owner == null }.forEach { it.owner = current } }
+    }
+
+    /** Retries every waiting request once. A request that is still not ready parks again. */
+    fun drain() {
+        val batch = synchronized(this) { ArrayList(entries).also { entries.clear() } }
+        for (e in batch) if (!e.isAnswered()) e.serve(e)
+    }
+
+    /** Ends every waiting request that matches with the error [code] of its entry. The others keep waiting. */
+    fun failWhere(match: (Entry<O>) -> Boolean, code: (Entry<O>) -> String) {
+        val hit = synchronized(this) {
+            val found = entries.filter(match)
+            entries.removeAll(found.toSet())
+            found
+        }
+        for (e in hit) e.answer(false, null, code(e))
+    }
+
+    /** Requests still waiting. Zero after a teardown: nothing is left behind. */
+    fun size(): Int = synchronized(this) { entries.size }
 }

@@ -61,13 +61,15 @@ class PendingStartGuardTest {
     /**
      * The init body is pinned by the SHA-256 of its comment-stripped text. The value equals the 89c76652 body (the B change does not touch init);
      * any later edit to init fails here and must be re-reviewed before the pin moves.
+     * Protocol item 4 (commit 4, J72 Q6): the prepare completion in handleInit now ends the store waits with their error when prepare is false. That hunk
+     * is the only change to init, and the pin moved to 08e6ba5d for the PM's review of exactly that hunk.
      */
     @Test
     fun theInitBodyIsPinnedBySha256() {
         val hex = java.security.MessageDigest.getInstance("SHA-256")
             .digest(fn("handleInit").toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        assertEquals("75f7d8b7dbcdc49cbefbf0f435cc26b94ff630688be2f8ced8d83001ae29381a", hex)
+        assertEquals("08e6ba5d8492e3b2fdc50d0007ef0fbe75373ce38323e67864670474eff64846", hex)
     }
 
     @Test

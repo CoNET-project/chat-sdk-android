@@ -1,6 +1,7 @@
 package network.conet.chat
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -98,5 +99,14 @@ class HistoryWarmPolicyTest {
         assertEquals(HistoryWarm.State.INCOMPLETE, HistoryWarm.afterResult(BeamioConetChatHistoryStore.WarmResult.INCOMPLETE))
         assertEquals(HistoryWarm.State.FAILED, HistoryWarm.afterResult(BeamioConetChatHistoryStore.WarmResult.FAILED))
         assertEquals(HistoryWarm.State.CLOSED, HistoryWarm.afterResult(BeamioConetChatHistoryStore.WarmResult.CANCELLED))
+    }
+    @Test
+    fun aFailedBuildReportsToTheCallerAndNoStoreIsReturned() {
+        var failed = 0
+        val thrown = runCatching {
+            HistoryWarm.replaceStore(null, onFailed = { failed++ }) { error("build failed") }
+        }.exceptionOrNull()
+        assertTrue(thrown is IllegalStateException)
+        assertEquals(1, failed)
     }
 }
