@@ -136,6 +136,8 @@ object BeamioConetChatModule {
 
     class Session {
         @Volatile var eoa: String = ""
+        /** Wallet-owner epoch captured when this session is bound; an EOA match alone cannot survive A→B→A. */
+        @Volatile var walletGeneration: Long = network.conet.chat.nativekey.AccountPointerEvents.generation()
         // The PGP private key and its passphrase are not held by the session: they live in the native PGP record
         // (nativekey.NativePgpVault), and only the native decryption reads them (§36-B).
         @Volatile var pgpPublicKeyArmored: String = ""
@@ -166,7 +168,7 @@ object BeamioConetChatModule {
          */
         internal val receipts: SenderReceipt.Pipeline = SenderReceipt.Pipeline(
             execute = { io.execute(it) },
-            alive = { !destroyed && currentSession() === this },
+            alive = { !destroyed && currentSession() === this && sessionOwnsWallet(this) },
             ownEoa = { eoa },
             send = { route, payload, done -> receiptSend(this, route, payload, done) },
             log = { Log.i(TAG, it) },
@@ -203,8 +205,13 @@ object BeamioConetChatModule {
     private val listen = BeamioConetChatListenSession()
 
     init {
-        // An account change at the pointer's unique exit ends the incoming-call listen (the voice keys are cleared there).
-        network.conet.chat.nativekey.AccountPointerEvents.onChange = { listen.stop() }
+        // A real wallet-owner change invalidates route work synchronously, then stops the old mailbox. An old async
+        // reply cannot pass its generation fence or reopen this listener on the main thread.
+        network.conet.chat.nativekey.AccountPointerEvents.onChange = {
+            routeCheckGen.incrementAndGet()
+            kickOwnRouteCheck()
+            listen.stop()
+        }
     }
     private val voiceSessions = HashSet<String>()
     private val seenArmor = network.conet.chat.nativekey.SeenArmor()
@@ -888,6 +895,27 @@ object BeamioConetChatModule {
             return
         }
 
+        // The K warm-up may have completed before this page created its session. Recover only the
+        // same account's route whose registration/readback was recorded by FirstIdentityCoordinator.
+        if (s.ownRouteArmoredPublicKey.isBlank()) {
+            val routeRoster = s.nodes.map { it.domain to it.armoredPublicKey }
+            val registeredRoute = network.conet.chat.nativekey.FirstIdentityRegistered.routeArmor(s.eoa, routeRoster)
+            val accepted = SessionRouteRefresh.verifiedRouteForSession(
+                sessionEoa = s.eoa,
+                activeSessionEoa = s.eoa,
+                registeredEoa = s.eoa,
+                routeArmor = registeredRoute,
+            )
+            if (accepted != null) {
+                val routeKeyId = BeamioOwnRouteCheck.routeKeyId(accepted)
+                if (routeKeyId.isNotBlank()) {
+                    s.ownRouteArmoredPublicKey = accepted
+                    s.nodes.firstOrNull { it.domain.equals(routeKeyId, ignoreCase = true) }
+                        ?.let { s.mailboxIp = it.ip }
+                }
+            }
+        }
+
         // Keep the killed-app voice path working: it reads the route / roster from here (public material only).
         try {
             val upsert = JSONObject()
@@ -1077,6 +1105,14 @@ object BeamioConetChatModule {
         }
 
     private fun finishInit(ctx: Context, reqId: Any, s: Session, attach: Boolean) {
+        val verifiedGeneration = network.conet.chat.nativekey.AccountPointerEvents.establishVerifiedOwner(
+            s.eoa, s.walletGeneration,
+        )
+        if (verifiedGeneration == null) {
+            ack(reqId, false, error = NoKeyGate.NOT_READY)
+            return
+        }
+        s.walletGeneration = verifiedGeneration
         run {
             val history = BeamioConetChatHistoryStore(
                 eoa = s.eoa,
@@ -1103,6 +1139,9 @@ object BeamioConetChatModule {
             history.onLocalEvent = { ev -> emitEvent(localEventJson(ev)) }
             s.history?.destroy()
             s.history = history
+            // Enqueue independent wallet-signature history preparation before the init ack exposes
+            // the session, so an immediate /chat historyRead queues behind it rather than failing.
+            history.prepare { }
             // Listen first: it must not wait on the (sign-dependent) history key derivation.
             emitEvent(InitReadyAnswer.payload(reqId, pgpStoreUnreadable(ctx)))
             if (attach) {
@@ -1116,7 +1155,6 @@ object BeamioConetChatModule {
                 startListen(ctx, s)
             }
             if (s.deferAck) replayInbox(ctx, s)
-            history.prepare { }
         }
     }
 
@@ -1140,16 +1178,19 @@ object BeamioConetChatModule {
 
     private fun startFromStoreInner(context: Context, reason: String): Boolean {
         val ctx = context.applicationContext
+        val ownerGenerationAtStart = network.conet.chat.nativekey.AccountPointerEvents.generation()
         appContext = ctx
         installSignAbsentAnswer(ctx)
         ensurePreread(ctx, "startFromStore")
         currentSession()?.let { existing ->
+            if (!sessionOwnsWallet(existing)) return false
             if (listen.isRunning() && !listenConnected) {
                 // Reconnecting (e.g. the network was blocked in the background):
                 // retry now instead of waiting out the backoff.
                 Log.i(TAG, "listen not connected; retrying now for $reason")
                 startListen(ctx, existing)
             } else if (!listen.isRunning()) {
+                if (!sessionOwnsWallet(existing)) return@let
                 Log.i(TAG, "listen resumed for $reason")
                 // Paused by the page in the background: pause again after the call.
                 main.post {
@@ -1227,8 +1268,15 @@ object BeamioConetChatModule {
         // to the sign broker (or when this listen does not start).
         val heldKey = walletKey.copyOf()
         walletKey.fill(0)
+        val verifiedGeneration = network.conet.chat.nativekey.AccountPointerEvents.establishVerifiedOwner(
+            walletEoa, ownerGenerationAtStart,
+        ) ?: run {
+            heldKey.fill(0)
+            return false
+        }
         val s = Session().apply {
             eoa = walletEoa
+            walletGeneration = verifiedGeneration
             pgpPublicKeyArmored = pgpStore.publicKeyArmor
             ownRouteArmoredPublicKey = pgpStore.routePublicKeyArmor
             mailboxIp = pgpStore.mailboxIp
@@ -1337,6 +1385,7 @@ object BeamioConetChatModule {
             appInForeground = true
             pauseOwed = false
             val s = currentSession() ?: return@post
+            if (!sessionOwnsWallet(s)) return@post
             ensureNetworkWatch(ctx)
             when {
                 !listen.isRunning() -> {
@@ -1420,6 +1469,7 @@ object BeamioConetChatModule {
     private fun finishClearIdentity(reqId: Any, code: String, reason: String? = null) {
         network.conet.chat.nativekey.PublicIdentitySnapshot.invalidateAll()
         if (code != IdentityClearCode.UNREGISTER_REFUSED) {
+            network.conet.chat.nativekey.AccountPointerEvents.notifyChanged(null)
             NativeSessionState.reset()
             destroy()
             // Identity clear ends the page session, its history keys and voiceSessions (A1: a UI lock does not; an identity clear does).
@@ -1929,6 +1979,9 @@ object BeamioConetChatModule {
             val commit = staged.commitOutcome()
             val storeCommitted = commit == MnemonicSetStore.Commit.OK
             if (!storeCommitted) staged.abort()
+            if (storeCommitted && !network.conet.chat.nativekey.AccountPointerEvents.ownerEoa().equals(eoa, ignoreCase = true)) {
+                network.conet.chat.nativekey.AccountPointerEvents.notifyChanged(eoa)
+            }
             // Decision 5: a phrase that derives the account it is stored under prepares that account's session in the SDK.
             if (storeCommitted && key != null && derived == eoa) prepareSession(eoa, key)
             publishAfterSync(seq, ctx)
@@ -1950,6 +2003,7 @@ object BeamioConetChatModule {
     private fun kpgpTriggerFor(ctxIn: Context): () -> Unit {
         val kpgpTriggerStep: () -> Unit = kStep@{
             if (!network.conet.chat.nativekey.KpgpUpgradeTrigger.pending()) return@kStep
+            val ownerGeneration = network.conet.chat.nativekey.AccountPointerEvents.generation()
             io.execute {
                 // The trigger never takes the vault's monitor. It reads the snapshot; with none yet it asks the
                 // snapshot thread to compute one and leaves, and the next command (pending() stays true) tries again.
@@ -1967,11 +2021,17 @@ object BeamioConetChatModule {
                         (StoreAwareAccount.resolveOnDevice(ctxIn) as? StoreAwareAccount.Resolution.Account)?.also { storeAccount = it }?.eoa
                     else -> null
                 }
+                if (eoa == null || !network.conet.chat.nativekey.AccountPointerEvents.owns(eoa, ownerGeneration)) return@execute
                 val trigger = network.conet.chat.nativekey.KpgpUpgradeTrigger
-                if (eoa != null && trigger.claimFor(eoa, System.currentTimeMillis())) {
+                if (trigger.claimFor(eoa, System.currentTimeMillis())) {
                     // The claim is always given back, whatever ends the run (an Error included): otherwise the account would answer busy for good.
                     var given = false
                     try {
+                        if (!network.conet.chat.nativekey.AccountPointerEvents.owns(eoa, ownerGeneration)) {
+                            trigger.release(eoa, System.currentTimeMillis())
+                            given = true
+                            return@execute
+                        }
                         val result = try {
                             network.conet.chat.nativekey.KpgpUpgrade.fromDevice(
                                 ctxIn, eoa, userClick = false, nowSec = System.currentTimeMillis() / 1000L, storeAccount = storeAccount,
@@ -1982,8 +2042,12 @@ object BeamioConetChatModule {
                         }
                         val code = result?.action ?: "pgp_migration_retry"
                         given = true
+                        if (!network.conet.chat.nativekey.AccountPointerEvents.owns(eoa, ownerGeneration)) return@execute
                         if (code == "keep_existing" || code == "upgraded_from_L" || code == "upgraded_from_chain" || code == network.conet.chat.nativekey.KpgpUpgrade.FIRST_IDENTITY_REGISTERED) trigger.settle(eoa)
                         else trigger.release(eoa, System.currentTimeMillis())
+                        if (code == "keep_existing" || code == "upgraded_from_L" || code == "upgraded_from_chain" || code == network.conet.chat.nativekey.KpgpUpgrade.FIRST_IDENTITY_REGISTERED) {
+                            refreshSessionRouteAfterVerifiedRegistration(ctxIn, eoa)
+                        }
                         // The page learns the state through the event channel; success is silent, a retry state shows the existing retry notice.
                         // The first-identity codes go to the QA state events only (FirstIdentityEvents), never to the page's retry notice.
                         if (code != "keep_existing" && code != "upgraded_from_L" && !code.startsWith("first_identity_")) {
@@ -1996,6 +2060,46 @@ object BeamioConetChatModule {
             }
         }
         return kpgpTriggerStep
+    }
+
+    /**
+     * A confirmed first-identity route can arrive after init has started the listener. Adopt only the route
+     * recorded for this same account after chain readback; never use the account-agnostic store fallback here.
+     */
+    private fun refreshSessionRouteAfterVerifiedRegistration(ctx: Context, registeredEoa: String) {
+        val s = currentSession() ?: return
+        val ownerGeneration = s.walletGeneration
+        if (!sessionOwnsWallet(s)) return
+        val activeEoa = currentSession()?.eoa ?: return
+        if (!activeEoa.equals(registeredEoa, ignoreCase = true)) return
+        val roster = try {
+            BeamioChatPgpStore.loadSiNodes(ctx).map { it.domain to it.armoredPublicKey }
+        } catch (_: Exception) {
+            return
+        }
+        val routeArmor = network.conet.chat.nativekey.FirstIdentityRegistered.routeArmor(registeredEoa, roster)
+            ?: return
+        val accepted = SessionRouteRefresh.verifiedRouteForSession(
+            sessionEoa = s.eoa,
+            activeSessionEoa = activeEoa,
+            registeredEoa = registeredEoa,
+            routeArmor = routeArmor,
+        ) ?: return
+        val routeKeyId = BeamioOwnRouteCheck.routeKeyId(accepted)
+        if (routeKeyId.isBlank()) return
+        main.post {
+            if (currentSession() !== s || s.destroyed || !sessionOwnsWallet(s) ||
+                s.walletGeneration != ownerGeneration || !s.eoa.equals(registeredEoa, ignoreCase = true)) return@post
+            val previousRouteKeyId = BeamioOwnRouteCheck.routeKeyId(s.ownRouteArmoredPublicKey)
+            s.ownRouteArmoredPublicKey = accepted
+            s.nodes.firstOrNull { it.domain.equals(routeKeyId, ignoreCase = true) }
+                ?.let { s.mailboxIp = it.ip }
+            Log.i(TAG, "own route refreshed from confirmed account state")
+            if (listen.isRunning()) {
+                if (previousRouteKeyId.isNotEmpty() && previousRouteKeyId != routeKeyId) reopenListen(ctx, s)
+                else listen.retryNow()
+            }
+        }
     }
 
     /**
@@ -2037,6 +2141,11 @@ object BeamioConetChatModule {
         val before = storeCurrentOf(ctx)
         return when (val out = PwaSyncCipher.run(cipher, requestEoa, passcode) { e, c -> store.stageCipher(e, c) }) {
             is PwaSyncCipher.Outcome.Ok -> {
+                // The staged store commit is the verified current-wallet boundary. Publish even when this is the
+                // first bound owner; a stale session must not survive a wallet sync merely because its EOA is reused.
+                if (!network.conet.chat.nativekey.AccountPointerEvents.ownerEoa().equals(out.eoa, ignoreCase = true)) {
+                    network.conet.chat.nativekey.AccountPointerEvents.notifyChanged(out.eoa)
+                }
                 // The in-session unlock (decision 5): only after the object is stored, the opened phrase must derive the account it was stored under.
                 out.phrase?.let { phrase ->
                     val key = MnemonicDerivation.deriveKey(phrase)
@@ -2725,8 +2834,11 @@ object BeamioConetChatModule {
             },
         )
         when (outcome) {
-            is network.conet.chat.nativekey.ChatRouteSubmit.Outcome.Submitted ->
+            is network.conet.chat.nativekey.ChatRouteSubmit.Outcome.Submitted -> {
+                network.conet.chat.nativekey.FirstIdentityRegistered.record(eoa, request.routeKeyID)
+                refreshSessionRouteAfterVerifiedRegistration(ctx, eoa)
                 ack(reqId, true, result = JSONObject().put("code", "submitted"))
+            }
             is network.conet.chat.nativekey.ChatRouteSubmit.Outcome.UnverifiedSubmit -> ack(reqId, false, error = "unverified_submit")
             is network.conet.chat.nativekey.ChatRouteSubmit.Outcome.NetworkUnavailable -> ack(reqId, false, error = "network_unavailable")
             is network.conet.chat.nativekey.ChatRouteSubmit.Outcome.Conflict -> ack(reqId, false, error = "registration_conflict")
@@ -3251,11 +3363,15 @@ object BeamioConetChatModule {
                 ack(reqId, false, error = code)
             }
         }
-        fun stale(): Boolean = bound != null && (bound.destroyed || currentSession() !== bound)
+        val ownerGeneration = s?.walletGeneration
+        fun stale(): Boolean = s == null || !sessionOwnsWallet(s) ||
+            (bound != null && (bound.destroyed || currentSession() !== bound)) ||
+            (ownerGeneration != null && s.walletGeneration != ownerGeneration)
         if (ctx == null || s == null || to == null || (bound != null && s !== bound)) {
             fail("not_ready")
             return
         }
+        if (stale()) { fail("session_ended"); return }
         val payload = body.optString("payload", "")
         VoiceV4OutgoingGuard.check(payload, s.eoa, to.optString("eoaAddress", ""), System.currentTimeMillis())?.let {
             fail(it)
@@ -3311,6 +3427,7 @@ object BeamioConetChatModule {
                     }
                 }
                 host.wrapArmorToMailboxWork(armor, mailboxRoute, noPush) { wrapped ->
+                    if (stale()) { fail("session_ended"); return@wrapArmorToMailboxWork }
                     wrapped.fold(
                         onSuccess = { finish(it) },
                         onFailure = { fail(it.message ?: "wrap_failed") },
@@ -3331,11 +3448,17 @@ object BeamioConetChatModule {
             ack(reqId, true, result = JSONObject().put("ok", true))
             return
         }
+        val ownerGeneration = s.walletGeneration
+        if (!sessionOwnsWallet(s)) { ack(reqId, false, error = "not_ready"); return }
         val text = request.optString("body", "").ifBlank { request.optString("text", "") }
         val groupId = request.optString("groupId", "")
             .ifBlank { request.optJSONObject("roster")?.optString("groupId", "").orEmpty() }
         val host = BeamioOpenPgpHost.shared(ctx)
         BeamioConetChatSignBroker.requestEip191(text) { signResult ->
+            if (!sessionOwnsWallet(s) || s.walletGeneration != ownerGeneration || currentSession() !== s) {
+                ack(reqId, false, error = "not_ready")
+                return@requestEip191
+            }
             val signature = signResult.getOrElse {
                 ack(reqId, false, error = "group_sign_failed")
                 return@requestEip191
@@ -3468,15 +3591,17 @@ object BeamioConetChatModule {
 
     private fun handleHistoryLoad(body: JSONObject) {
         val reqId = echoId(body)
-        val hist = currentSession()?.history
-        if (hist == null || !hist.isReady()) {
-            // History key derivation (a PWA signature) may still be in flight: not an error.
-            ack(reqId, true, result = JSONObject.NULL)
+        val owner = currentSession()
+        val hist = owner?.history
+        if (owner == null || owner.destroyed || hist == null || !hist.isReady()) {
+            ack(reqId, true, result = NoKeyGate.historySourceNotReady())
             return
         }
         hist.load(
             body.optJSONObject("options"),
             emitBuffer = { peer, entries, isTail ->
+                // A late read from a replaced session must never publish rows into the new account's page.
+                if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) return@load
                 emitEvent(
                     JSONObject().put("type", "event:historyBuffer").put(
                         "payload",
@@ -3487,7 +3612,16 @@ object BeamioConetChatModule {
                     ),
                 )
             },
-            done = { ack(reqId, true, result = JSONObject.NULL) },
+            done = { outcome ->
+                if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed) || outcome == BeamioConetChatHistoryStore.LoadOutcome.NOT_READY) {
+                    ack(reqId, true, result = NoKeyGate.historySourceNotReady())
+                } else if (outcome == BeamioConetChatHistoryStore.LoadOutcome.FAILED || outcome == BeamioConetChatHistoryStore.LoadOutcome.INCOMPLETE) {
+                    ack(reqId, false, error = "history_load_incomplete")
+                } else {
+                    // Accepted does not mean empty; historyBuffer events and the separate local read carry the data.
+                    ack(reqId, true, result = JSONObject.NULL)
+                }
+            },
         )
     }
 
@@ -3503,13 +3637,26 @@ object BeamioConetChatModule {
             val caller = options?.optString("caller").orEmpty().ifEmpty { "unknown" }
             Log.i(TAG, "historyRead.unbounded caller=$caller count=$n")
         }
-        val hist = currentSession()?.history
-        if (hist == null || !hist.isReady()) {
-            ack(reqId, true, result = JSONArray())
+        val owner = currentSession()
+        val hist = owner?.history
+        if (owner == null || owner.destroyed || hist == null) {
+            ack(reqId, false, error = "history_read_unavailable")
             return
         }
-        hist.read(options) { entries ->
-            ack(reqId, true, result = JSONArray().also { arr -> entries.forEach { arr.put(it.toJson()) } })
+        hist.readLocalThenRestore(options) { outcome ->
+            if (!HistoryRequestOwnership.isCurrent(owner, currentSession(), owner.destroyed)) {
+                ack(reqId, false, error = "history_owner_changed")
+                return@readLocalThenRestore
+            }
+            when (outcome) {
+                BeamioConetChatHistoryStore.ReadOutcome.NotReady -> ack(reqId, false, error = "history_read_unavailable")
+                BeamioConetChatHistoryStore.ReadOutcome.Failed -> ack(reqId, false, error = "history_read_failed")
+                is BeamioConetChatHistoryStore.ReadOutcome.Available -> ack(
+                    reqId,
+                    true,
+                    result = JSONArray().also { arr -> outcome.entries.forEach { arr.put(it.toJson()) } },
+                )
+            }
         }
     }
 
@@ -3838,6 +3985,7 @@ object BeamioConetChatModule {
     // ---- listen lifecycle -------------------------------------------------------------
 
     private fun startListen(ctx: Context, s: Session) {
+        if (!sessionOwnsWallet(s)) return
         ensureNetworkWatch(ctx)
         listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
         main.post {
@@ -3867,10 +4015,13 @@ object BeamioConetChatModule {
      * the listen reopens on it. One check runs at a time; a newer one ends it.
      */
     private fun checkOwnRoute(ctx: Context, s: Session, reason: String) {
+        if (!sessionOwnsWallet(s)) return
         val gen = routeCheckGen.incrementAndGet()
         kickOwnRouteCheck()
         Thread({
-            val alive = { routeCheckGen.get() == gen && currentSession() === s && !s.destroyed }
+            val walletGeneration = s.walletGeneration
+            val alive = { routeCheckGen.get() == gen && currentSession() === s && !s.destroyed &&
+                s.walletGeneration == walletGeneration && sessionOwnsWallet(s) }
             // Page handoff: a running listen on another route than the session's reopens now.
             val inUse = s.listenRouteKeyId
             val wanted = BeamioOwnRouteCheck.routeKeyId(s.ownRouteArmoredPublicKey)
@@ -3880,7 +4031,10 @@ object BeamioConetChatModule {
             }
             val verdict = BeamioOwnRouteCheck.reconcile(
                 listenArmor = { s.ownRouteArmoredPublicKey },
-                read = { BeamioOwnRouteCheck.readChainRoute(s.conetRpcUrl, s.eoa) },
+                read = {
+                    if (alive()) BeamioOwnRouteCheck.readChainRoute(s.conetRpcUrl, s.eoa)
+                    else BeamioOwnRouteCheck.ChainRoute.Error("stale_owner")
+                },
                 sleep = { ms ->
                     synchronized(routeCheckSignal) {
                         try {
@@ -3911,6 +4065,7 @@ object BeamioConetChatModule {
 
     /** Main thread. The chain route replaces the session's and the stored one. */
     private fun applyChainRoute(ctx: Context, s: Session, v: BeamioOwnRouteCheck.Verdict.Switch) {
+        if (!sessionOwnsWallet(s)) return
         s.ownRouteArmoredPublicKey = v.routeArmor
         val mailboxIp = s.nodes.firstOrNull { it.domain.equals(v.routeKeyId, ignoreCase = true) }?.ip.orEmpty()
         s.mailboxIp = mailboxIp
@@ -3936,6 +4091,7 @@ object BeamioConetChatModule {
     }
 
     private fun reopenListen(ctx: Context, s: Session) {
+        if (!sessionOwnsWallet(s)) return
         listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
     }
 
@@ -3949,6 +4105,7 @@ object BeamioConetChatModule {
     private fun resumeListen() {
         val ctx = appContext ?: return
         val s = currentSession() ?: return
+        if (!sessionOwnsWallet(s)) return
         if (listen.isRunning()) {
             // Connected (or reconnecting by itself) and recently heard: keep it.
             val quietMs = listen.msSinceLastMailboxFrame()
@@ -4236,10 +4393,16 @@ object BeamioConetChatModule {
             return
         }
         val cmd = JSONObject(command.toString())
+        val ownerGeneration = s.walletGeneration
+        if (!sessionOwnsWallet(s)) { completion(false, null); return }
         if (!cmd.has("walletAddress")) cmd.put("walletAddress", s.eoa)
         if (!cmd.has("timestamp")) cmd.put("timestamp", System.currentTimeMillis() / 1000)
         val message = cmd.toString()
         BeamioConetChatSignBroker.requestEip191(message) { signResult ->
+            if (!sessionOwnsWallet(s) || s.walletGeneration != ownerGeneration || currentSession() !== s) {
+                completion(false, null)
+                return@requestEip191
+            }
             val signature = signResult.getOrNull()
             if (signature == null) {
                 completion(false, null)
@@ -4252,6 +4415,10 @@ object BeamioConetChatModule {
                     return@encryptSignedRouteCommand
                 }
                 io.execute {
+                    if (!sessionOwnsWallet(s) || s.walletGeneration != ownerGeneration || currentSession() !== s) {
+                        completion(false, null)
+                        return@execute
+                    }
                     var json: JSONObject? = null
                     val ok = postToEntries(ctx, armor, routerArmoredPublicKey, s) { body ->
                         json = try {
@@ -4277,6 +4444,8 @@ object BeamioConetChatModule {
         s: Session,
         onBody: ((String) -> Unit)? = null,
     ): Boolean {
+        val ownerGeneration = s.walletGeneration
+        if (!sessionOwnsWallet(s)) return false
         val exclude = HashSet<String>()
         BeamioSiCipherPost.normalizeIp(s.mailboxIp)?.let { exclude.add(it) }
         if (mailboxRoute.contains("BEGIN PGP")) {
@@ -4299,6 +4468,7 @@ object BeamioConetChatModule {
         // the recipient dedupes by sendId. At most 4 entries, about 25 s.
         val started = System.currentTimeMillis()
         for (entry in candidates.take(4)) {
+            if (!sessionOwnsWallet(s) || s.walletGeneration != ownerGeneration) return false
             if (System.currentTimeMillis() - started > 25_000L) break
             var wrapped: String? = null
             val latch = CountDownLatch(1)
@@ -4312,6 +4482,7 @@ object BeamioConetChatModule {
                 Log.w(TAG, "post_to_entries: wrap failed or timed out for entry=${entry.ip}; entry skipped")
                 continue
             }
+            if (!sessionOwnsWallet(s) || s.walletGeneration != ownerGeneration) return false
             val result = BeamioSiCipherPost.post(
                 postArmor, listOf(entry), exclude, maxAttempts = 1, timeoutMs = 8_000L,
             )
@@ -4331,6 +4502,9 @@ object BeamioConetChatModule {
     private fun currentSession(): Session? = synchronized(lock) {
         session?.takeIf { !it.destroyed }
     }
+
+    private fun sessionOwnsWallet(s: Session): Boolean =
+        network.conet.chat.nativekey.AccountPointerEvents.owns(s.eoa, s.walletGeneration)
 
     private fun emitEvent(payload: JSONObject) {
         CommandAnswerGuard.keyOf(payload.opt("reqId"))?.let { answeredInCommand?.add(it) }

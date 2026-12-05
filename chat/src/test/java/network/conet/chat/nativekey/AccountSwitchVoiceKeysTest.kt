@@ -95,6 +95,56 @@ class AccountSwitchVoiceKeysTest {
         }
     }
 
+    @Test
+    fun actualPointerAtoBtoAInvalidatesDelayedOldOwnerReply() {
+        val flags = pointer()
+        val a = "0x1111111111111111111111111111111111111111"
+        val b = "0x2222222222222222222222222222222222222222"
+        flags.setAccountAddress("0x9999999999999999999999999999999999999999")
+        flags.setAccountAddress(a)
+        val oldGeneration = AccountPointerEvents.generation()
+        assertTrue(AccountPointerEvents.owns(a, oldGeneration))
+
+        var staleReplySignRequests = 0
+        var staleReplyMailboxPosts = 0
+        var staleReplyListenerReopens = 0
+        val delayedOldReply = {
+            if (AccountPointerEvents.owns(a, oldGeneration)) {
+                staleReplySignRequests++
+                staleReplyListenerReopens++
+                staleReplyMailboxPosts++
+            }
+        }
+        // Exercise the real DeviceFlagFiles write/notification path, including a return to the same EOA.
+        flags.setAccountAddress(b)
+        flags.setAccountAddress(a)
+        delayedOldReply()
+
+        assertFalse("A→B→A must not restore the old generation", AccountPointerEvents.owns(a, oldGeneration))
+        assertTrue("the final verified owner is A in a newer generation", AccountPointerEvents.ownerEoa() == a)
+        assertTrue("the queued old response cannot trigger a signature", staleReplySignRequests == 0)
+        assertTrue("the queued old response cannot trigger another mailbox POST", staleReplyMailboxPosts == 0)
+        assertTrue("the queued old response cannot reopen the old listener", staleReplyListenerReopens == 0)
+
+        val module = java.io.File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8)
+        assertTrue("listener start is owner-fenced", module.substringAfter("private fun startListen(").take(400).contains("sessionOwnsWallet(s)"))
+        assertTrue("route apply is owner-fenced", module.substringAfter("private fun applyChainRoute(").take(180).contains("sessionOwnsWallet(s)"))
+        assertTrue("mailbox POST is owner-fenced", module.substringAfter("private fun postToEntries(").take(500).contains("sessionOwnsWallet(s)"))
+        assertTrue("signing is owner-fenced", module.substringAfter("private fun postSignedMailboxCommand(").take(500).contains("sessionOwnsWallet(s)"))
+    }
+
+    @Test
+    fun identityClearInvalidatesTheOwnerEvenBeforeTheSessionObjectIsReplaced() {
+        val flags = pointer()
+        val a = "0x3333333333333333333333333333333333333333"
+        flags.setAccountAddress("0x8888888888888888888888888888888888888888")
+        flags.setAccountAddress(a)
+        val oldGeneration = AccountPointerEvents.generation()
+        AccountPointerEvents.notifyChanged(null)
+        assertFalse(AccountPointerEvents.owns(a, oldGeneration))
+        assertNull(AccountPointerEvents.ownerEoa())
+    }
+
     /** A failing listener is not silent: its failure class is kept; a later success clears it. */
     @Test
     fun aFailingListenerIsRecordedNotSwallowed() {

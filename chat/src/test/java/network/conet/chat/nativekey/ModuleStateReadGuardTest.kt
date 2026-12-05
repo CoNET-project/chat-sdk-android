@@ -34,6 +34,13 @@ class ModuleStateReadGuardTest {
         assertTrue(module.contains("SingleReply().once { emitEvent(payload) }"))
     }
 
+    @Test
+    fun pgpRestoreCommandPassesOnlyTheEoaBoundProductionMachineIntoTheTestedBridge() {
+        assertTrue(module.contains("!accountKey.substring(0, cut).equals(eoa, ignoreCase = true)"))
+        assertTrue(module.contains("PgpRestoreBridge.restore(PgpRestoreBridge.productionMachine(ctx, eoa, storeAccount = storeForMachine))"))
+        assertTrue(module.contains("resultOnce.once { emitEvent(event.put(\"type\", \"pgpRestoreResult\").put(\"reqId\", reqId)) }"))
+    }
+
     /** The migration worker sends one result on any unreadable store: the reread code, never a success or a confirmed none. */
     @Test
     fun pgpMigrateWorkerSendsTheRereadCodeOnAnUnreadableStore() {

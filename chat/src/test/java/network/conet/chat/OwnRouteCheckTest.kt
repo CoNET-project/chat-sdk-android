@@ -39,6 +39,40 @@ class OwnRouteCheckTest {
     }
 
     @Test
+    fun malformedNonEmptyChainRouteIsAnErrorNotConfirmedNoRoute() {
+        val invalidBase64 = encodedReply("ROUTE-KEY", "%%%")
+        val invalidArmor = encodedReply("ROUTE-KEY", java.util.Base64.getEncoder().encodeToString("not a public key".toByteArray()))
+        val brokenPgp = encodedReply("ROUTE-KEY", java.util.Base64.getEncoder().encodeToString("-----BEGIN PGP PUBLIC KEY BLOCK-----\nnot-pgp\n-----END PGP PUBLIC KEY BLOCK-----".toByteArray()))
+
+        for (reply in listOf(invalidBase64, invalidArmor, brokenPgp)) {
+            val decoded = BeamioOwnRouteCheck.decodeSearchKeyResult(reply)
+            assertTrue("a malformed non-empty route must remain unavailable, not look absent", decoded is BeamioOwnRouteCheck.ChainRoute.Error)
+            assertTrue(BeamioOwnRouteCheck.verdict(ROUTE_458, decoded) is BeamioOwnRouteCheck.Verdict.Retry)
+        }
+        assertEquals(BeamioOwnRouteCheck.ChainRoute.Empty, BeamioOwnRouteCheck.decodeSearchKeyResult(REPLY_EMPTY))
+    }
+
+    private fun encodedReply(routeId: String, routeArmorBase64: String): String {
+        fun word(value: Int): ByteArray = ByteArray(32).also {
+            it[28] = (value ushr 24).toByte()
+            it[29] = (value ushr 16).toByte()
+            it[30] = (value ushr 8).toByte()
+            it[31] = value.toByte()
+        }
+        fun dynamic(value: String): ByteArray {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            val paddedLength = ((bytes.size + 31) / 32) * 32
+            return word(bytes.size) + bytes + ByteArray(paddedLength - bytes.size)
+        }
+        val id = dynamic(routeId)
+        val armor = dynamic(routeArmorBase64)
+        val head = ByteArray(5 * 32)
+        word(head.size).copyInto(head, 2 * 32)
+        word(head.size + id.size).copyInto(head, 3 * 32)
+        return "0x" + (head + id + armor).joinToString("") { "%02x".format(it) }
+    }
+
+    @Test
     fun verdicts() {
         val chain458 = BeamioOwnRouteCheck.ChainRoute.Ok("B6FF020087998A06", ROUTE_458)
         assertEquals(BeamioOwnRouteCheck.Verdict.Match, BeamioOwnRouteCheck.verdict(ROUTE_458, chain458))

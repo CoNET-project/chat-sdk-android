@@ -57,7 +57,7 @@ object BeamioConetChatProtocol {
         listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) +
         // V4 is the eighteenth Release name. The host must still gate each call using its
         // installed PackageManager version and its own completed V4 channel implementation.
-        listOf(VOICE_CALL_V4_CAPABILITY) +
+        listOf(VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1") +
         listOfNotNull(
             WALLET_CREDENTIAL_CAPABILITY.takeIf { BuildConfig.WALLET_CREDENTIAL_QA },
         )

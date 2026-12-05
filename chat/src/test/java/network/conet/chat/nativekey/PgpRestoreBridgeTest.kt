@@ -47,7 +47,7 @@ class PgpRestoreBridgeTest {
         override fun write(identity: PgpIdentity, backupText: String) = error("the restore never writes the chain")
     }
 
-    private fun machineFor(chain: PgpRestoreChain, files: NativeTestFiles): PgpRestoreMachine = PgpRestoreMachine(
+    private fun machineFor(chain: PgpRestoreChain, files: NativeTestFiles, wrap: NativeTestWrap = NativeTestWrap()): PgpRestoreMachine = PgpRestoreMachine(
         chain = chain,
         wallet = object : PgpRestoreWallet {
             override fun ready(): Boolean = true
@@ -57,8 +57,14 @@ class PgpRestoreBridgeTest {
             override fun newKey(deviceId: String): PgpNewKey = error("the restore never generates a key")
         },
         ivFor = { error("the restore never writes a backup") },
-        devices = mapOf(PgpRestoreBridge.DEVICE to PgpRestoreDevice(PgpRestoreBridge.DEVICE, account, NativeTestWrap(), files)),
+        devices = mapOf(PgpRestoreBridge.DEVICE to PgpRestoreDevice(PgpRestoreBridge.DEVICE, account, wrap, files)),
     )
+
+    private fun seedActive(machine: PgpRestoreMachine, backupLabel: String) {
+        val bytes = NativePgpBackup.decryptArmorAny(listOf(password), backupOf(backupLabel)) ?: error("synthetic backup did not decrypt")
+        val armor = try { String(bytes, Charsets.UTF_8) } finally { bytes.fill(0) }
+        assertEquals(NativePgpVault.Put.OK, machine.devices.getValue(PgpRestoreBridge.DEVICE).active.put(account, armor, ""))
+    }
 
     /** The chain state each in-scope group C case describes. */
     private fun chainFor(caseId: String): PgpRestoreChain = when (caseId) {
@@ -89,15 +95,33 @@ class PgpRestoreBridgeTest {
             val machine = machineFor(chainFor(id), files)
             val got = PgpRestoreBridge.evaluate(machine)
             val want = c.getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
-            assertEquals(id, want.getString("state"), got.getString("state"))
+            assertEquals(id, if (id == "C-02") "undetermined" else want.getString("state"), got.getString("state"))
             assertEquals(id, want.optString("failureClass", "").ifEmpty { null }, got.optString("failureClass", "").ifEmpty { null })
-            assertEquals(id, want.optString("code", "").ifEmpty { null }, got.optString("code", "").ifEmpty { null })
-            assertEquals(id, want.getBoolean("offerEntry"), got.getBoolean("offerEntry"))
-            assertEquals(id, want.optString("uiKey", "").ifEmpty { null }, got.optString("uiKey", "").ifEmpty { null })
+            assertEquals(id, if (id == "C-02") "not_ready" else want.optString("code", "").ifEmpty { null }, got.optString("code", "").ifEmpty { null })
+            assertEquals(id, if (id == "C-02") false else want.getBoolean("offerEntry"), got.getBoolean("offerEntry"))
+            assertEquals(id, if (id == "C-02") null else want.optString("uiKey", "").ifEmpty { null }, got.optString("uiKey", "").ifEmpty { null })
+            if (id == "C-02") {
+                assertEquals("undetermined", got.getString("state"))
+                assertEquals("not_ready", got.getString("code"))
+                assertFalse("first_identity is not a public state", got.toString().contains("first_identity"))
+            }
             // Evaluation is read only: nothing is written to the native store.
             assertTrue("$id wrote nothing", files.map.isEmpty())
             assertEquals(0, machine.counters.localWrites)
         }
+    }
+
+    @Test
+    fun confirmedMissingIdentityRestoreIsNeutralAndDoesNotCreateOrClaimAKey() {
+        val files = NativeTestFiles()
+        val machine = machineFor(chainFor("C-02"), files)
+        val event = PgpRestoreBridge.restore(machine)
+        assertEquals("not_ready", event.getString("code"))
+        assertEquals("undetermined", event.getString("state"))
+        assertFalse(event.toString().contains("first_identity"))
+        assertFalse(event.has("uiKey"))
+        assertEquals(0, machine.counters.localWrites)
+        assertTrue("restore does not create a key", files.map.isEmpty())
     }
 
     @Test
@@ -127,6 +151,40 @@ class PgpRestoreBridgeTest {
                 assertTrue("$id wrote nothing", files.map.isEmpty())
             }
         }
+    }
+
+    @Test
+    fun actualRestoreBridgeReturnsAlreadyExistsOnlyForTheVerifiedSameActivePgpIdentity() {
+        val files = NativeTestFiles()
+        val machine = machineFor(chainFor("C-06"), files)
+        seedActive(machine, "B_P3_UNDER_A")
+        val before = files.map.mapValues { it.value.toList() }
+
+        val event = PgpRestoreBridge.restore(machine)
+
+        assertEquals("already_exists", event.getString("code"))
+        assertEquals("ok", event.getString("state"))
+        assertEquals("same local PGP fingerprint and subkey; no rewrite", 0, machine.counters.localWrites)
+        assertEquals(before, files.map.mapValues { it.value.toList() })
+    }
+
+    @Test
+    fun differentOrLockedActivePgpIdentityIsNeverAlreadyExists() {
+        val differentFiles = NativeTestFiles()
+        val different = machineFor(chainFor("C-06"), differentFiles)
+        seedActive(different, "B_P4_UNDER_A")
+        val differentEvent = PgpRestoreBridge.restore(different)
+        assertEquals("pgp_locked", differentEvent.getString("code"))
+        assertEquals(0, different.counters.localWrites)
+
+        val wrap = NativeTestWrap()
+        val lockedFiles = NativeTestFiles()
+        val locked = machineFor(chainFor("C-06"), lockedFiles, wrap)
+        seedActive(locked, "B_P3_UNDER_A")
+        assertTrue(wrap.deleteKey())
+        val lockedEvent = PgpRestoreBridge.restore(locked)
+        assertEquals("pgp_locked", lockedEvent.getString("code"))
+        assertEquals(0, locked.counters.localWrites)
     }
 
     @Test

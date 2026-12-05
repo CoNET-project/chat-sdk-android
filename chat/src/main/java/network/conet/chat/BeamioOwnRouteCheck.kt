@@ -192,9 +192,10 @@ internal object BeamioOwnRouteCheck {
             val armor = try {
                 String(ConetChatCryptoUtil.base64Decode(routeB64.replace(Regex("\\s+"), "")), Charsets.UTF_8).replace("\r", "").trim()
             } catch (_: Exception) {
-                ""
+                return ChainRoute.Error("bad_route_armor")
             }
-            if (!armor.contains("BEGIN PGP PUBLIC KEY")) return ChainRoute.Empty
+            if (!armor.contains("BEGIN PGP PUBLIC KEY")) return ChainRoute.Error("bad_route_armor")
+            if (routeKeyId(armor).isEmpty()) return ChainRoute.Error("bad_route_armor")
             ChainRoute.Ok(routeId.uppercase(), armor)
         } catch (e: Exception) {
             ChainRoute.Error("bad_reply")

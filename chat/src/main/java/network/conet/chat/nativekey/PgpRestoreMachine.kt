@@ -380,6 +380,8 @@ internal class PgpRestoreMachine(
         val code: String? = null,
         val reevaluated: String? = null,
         val idemKey: String? = null,
+        /** Bridge-only signal; omitted from the accepted state-machine vectors. */
+        internal val alreadyExists: Boolean = false,
     )
 
     val counters = Counters()
@@ -711,6 +713,9 @@ internal class PgpRestoreMachine(
             dev.ui = PgpRestoreUi("failed", "fingerprint_mismatch", offerEntry = true, observedVersion = v, code = "pgp_fingerprint_mismatch")
             return "failed:fingerprint_mismatch"
         }
+        // The chain backup is already verified above. Only a readable active key for this device/account whose
+        // fingerprint and subkey match that registered backup is an existing identity; do not treat a locked or
+        // different active slot as success.
         if (write && !onChain.sameAs(identityOf(dev))) {
             // 2026-11-16 (keep the user's data): the automatic restore writes only into an empty slot. A locked record (marker or
             // record missing) is an unknown state, not an empty one, and a different readable key needs the user's replacement (P-IMP-REPLACE).
@@ -768,12 +773,14 @@ internal class PgpRestoreMachine(
         val dev = devices.getValue(devId)
         retryPendingCleanup(dev)
         runCatching { orphanErased(dev) }
+        val activeBefore = if (dev.active.state() is NativePgpVault.State.Ready) dev.active.identity() else null
         val r = evalRestore(dev)
         if (crashAt == "after_store" && identityOf(dev) != null && r == "ok") {
             crash(dev)
             return Step("crashed")
         }
-        return Step(r)
+        val alreadyExists = activeBefore != null && r == "ok" && activeBefore.sameAs(dev.active.identity())
+        return Step(r, alreadyExists = alreadyExists)
     }
 
     /** The user taps the entry (a failure or a first identity). Only the confirmation screen opens; nothing is written. */

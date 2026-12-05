@@ -815,7 +815,7 @@ internal class DeviceFlagFiles(private val files: VaultFiles, private val report
         files.write(ADDRESS, eoa.lowercase().toByteArray(Charsets.UTF_8))
         if (previous == null || !previous.equals(eoa, ignoreCase = true)) {
             VoiceEphemeral.clearAll()
-            AccountPointerEvents.notifyChanged()
+            AccountPointerEvents.notifyChanged(eoa)
         }
     }
 
@@ -1919,6 +1919,37 @@ object BeamioShellRecordImport {
  * voice keys; a lock does not). The module installs the listener once; the exit only notifies.
  */
 internal object AccountPointerEvents {
+    private val walletGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
+    @Volatile
+    private var currentEoa: String? = null
+
+    /** Monotonic owner epoch. It changes even when an account switches A→B→A. */
+    fun generation(): Long = walletGeneration.get()
+
+    /** Current wallet owner from the same successful pointer/current-wallet boundary that emitted the event. */
+    fun ownerEoa(): String? = currentEoa
+
+    /** A session may act only for the owner and epoch it captured. */
+    fun owns(eoa: String, generation: Long): Boolean =
+        walletGeneration.get() == generation && currentEoa?.equals(eoa, ignoreCase = true) == true
+
+    /** Bind an owner only after the native wallet has been verified for the request's EOA. */
+    fun establishVerifiedOwner(eoa: String, expectedGeneration: Long): Long? {
+        if (walletGeneration.get() != expectedGeneration) return null
+        val normalized = eoa.lowercase()
+        if (currentEoa?.equals(normalized, ignoreCase = true) == true) return walletGeneration.get()
+        currentEoa = normalized
+        val next = walletGeneration.incrementAndGet()
+        try {
+            onChange?.invoke()
+            lastFailure = null
+        } catch (e: Exception) {
+            lastFailure = e.javaClass.simpleName
+        }
+        return next
+    }
+
     @Volatile
     var onChange: (() -> Unit)? = null
 
@@ -1927,7 +1958,9 @@ internal object AccountPointerEvents {
     var lastFailure: String? = null
         private set
 
-    fun notifyChanged() {
+    fun notifyChanged(eoa: String? = null) {
+        currentEoa = eoa?.lowercase()
+        walletGeneration.incrementAndGet()
         try {
             onChange?.invoke()
             lastFailure = null

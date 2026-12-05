@@ -190,8 +190,9 @@ class HistoryBatchTest {
     private fun read(s: BeamioConetChatHistoryStore, query: String? = null): List<BeamioConetChatHistoryStore.Entry> {
         val done = CountDownLatch(1)
         var out: List<BeamioConetChatHistoryStore.Entry> = emptyList()
-        s.read(if (query == null) null else JSONObject().put("query", query)) {
-            out = it
+        s.read(if (query == null) null else JSONObject().put("query", query)) { result ->
+            out = (result as? BeamioConetChatHistoryStore.ReadOutcome.Available)?.entries
+                ?: error("history corpus not ready for this read")
             done.countDown()
         }
         assertTrue(done.await(30, TimeUnit.SECONDS))

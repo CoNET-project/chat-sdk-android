@@ -194,13 +194,107 @@ class HistoryLocalIntegrationTest {
         net.fetchCalls.set(0)
         val s = r.localStore()!!
         assertEquals(3, s.openConversation(peer, vp).items.size)
-        val legacy = java.util.concurrent.LinkedBlockingQueue<Int>()
-        r.read(JSONObject().put("peer", peer)) { legacy.add(it.size) }
-        assertEquals(3, legacy.poll(10, TimeUnit.SECONDS))
+        val reads = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.ReadOutcome>()
+        r.read(JSONObject().put("peer", peer)) { reads.add(it) }
+        val read = reads.poll(10, TimeUnit.SECONDS) as BeamioConetChatHistoryStore.ReadOutcome.Available
+        assertEquals(3, read.entries.size)
         assertEquals("no network on read path: snapshot", 0, net.snapCalls.get())
         assertEquals("no network on read path: fragments", 0, net.fetchCalls.get())
         net.online = false
         assertEquals(3, s.openConversation(peer, vp).items.size)
+    }
+
+    @Test
+    fun readDistinguishesNotReadyFromAValidEmptyCorpus() {
+        val r = store(eoa, tmp.newFolder("read-not-ready"), FakeNet(Chain()))
+        val outcomes = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.ReadOutcome>()
+        r.read(null) { outcomes.add(it) }
+        assertTrue(outcomes.poll(10, TimeUnit.SECONDS) is BeamioConetChatHistoryStore.ReadOutcome.NotReady)
+
+        prepare(r)
+        r.read(null) { outcomes.add(it) }
+        val available = outcomes.poll(10, TimeUnit.SECONDS) as BeamioConetChatHistoryStore.ReadOutcome.Available
+        assertTrue("an unlocked, ready store with no records is a valid empty result", available.entries.isEmpty())
+    }
+
+    @Test
+    fun firstScreenReadUsesLocalRowsBeforeAnyIpfsRequest() {
+        val chain = Chain()
+        seedChat(chain)
+        val net = FakeNet(chain)
+        val s = store(eoa, tmp.newFolder("first-local"), net)
+        prepare(s)
+        sync(s)
+        net.snapCalls.set(0)
+        net.fetchCalls.set(0)
+        val outcomes = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.ReadOutcome>()
+        s.readLocalThenRestore(JSONObject().put("peer", peer)) { outcomes.add(it) }
+        val result = outcomes.poll(10, TimeUnit.SECONDS) as BeamioConetChatHistoryStore.ReadOutcome.Available
+        assertEquals(3, result.entries.size)
+        assertEquals("local hit must not wait on IPFS", 0, net.snapCalls.get())
+        assertEquals("local hit must not fetch fragments", 0, net.fetchCalls.get())
+    }
+
+    @Test
+    fun firstScreenReadRestoresIpfsAfterLocalEmptyAndReturnsEmptyAfterFailedRecovery() {
+        val chain = Chain()
+        seedChat(chain)
+        val net = FakeNet(chain)
+        val s = store(eoa, tmp.newFolder("first-restore"), net)
+        prepare(s)
+        val outcomes = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.ReadOutcome>()
+        s.readLocalThenRestore(JSONObject().put("peer", peer)) { outcomes.add(it) }
+        val restored = outcomes.poll(30, TimeUnit.SECONDS) as BeamioConetChatHistoryStore.ReadOutcome.Available
+        assertEquals(3, restored.entries.size)
+        assertTrue("empty local store must attempt a head read", net.snapCalls.get() > 0)
+        assertTrue("restored records must be fetched", net.fetchCalls.get() > 0)
+
+        val failedNet = FakeNet(Chain()).also { it.online = false }
+        val failed = store(eoa, tmp.newFolder("first-restore-failed"), failedNet)
+        prepare(failed)
+        val failedOutcomes = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.ReadOutcome>()
+        failed.readLocalThenRestore(null) { failedOutcomes.add(it) }
+        val display = failedOutcomes.poll(30, TimeUnit.SECONDS) as BeamioConetChatHistoryStore.ReadOutcome.Available
+        assertTrue("failed restore has a valid empty display result", display.entries.isEmpty())
+        assertTrue("failed restore remains distinguishable internally from no RPC record", failedNet.snapCalls.get() > 0)
+    }
+
+    @Test
+    fun concurrentFirstScreenReadsBothCompleteAgainstTheirBoundStore() {
+        val chain = Chain()
+        seedChat(chain)
+        val s = store(eoa, tmp.newFolder("concurrent-reads"), FakeNet(chain))
+        prepare(s)
+        sync(s)
+        val outcomes = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.ReadOutcome>()
+        val start = CountDownLatch(1)
+        val done = CountDownLatch(2)
+        val a = Thread { start.await(); s.read(JSONObject().put("peer", peer)) { outcomes.add(it); done.countDown() } }
+        val b = Thread { start.await(); s.read(JSONObject().put("peer", other)) { outcomes.add(it); done.countDown() } }
+        a.start(); b.start(); start.countDown()
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        val results = listOf(outcomes.poll(), outcomes.poll()).map { it as BeamioConetChatHistoryStore.ReadOutcome.Available }
+        assertEquals(listOf(0, 3), results.map { it.entries.size }.sorted())
+        assertTrue(results.flatMap { it.entries }.all { entry -> entry.peer == peer })
+    }
+
+    @Test
+    fun historyLoadSeparatesAcceptedEmptyFromUnavailableAndIncomplete() {
+        val net = FakeNet(Chain())
+        val s = store(eoa, tmp.newFolder("load-outcomes"), net)
+        val outcomes = java.util.concurrent.LinkedBlockingQueue<BeamioConetChatHistoryStore.LoadOutcome>()
+        val emptyBuffers = java.util.concurrent.LinkedBlockingQueue<Int>()
+        s.load(null, { _, entries, _ -> emptyBuffers.add(entries.size) }) { outcomes.add(it) }
+        assertEquals(BeamioConetChatHistoryStore.LoadOutcome.NOT_READY, outcomes.poll(10, TimeUnit.SECONDS))
+
+        prepare(s)
+        s.load(null, { _, entries, _ -> emptyBuffers.add(entries.size) }) { outcomes.add(it) }
+        assertEquals(BeamioConetChatHistoryStore.LoadOutcome.ACCEPTED, outcomes.poll(10, TimeUnit.SECONDS))
+        assertEquals("valid empty remote corpus is explicit", 0, emptyBuffers.poll(10, TimeUnit.SECONDS))
+
+        net.online = false
+        s.load(null, { _, _, _ -> }) { outcomes.add(it) }
+        assertEquals(BeamioConetChatHistoryStore.LoadOutcome.FAILED, outcomes.poll(10, TimeUnit.SECONDS))
     }
 
     @Test

@@ -114,6 +114,14 @@ class BeamioConetChatHistoryStore(
     @Volatile
     internal var transport: ((String, String, Int) -> Pair<Int, String>)? = null
 
+    enum class LoadOutcome { ACCEPTED, NOT_READY, FAILED, INCOMPLETE }
+
+    sealed interface ReadOutcome {
+        data class Available(val entries: List<Entry>) : ReadOutcome
+        object NotReady : ReadOutcome
+        object Failed : ReadOutcome
+    }
+
     data class IndexRecord(
         val seq: Int,
         val cid: String,
@@ -337,27 +345,40 @@ class BeamioConetChatHistoryStore(
     fun load(
         options: JSONObject?,
         emitBuffer: (peer: String, entries: List<Entry>, isTail: Boolean) -> Unit,
-        done: () -> Unit,
+        done: (LoadOutcome) -> Unit,
     ) {
         loadLock.withLock { loadsInFlight++ }
         queue.execute {
+            var outcome = LoadOutcome.ACCEPTED
             try {
-                if (!ready) return@execute
-                val tailCount = options?.optInt("tailCount", 60)?.takeIf { it > 0 } ?: 60
-                val localOnly = options?.optBoolean("localOnly", false) ?: false
-                val emitAll = options?.optString("emit", "fresh") == "all"
-                val peerFilter = options?.optString("peer", "")?.lowercase()?.takeIf { it.isNotEmpty() }
-                if (peerFilter == null) lastEmit = emitBuffer
-                if (!localOnly) syncFromHead()
-                publishRecords(peerFilter, tailCount, emitAll, emitBuffer)
+                if (!ready || destroyed) {
+                    outcome = LoadOutcome.NOT_READY
+                } else {
+                    val tailCount = options?.optInt("tailCount", 60)?.takeIf { it > 0 } ?: 60
+                    val localOnly = options?.optBoolean("localOnly", false) ?: false
+                    val emitAll = options?.optString("emit", "fresh") == "all"
+                    val peerFilter = options?.optString("peer", "")?.lowercase()?.takeIf { it.isNotEmpty() }
+                    if (peerFilter == null) lastEmit = emitBuffer
+                    if (!localOnly) {
+                        outcome = when (syncFromHeadResult()) {
+                            SyncResult.CHANGED, SyncResult.UNCHANGED -> LoadOutcome.ACCEPTED
+                            SyncResult.FAILED -> LoadOutcome.FAILED
+                            SyncResult.INCOMPLETE -> LoadOutcome.INCOMPLETE
+                        }
+                    }
+                    // Keep serving already-held entries when the remote sync fails; the outcome still tells the caller
+                    // that the complete corpus was not confirmed.
+                    publishRecords(peerFilter, tailCount, emitAll, emitBuffer)
+                }
             } catch (e: Exception) {
                 log("warn", "[history] load failed: ${e.message}")
+                outcome = LoadOutcome.FAILED
             } finally {
                 loadLock.withLock {
                     loadsInFlight--
                     loadIdle.signalAll()
                 }
-                done()
+                done(outcome)
             }
         }
     }
@@ -716,11 +737,16 @@ class BeamioConetChatHistoryStore(
      * Global read of the held corpus plus entries still waiting to be written. Answers from the
      * local store only: it never waits for a sync or the network (spec 9.1, T-15, T-16).
      */
-    fun read(options: JSONObject?, completion: (List<Entry>) -> Unit) {
+    fun read(options: JSONObject?, completion: (ReadOutcome) -> Unit) {
         readQueue.execute {
             try {
-                if (!ready) {
-                    completion(emptyList())
+                if (!ready || destroyed) {
+                    completion(ReadOutcome.NotReady)
+                    return@execute
+                }
+                val s = local
+                if (s == null || !s.isUnlocked) {
+                    completion(ReadOutcome.NotReady)
                     return@execute
                 }
                 val peer = options?.optString("peer", "")?.lowercase()?.takeIf { it.isNotEmpty() }
@@ -732,8 +758,7 @@ class BeamioConetChatHistoryStore(
                     val text = body.lowercase()
                     return terms.all { text.contains(it) }
                 }
-                val s = local
-                val held = if (s != null && s.isUnlocked) s.snapshotEntries(peer) else emptyList()
+                val held = s.snapshotEntries(peer)
                 val entries = ArrayList<Entry>()
                 var seq = 0
                 for (h in held) {
@@ -747,10 +772,50 @@ class BeamioConetChatHistoryStore(
                     entries.add(Entry(provisionalSeq++, w.ts, w.peer, w.dir, w.key, w.body))
                 }
                 entries.sortWith(compareBy<Entry>({ it.ts }, { it.seq }))
-                completion(if (limit > 0 && entries.size > limit) entries.takeLast(limit) else entries)
+                completion(ReadOutcome.Available(if (limit > 0 && entries.size > limit) entries.takeLast(limit) else entries))
             } catch (e: Exception) {
                 log("warn", "[history] read failed: ${e.javaClass.simpleName}")
-                completion(emptyList())
+                completion(ReadOutcome.Failed)
+            }
+        }
+    }
+
+    /**
+     * Chat's first-screen path: answer from the current EOA's local store first. If it is empty or
+     * unreadable, perform one read-only chain/IPFS restore and read the same account's local store
+     * again. A failed restore is logged distinctly, while the page receives an empty display result
+     * after the bounded recovery attempt. No pointer or history record is written by this path.
+     */
+    fun readLocalThenRestore(options: JSONObject?, completion: (ReadOutcome) -> Unit) {
+        // Queue behind prepare so a first Chat request arriving immediately after init does not
+        // turn wallet-signature prewarming into a public not_ready result.
+        queue.execute {
+            if (!ready || destroyed) {
+                completion(ReadOutcome.NotReady)
+                return@execute
+            }
+            read(options) { localResult ->
+                if (localResult is ReadOutcome.Available && localResult.entries.isNotEmpty()) {
+                    completion(localResult)
+                    return@read
+                }
+                if (localResult == ReadOutcome.NotReady) {
+                    completion(ReadOutcome.NotReady)
+                    return@read
+                }
+                startFullSync { restored ->
+                    if (!restored) log("warn", "[history] read restore ended unavailable; returning no display rows")
+                    read(options) { afterRestore ->
+                        if (afterRestore is ReadOutcome.Available && afterRestore.entries.isNotEmpty()) {
+                            completion(afterRestore)
+                        } else {
+                            if (afterRestore is ReadOutcome.Failed) {
+                                log("warn", "[history] read after restore unavailable; returning no display rows")
+                            }
+                            completion(ReadOutcome.Available(emptyList()))
+                        }
+                    }
+                }
             }
         }
     }

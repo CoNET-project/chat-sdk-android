@@ -24,6 +24,7 @@ internal class BeamioConetChatListenSession {
     private var generation = 0
     private var running = false
     private var paused = false
+    private var firstFailureLoggedGeneration = -1
     private var sseHandle: BeamioSiCipherPost.SseHandle? = null
     /** Last frame from the mailbox that opened with this listen's stream key (ms). */
     @Volatile private var lastSealedFrameAtMs = 0L
@@ -112,7 +113,19 @@ internal class BeamioConetChatListenSession {
             try {
                 reopenNow = runOneListen(app, session, gen, onStatus, onInbound)
             } catch (e: Exception) {
-                if (stillAlive(gen)) onStatus("reconnecting", e.message ?: "listen_error")
+                if (stillAlive(gen)) {
+                    val firstFailure = synchronized(lock) {
+                        if (firstFailureLoggedGeneration == gen) false else {
+                            firstFailureLoggedGeneration = gen
+                            true
+                        }
+                    }
+                    if (firstFailure) {
+                        val stage = SessionRouteRefresh.failureStage(e)
+                        Log.w(TAG, "listen first failure stage=${stage.wire}")
+                    }
+                    onStatus("reconnecting", e.message ?: "listen_error")
+                }
             }
             if (!stillAlive(gen)) break
             // The mailbox answered on this try: the network works, start the backoff over.
@@ -181,22 +194,32 @@ internal class BeamioConetChatListenSession {
             .put("streamKey", ConetChatCryptoUtil.base64Encode(streamKey))
             .toString()
 
-        val signature = await(30) { cb ->
-            BeamioConetChatSignBroker.requestEip191(message, completion = cb)
+        val signature = try {
+            await<String>(30) { cb -> BeamioConetChatSignBroker.requestEip191(message, completion = cb) }
+        } catch (e: Exception) {
+            throw SessionRouteRefresh.StageFailure(SessionRouteRefresh.FailureStage.WALLET_SIGN, e)
         }
-        val innerArmor = await(20) { cb ->
-            BeamioOpenPgpHost.shared(app).encryptSignedRouteCommand(message, signature, ownRoute, cb)
+        val innerArmor = try {
+            await<String>(20) { cb -> BeamioOpenPgpHost.shared(app).encryptSignedRouteCommand(message, signature, ownRoute, cb) }
+        } catch (e: Exception) {
+            throw SessionRouteRefresh.StageFailure(SessionRouteRefresh.FailureStage.ROUTE_ENCRYPTION, e)
         }
         if (!stillAlive(gen)) return false
 
         // Only nodes with a PGP route key are entries. Without a key the entry cannot be wrapped, and the inner armor is
         // never sent unwrapped, so there is no fallback to unkeyed nodes.
         val roster = BeamioChatPgpStore.keyedEntries(session.nodes.map { it.asStoreNode() }, mailboxIps)
-        if (roster.isEmpty()) throw IllegalStateException("no_entry_key")
+        if (roster.isEmpty()) {
+            throw SessionRouteRefresh.StageFailure(
+                SessionRouteRefresh.FailureStage.NO_ENTRY_KEY,
+                IllegalStateException("no_entry_key"),
+            )
+        }
         val siNodes = roster.values.toList()
 
         val skip = mailboxIps.toMutableSet()
         var lastError: String? = null
+        var lastFailureStage = SessionRouteRefresh.FailureStage.ENTRY_WRAP
         for (attempt in 0 until MAX_ENTRY_ATTEMPTS) {
             if (!stillAlive(gen)) return false
             val picked = BeamioSiCipherPost.getRandomNode(siNodes, skip) ?: break
@@ -211,31 +234,40 @@ internal class BeamioConetChatListenSession {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "mailbox_listen entry=$entryIp wrap failed: ${e.message}; entry skipped")
+                lastFailureStage = SessionRouteRefresh.FailureStage.ENTRY_WRAP
                 continue
             }
             Log.i(TAG, "mailbox_listen entry=$entryIp domain=${entry.domain} route=${routeKeyId.ifEmpty { "?" }}")
             val started = System.currentTimeMillis()
-            val err = openSse(app, url, armored, streamKey, session, gen, entry.domain, onStatus, onInbound)
+            val err = try {
+                openSse(app, url, armored, streamKey, session, gen, entry.domain, onStatus, onInbound)
+            } catch (e: Exception) {
+                throw SessionRouteRefresh.StageFailure(SessionRouteRefresh.FailureStage.SSE_OPEN, e)
+            }
             val latency = (System.currentTimeMillis() - started).toInt()
-            if (err == null) return false
+            val errValue = err ?: return false
             when {
-                err.startsWith("HTTP 0") || err.contains("ConnectException", true) ||
-                    err.contains("SocketTimeout", true) || err.contains("UnknownHost", true) ||
-                    err.contains("Failed to connect", true) || err.contains("unreachable", true) ->
+                errValue.startsWith("HTTP 0") || errValue.contains("ConnectException", true) ||
+                    errValue.contains("SocketTimeout", true) || errValue.contains("UnknownHost", true) ||
+                    errValue.contains("Failed to connect", true) || errValue.contains("unreachable", true) ->
                     BeamioSiCipherPost.scoreEntry(entryIp, reachable = false, latencyMs = latency)
-                err.startsWith("HTTP ") ->
+                errValue.startsWith("HTTP ") ->
                     BeamioSiCipherPost.scoreEntry(entryIp, reachable = true, latencyMs = 500)
-                err == "root_stop" || err == "server_closed" ->
+                errValue == "root_stop" || errValue == "server_closed" ->
                     BeamioSiCipherPost.scoreEntry(entryIp, reachable = true, latencyMs = minOf(latency, 400))
             }
-            lastError = err
-            if (err == "root_stop" || !stillAlive(gen)) return false
+            lastError = errValue
+            lastFailureStage = SessionRouteRefresh.FailureStage.SSE_OPEN
+            if (errValue == "root_stop" || !stillAlive(gen)) return false
             // The mailbox registered this listen under its instanceId. Reusing this
             // command on another entry lets the old socket's late close remove the
             // new session at the mailbox: build a new command instead.
             if (lastSealedFrameAtMs >= started) return true
         }
-        throw IllegalStateException(lastError ?: "all_entries_failed")
+        throw SessionRouteRefresh.StageFailure(
+            lastFailureStage,
+            IllegalStateException(lastError ?: "all_entries_failed"),
+        )
     }
 
     /** Returns `null` when the stream ended cleanly (caller stops), else the close reason. */

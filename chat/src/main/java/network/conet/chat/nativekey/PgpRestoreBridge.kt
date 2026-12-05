@@ -13,7 +13,12 @@ internal object PgpRestoreBridge {
     /** The device id the production wiring uses for the account's vault. */
     const val DEVICE = "A"
 
-    private fun stateOf(ui: PgpRestoreUi): String = if (ui.state == "blocked") "undetermined" else ui.state
+    // first_identity is an internal initialization decision. The public bridge reports a neutral
+    // pending state while the SDK's idempotent initializer prepares/registers the identity.
+    private fun stateOf(ui: PgpRestoreUi): String = when (ui.state) {
+        "blocked", "first_identity" -> "undetermined"
+        else -> ui.state
+    }
 
     /**
      * The `pgpRestoreEvaluate` result: `{state, failureClass, code, offerEntry, uiKey, legacy, chain}` (§25.35.2; §13 for legacy and chain).
@@ -26,9 +31,9 @@ internal object PgpRestoreBridge {
         return JSONObject()
             .put("state", stateOf(ui))
             .put("failureClass", ui.failureClass ?: JSONObject.NULL)
-            .put("code", ui.code ?: JSONObject.NULL)
-            .put("offerEntry", ui.offerEntry)
-            .put("uiKey", ui.uiKey() ?: JSONObject.NULL)
+            .put("code", if (ui.state == "first_identity") "not_ready" else ui.code?.takeUnless { it.startsWith("first_identity") } ?: JSONObject.NULL)
+            .put("offerEntry", ui.offerEntry && ui.state != "first_identity")
+            .put("uiKey", if (ui.state == "first_identity") JSONObject.NULL else ui.uiKey() ?: JSONObject.NULL)
             .put("legacy", legacy)
             .put("chain", chain)
     }
@@ -38,20 +43,20 @@ internal object PgpRestoreBridge {
      * `reqId`. `code` is `ok` on success, the failure code otherwise, and `pgp_source_unavailable` when the machine gives no code.
      */
     fun restore(machine: PgpRestoreMachine, devId: String = DEVICE): JSONObject {
-        machine.restore(devId)
+        val step = machine.restore(devId)
         val ui = machine.devices.getValue(devId).ui
         // The request was accepted and the material it needs became unavailable before any write (the passcode package is not provided, or the storage
         // cannot be read): one `cancelled`, no data, nothing written (vector C-28). Nothing here reads a UI lock.
         if (ui.state == "blocked" && ui.code == "wallet_not_ready") return JSONObject().put("code", "cancelled")
         val state = stateOf(ui)
         val code = when (state) {
-            "ok" -> "ok"
-            "first_identity" -> "first_identity"
+            "ok" -> if (step.alreadyExists) "already_exists" else ui.code ?: "ok"
+            "undetermined" -> ui.code?.takeUnless { it.startsWith("first_identity") } ?: "not_ready"
             else -> ui.code ?: "pgp_source_unavailable"
         }
         val out = JSONObject().put("code", code).put("state", state)
         ui.failureClass?.let { out.put("failureClass", it) }
-        ui.uiKey()?.let { out.put("uiKey", it) }
+        if (ui.state != "first_identity") ui.uiKey()?.let { out.put("uiKey", it) }
         return out
     }
 
