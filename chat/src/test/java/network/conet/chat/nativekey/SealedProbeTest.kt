@@ -159,12 +159,7 @@ class SealedProbeTest {
     }
 
     @Test
-    fun theProbeAndThePutLogOnlyReasonsNeverNames() {
-        val probe = File("src/main/java/network/conet/chat/nativekey/AndroidNativeWallet.kt").readText()
-        assertTrue(probe.contains("DiagTiming.log(\"vault.sealedProbe\", DiagTiming.now(), \"sealed=\$sealed plainMarkers=\$plain\")"))
-        val vault = File("src/main/java/network/conet/chat/nativekey/NativePgpVault.kt").readText()
-        assertTrue(vault.contains("DiagTiming.log(\"vault.put:seal\", DiagTiming.now(), e.javaClass.simpleName)"))
-        assertTrue(vault.contains("DiagTiming.log(\"vault.put:write\", DiagTiming.now(), e.javaClass.simpleName)"))
+    fun theAutoRecoveryRetryCarriesOnlyTheCode() {
         val auto = File("src/main/java/network/conet/chat/nativekey/AutoRecovery.kt").readText()
         assertTrue(auto.contains("retry(\"vault_write_failed:\${put.code}\")"))
     }

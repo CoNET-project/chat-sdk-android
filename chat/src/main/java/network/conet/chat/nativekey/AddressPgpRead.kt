@@ -83,18 +83,9 @@ internal object AddressPgpRead {
      * Reads the record and the backup for [eoa] at one block. Any failure, including a malformed answer, is
      * `Result.failure` with [SOURCE_UNAVAILABLE].
      */
-    private inline fun <T> step(name: String, block: () -> T): T {
-        val t0 = DiagTiming.now()
-        try {
-            return block()
-        } catch (e: Exception) {
-            DiagTiming.log("chain.step:$name", t0, "fail:" + e.javaClass.simpleName)
-            throw e
-        }
-    }
+    private inline fun <T> step(@Suppress("UNUSED_PARAMETER") name: String, block: () -> T): T = block()
 
     fun snapshot(rpc: Rpc, contract: String, eoa: String): Result<Snapshot> = runCatching {
-        // diag5 (logging only): each step logs its label, milliseconds and the exception class on failure. No message, no content.
         val tag = step("blockNumber") { rpc.call("eth_blockNumber", JSONArray()) as? String ?: error(SOURCE_UNAVAILABLE) }
         val recordHex = step("record") {
             rpc.call(

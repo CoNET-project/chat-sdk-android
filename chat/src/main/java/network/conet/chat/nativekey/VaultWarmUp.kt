@@ -71,7 +71,7 @@ internal object VaultWarmUp {
             try {
                 body()
             } catch (_: Throwable) {
-                DiagTiming.log("warmup.step", DiagTiming.now(), "fail:${s.name}")
+                // The step failed: nothing is logged and the warm-up goes on.
             }
         }
     }
@@ -98,9 +98,7 @@ internal object VaultWarmUp {
     internal fun refreshIdentity(eoa: String, vaultFor: (String) -> NativePgpVault): String? {
         val vault = vaultFor(eoa)
         if (PublicIdentitySnapshot.lookup(eoa, vault.fileSignature()) is PublicIdentitySnapshot.Lookup.Hit) return null
-        val t0 = DiagTiming.now()
-        val kind = PublicIdentitySnapshot.refresh(vault)
-        DiagTiming.log("publicIdentity.refresh", t0, "kind=${kind.name}")
+        PublicIdentitySnapshot.refresh(vault)
         return eoa
     }
 
@@ -160,7 +158,7 @@ internal object VaultWarmUp {
             try {
                 refreshIdentity(key, vaultFor)
             } catch (_: Throwable) {
-                DiagTiming.log("warmup.step", DiagTiming.now(), "fail:PUBLIC_IDENTITY")
+                // The identity refresh failed: nothing is logged; the key leaves the pending set below.
             } finally {
                 identityPending.remove(key)
             }

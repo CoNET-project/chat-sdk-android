@@ -37,7 +37,6 @@ internal object KpgpUpgrade {
     ): FirstIdentityCoordinator.Result {
         val dev = NativeWallet.pgpRestoreDevice(app, eoa, "first")
         val vault = NativeWallet.vault(app)
-        val t = DiagTiming.now()
         fun currentPermit(): RotationPermit? { return try {
             val chain = readSingleTimed(eoa)
             val registered = chain.registeredKey() as? RegisteredKeyRead.Present ?: return null
@@ -120,7 +119,6 @@ internal object KpgpUpgrade {
             bases = FIRST_IDENTITY_BASES,
             poster = ChatRouteSubmit.HttpPoster,
             nowMs = { nowSec * 1000L },
-            log = { code -> DiagTiming.log("firstIdentity", t, code) },
             emit = { status -> FirstIdentityEvents.emit(eoa, status) },
             lockState = { lockStateOf(app, eoa, storeAccount) },
             mode = mode,
@@ -175,10 +173,7 @@ internal object KpgpUpgrade {
      * the sub-reason of a failure are logged as codes (the SDK log only).
      */
     private fun readSingleTimed(eoa: String): AddressPgpChain {
-        val t = DiagTiming.now()
-        val chain = AddressPgpChain.readSingle(eoa, rpcFor = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) })
-        DiagTiming.log("autorecovery.chainread", t, chain.registeredKeyFailure() ?: "ok")
-        return chain
+        return AddressPgpChain.readSingle(eoa, rpcFor = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) })
     }
 
     /** The decision for [eoa], writing K_pgp from a valid L record. [record] null means no native record. */
@@ -202,20 +197,10 @@ internal object KpgpUpgrade {
         val publicArmor = record?.let { NativePgpKeyGen.publicArmorOf(it.privateArmor) }
         val keyIdOfRecord = record?.let { r -> NativePgp.parseSecret(r.privateArmor)?.let { NativePgpBackup.subkeyKeyId(it) } }
         val lValid = record != null && publicArmor != null && keyIdOfRecord != null && keyIdOfRecord == record.subkeyKeyId
-        // keyID consistency log (rc2.2-qa item 4): match, mismatch or unknown. The local key and the local keyID are never logged.
-        val lCheck = when {
-            record == null || keyIdOfRecord == null -> "unknown"
-            keyIdOfRecord == record.subkeyKeyId -> "match"
-            else -> "mismatch"
-        }
-        DiagTiming.log("kpgp.keyid", DiagTiming.now(), "L=$lCheck")
         var writeOk = false
         if (lValid && record != null && publicArmor != null && keyIdOfRecord != null) {
-            val tW = DiagTiming.now()
             writeOk = k.writeIfAbsent(eoa, PgpMigrationPolicy.WORKSPACE, keyIdOfRecord, registeredPublicArmor ?: publicArmor, record.privateArmor, nowSec) ==
                 AccountPgpKWrite.WRITTEN
-            // origin log (25.52Y.84 request): the label, the time and the code only. No key, no keyID.
-            DiagTiming.log("kpgp.write:upgradeL", tW, if (writeOk) "ok" else "fail")
         }
         return KpgpPolicy.decide(
             KpgpPolicy.Input(
@@ -233,7 +218,7 @@ internal object KpgpUpgrade {
 
     /** The device wrapper. K_pgp present: kept. A ready vault record: the original path. An empty vault slot: [AutoRecovery] with the account's key
      *  (a Ready wallet vault, or [storeAccount] of a vault with no record) used only in native code to open the chain backup. A locked slot is left
-     *  alone. [DiagTiming] gets reason codes only. */
+     *  alone. */
     fun fromDevice(
         app: Context,
         eoa: String,
@@ -375,13 +360,10 @@ internal object KpgpUpgrade {
                     record.privateArmor == kItem.optString("privateKeyArmor"))
                     return upgrade(store, eoa, null, userClick, nowSec, nativeConfirm)
                 val chainRead = readSingleTimed(eoa)
-                val t = DiagTiming.now()
                 val outcome = AutoRecovery.mirrorVault(eoa, record, store, chainRead, nowSec, lock = { lockStateOf(app, eoa, storeAccount) })
-                DiagTiming.log("autorecovery", t, outcome.logCode)
                 return outcome.expect
             }
             is NativePgpVault.State.Locked -> {
-                DiagTiming.log("autorecovery", DiagTiming.now(), "vault_locked")
                 return upgrade(store, eoa, null, userClick = false, nowSec = nowSec, nativeConfirm = false)
             }
             is NativePgpVault.State.NoKey -> Unit
@@ -404,7 +386,6 @@ internal object KpgpUpgrade {
             legacyReadable = false
             null
         }
-        val t0 = DiagTiming.now()
         val pending = NativeWallet.pgpRestoreDevice(app, eoa, "first").pending
         val outcome = AutoRecovery.recover(eoa, pgp, store, chainRead, legacy, forms, nowSec,
             lock = { lockStateOf(app, eoa, storeAccount) }, legacyReadable = legacyReadable,
@@ -417,10 +398,8 @@ internal object KpgpUpgrade {
                     is NativePgpVault.State.Locked -> throw java.io.IOException("pending unreadable")
                 }
             })
-        DiagTiming.log("autorecovery", t0, outcome.logCode)
         // 0.2.34: a registration this device cannot recover is replaced by a new key (rotation, read back before it becomes active).
         if (outcome.definitive) {
-            DiagTiming.log("autorecovery", DiagTiming.now(), "rotate")
             val permit = try {
                 if (!chainRead.backupReadable() || outcome.target == null) null else RotationPermit(outcome.target,
                     MessageDigest.getInstance("SHA-256").digest(chainRead.backupText().toByteArray(Charsets.UTF_8))

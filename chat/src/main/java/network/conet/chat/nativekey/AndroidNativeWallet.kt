@@ -75,43 +75,25 @@ class AndroidKeyWrap(
         create = { createKey() },
     )
 
-    override fun presence(): WrapKeyPresence = VaultPerf.keystore(VaultPerf.Op.PRESENCE) {
-        try {
-            aliasPresence()
-        } catch (_: Exception) {
-            WrapKeyPresence.UNKNOWN
-        }
+    override fun presence(): WrapKeyPresence = try {
+        aliasPresence()
+    } catch (_: Exception) {
+        WrapKeyPresence.UNKNOWN
     }
 
-    override fun seal(aad: ByteArray, plain: ByteArray): ByteArray = VaultPerf.keystore(VaultPerf.Op.SEAL) {
+    override fun seal(aad: ByteArray, plain: ByteArray): ByteArray {
         val key = sealKey()
-        logLevel(key)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key)
         c.updateAAD(aad)
-        c.iv + c.doFinal(plain)
-    }
-
-    /** Log only: the security level of the wrapping key (once per process), as an enumerated word. */
-    private fun logLevel(key: SecretKey) = VaultPerf.logWrapKeyLevelOnce {
-        val info = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, android.security.keystore.KeyInfo::class.java) as android.security.keystore.KeyInfo
-        if (Build.VERSION.SDK_INT >= 31) {
-            when (info.securityLevel) {
-                KeyProperties.SECURITY_LEVEL_STRONGBOX -> "STRONGBOX"
-                KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "TEE"
-                KeyProperties.SECURITY_LEVEL_SOFTWARE -> "SOFTWARE"
-                else -> "UNKNOWN"
-            }
-        } else {
-            if (info.isInsideSecureHardware) "SECURE_HARDWARE" else "SOFTWARE"
-        }
+        return c.iv + c.doFinal(plain)
     }
 
     /**
      *  (transient vs deterministic): a malformed input and an authentication failure (AEADBadTagException) are null (deterministic).
      * A keystore that cannot be read or used throws (transient, unknown): it is never folded into null.
      */
-    override fun open(aad: ByteArray, sealed: ByteArray): ByteArray? = VaultPerf.keystore(VaultPerf.Op.OPEN) { openTimed(aad, sealed) }
+    override fun open(aad: ByteArray, sealed: ByteArray): ByteArray? = openTimed(aad, sealed)
 
     private fun openTimed(aad: ByteArray, sealed: ByteArray): ByteArray? {
         if (sealed.size < 13) return null
@@ -120,7 +102,6 @@ class AndroidKeyWrap(
         } catch (e: Exception) {
             throw java.io.IOException("keystore unavailable: ${e.javaClass.simpleName}")
         } ?: return null
-        logLevel(key)
         val c = try {
             Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed.copyOfRange(0, 12))); updateAAD(aad) }
         } catch (e: Exception) {
@@ -194,13 +175,12 @@ internal fun sealKeyPlan(aliasPresent: Boolean, sealedRecordsExist: Boolean): Se
  *
  * The one other exclusion is a fixed list of plaintext markers that hold no secret ([KnownPlainMarkers]); a file of such a name counts as sealed
  * unless its content parses as the exact expected structure. Every other file, a name not on the list, a damaged marker, a temporary leftover, counts as
- * a sealed record, so a lost alias with any real or unknown record still fails closed. The log gets only the counts, never a name.
+ * a sealed record, so a lost alias with any real or unknown record still fails closed.
  */
 internal fun sealedRecordsIn(dir: File): Boolean {
     if (!dir.exists()) return false
     val names = dir.list() ?: throw IOException("vault directory cannot be listed")
     var sealed = 0
-    var plain = 0
     for (name in names) {
         if (!isSealedRecordName(name)) continue
         val markerBytes = if (KnownPlainMarkers.nameMatches(name)) {
@@ -208,9 +188,8 @@ internal fun sealedRecordsIn(dir: File): Boolean {
         } else {
             null
         }
-        if (KnownPlainMarkers.isPlain(name, markerBytes)) plain++ else sealed++
+        if (!KnownPlainMarkers.isPlain(name, markerBytes)) sealed++
     }
-    DiagTiming.log("vault.sealedProbe", DiagTiming.now(), "sealed=$sealed plainMarkers=$plain")
     return sealed > 0
 }
 

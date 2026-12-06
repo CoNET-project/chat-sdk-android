@@ -327,9 +327,6 @@ object BeamioConetChatModule {
         "shellRecordRead", "shellRecordWrite", "voiceEphemeralPrepare", "voiceEphemeralForget",
     )
 
-    /** The commands whose Keystore time is logged per call ([VaultPerf]). Names only. */
-    private val PERF_COMMANDS: Set<String> = setOf("pwaWalletSync", "identityPublic", "nativeMnemonicPreread")
-
     fun isAvailable(): Boolean = true
 
     /**
@@ -349,8 +346,6 @@ object BeamioConetChatModule {
      * (the shell dispatches them as a `cashtreesandroid` `CustomEvent`).
      */
     fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {
-        val t0 = network.conet.chat.nativekey.DiagTiming.now()
-        val perfMark = network.conet.chat.nativekey.VaultPerf.mark()
         val type = body.optString("type", "")
         val reqId: Any? = body.opt("reqId")
         val saved = answeredInCommand
@@ -375,9 +370,6 @@ object BeamioConetChatModule {
             }) { handleCommandInner(context, body, emit) }
         } finally {
             answeredInCommand = saved
-            network.conet.chat.nativekey.DiagTiming.log("handleCommand:$type", t0)
-            // For the three commands the page waits on, the Keystore operations and their milliseconds on this thread.
-            if (type in PERF_COMMANDS) network.conet.chat.nativekey.VaultPerf.log("cmd.$type", t0, perfMark, 0L)
         }
     }
 
@@ -1011,19 +1003,12 @@ object BeamioConetChatModule {
                 ack(reqId, false, error = "openpgp_not_ready")
                 return@ensureReady
             }
-            // diag4 (logging only): the init segments, with thread, milliseconds and the result.
-            val tAdopt = network.conet.chat.nativekey.DiagTiming.now()
             adoptNativeWallet(ctx, host, reqId, s.eoa) {
-                val tPgp = network.conet.chat.nativekey.DiagTiming.now()
                 val pgpOk = storeInitPgp(ctx, reqId, s.eoa, pgpArmorInInit, pgpPassphraseInInit)
-                network.conet.chat.nativekey.DiagTiming.log("init:storeInitPgp", tPgp, if (pgpOk) "ok" else "no")
                 if (pgpOk) {
-                    val tFin = network.conet.chat.nativekey.DiagTiming.now()
                     finishInit(ctx, reqId, s, attach)
-                    network.conet.chat.nativekey.DiagTiming.log("init:finishInit", tFin)
                 }
             }
-            network.conet.chat.nativekey.DiagTiming.log("init:adoptNativeWallet+done", tAdopt)
         }
     }
 
@@ -1245,16 +1230,11 @@ object BeamioConetChatModule {
      * identity can listen (no wallet key, PGP key, route key or roster).
      */
     fun startFromStore(context: Context, reason: String): Boolean {
-        val t0 = network.conet.chat.nativekey.DiagTiming.now()
-        try {
-            val started = startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
-            if (!started && currentSession() == null) main.post { historyCore.onStartFromStoreFailed() }
-            // Protocol item 4: the prewarm is considered once the start has answered; it never changes the result.
-            if (started) currentSession()?.let { kickWarmGuarded(context.applicationContext, it) }
-            return started
-        } finally {
-            network.conet.chat.nativekey.DiagTiming.log("startFromStore:$reason", t0)
-        }
+        val started = startFromStoreInner(context, reason, network.conet.chat.nativekey.StartTrigger.of(reason))
+        if (!started && currentSession() == null) main.post { historyCore.onStartFromStoreFailed() }
+        // Protocol item 4: the prewarm is considered once the start has answered; it never changes the result.
+        if (started) currentSession()?.let { kickWarmGuarded(context.applicationContext, it) }
+        return started
     }
 
     private fun startFromStoreInner(
@@ -3674,13 +3654,8 @@ object BeamioConetChatModule {
      * identity. Same as [startFromStore].
      */
     fun wake(context: Context, reason: String): Boolean {
-        val t0 = network.conet.chat.nativekey.DiagTiming.now()
-        try {
-            // The native wake is always WAKE: it never creates a pending session, whatever its reason string says (r2 R2-2).
-            return startFromStoreInner(context, reason, StartTrigger.WAKE)
-        } finally {
-            network.conet.chat.nativekey.DiagTiming.log("wake:$reason", t0)
-        }
+        // The native wake is always WAKE: it never creates a pending session, whatever its reason string says (r2 R2-2).
+        return startFromStoreInner(context, reason, StartTrigger.WAKE)
     }
 
     /** Native call layer: the call is over. Applies an owed background pause now. */

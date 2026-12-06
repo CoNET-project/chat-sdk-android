@@ -335,9 +335,6 @@ class RecoveryWiringTest {
             assertFalse("$n puts a JSON field", Regex("""\.put\(\s*"""").containsMatchIn(text))
             assertFalse("$n logs", Regex("""Log\.|println""").containsMatchIn(text))
         }
-        // The only log of the recovery goes through DiagTiming with a code; the codes are fixed words.
-        val auto = File("src/main/java/network/conet/chat/nativekey/KpgpUpgrade.kt").readText()
-        assertTrue(auto.contains("DiagTiming.log(\"autorecovery\", t0, outcome.logCode)"))
     }
 
     // ---- the same master with another subkey --------------------------------------------------------------------------------------------

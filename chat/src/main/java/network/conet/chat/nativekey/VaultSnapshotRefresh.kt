@@ -31,7 +31,6 @@ internal object VaultSnapshotRefresh {
     /** Schedules one computation unless one is pending or the backoff has not passed. Never blocks. */
     fun schedule(app: Context) {
         if (System.currentTimeMillis() < notBefore) {
-            DiagTiming.log("snapshotRefresh:backoff", DiagTiming.now(), "skip")
             return
         }
         if (!pending.compareAndSet(false, true)) return
@@ -49,19 +48,15 @@ internal object VaultSnapshotRefresh {
      * throwing. With a snapshot already there nothing is opened ([NativeWalletVault.state] answers from it).
      */
     internal fun computeWalletSnapshot(app: Context): Boolean {
-        // diag3 (logging only): start, end, result with the thread, milliseconds and a code. No content.
-        val t0 = DiagTiming.now()
         return try {
             NativeWallet.vault(app).state()
             failures = 0
             notBefore = 0L
-            DiagTiming.log("snapshotRefresh", t0, "ok")
             onSnapshotReady?.invoke()
             true
         } catch (e: Exception) {
             failures++
             notBefore = System.currentTimeMillis() + backoffMs(failures)
-            DiagTiming.log("snapshotRefresh", t0, "fail:" + e.javaClass.simpleName)
             false
         }
     }

@@ -1,12 +1,10 @@
 package network.conet.chat.nativekey
 
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -40,14 +38,6 @@ class ColdStartOpensTest {
         assertEquals(NativeWalletVault.Import.OK, it.vault.importKey(eoa, key))
         it.files.map.remove(NativeWalletVault.MNEM)
         it.vault.invalidateSnapshot()
-    }
-
-    @Before
-    fun reset() = VaultPerf.resetForTests()
-
-    @After
-    fun restore() {
-        VaultPerf.sink = { label, start, code -> DiagTiming.log(label, start, code) }
     }
 
     private fun <T> within(ms: Long, block: () -> T): T {

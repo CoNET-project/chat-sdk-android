@@ -438,12 +438,10 @@ class NativeWalletVault(
 
     /** Reports the state. Never removes a key or phrase record that has no intent (spec §25.52Y.42 第 4 項 (d)). Updates the snapshot. */
     fun state(): State {
-        // The wait for the monitor is measured (log only); the monitor is the same one the @Synchronized methods use.
-        val waitStart = System.nanoTime()
-        return synchronized(this) { stateLocked((System.nanoTime() - waitStart) / 1_000_000L) }
+        return synchronized(this) { stateLocked() }
     }
 
-    private fun stateLocked(lockWaitMs: Long): State {
+    private fun stateLocked(): State {
         // A recorded discard is unknown until the startup hook finishes or drops it (review: reads have no side effect, 25.52Y.125).
         if (discardIntentPresent()) return State.Locked(DISCARD_PENDING)
         // 25.52Y.75: between two invalidation events the snapshot is authoritative. Invalidated by store, forget,
@@ -454,10 +452,7 @@ class NativeWalletVault(
         val signature = recordSignature()
         // 25.52Y.144: no session latch. Each read is decided by the probes of that read (25.52Y.143 第 1 項), never by an earlier read.
         observedNoPhrase = false
-        val t0 = DiagTiming.now()
-        val perf = VaultPerf.mark()
         val s = computeState()
-        VaultPerf.log("vault.computeState", t0, perf, lockWaitMs)
         // 31(3) (r2.5.17): a readable key record with no phrase is not an account. The flag comes from the phrase read of computeState (one MNEM
         // read for both), and the state and the flag are published in one object.
         val keyOnly = s is State.Ready && observedNoPhrase
@@ -718,7 +713,7 @@ class NativeWalletVault(
         } finally {
             derived.fill(0)
         }
-        return syncPhraseLocked(eoa, key, phrase, expectedAccount, System.nanoTime())
+        return syncPhraseLocked(eoa, key, phrase, expectedAccount)
     }
 
     /** The control files whose change means the vault's records changed: a cheap, Keystore-free signature (name, length, content hash). */
@@ -734,11 +729,7 @@ class NativeWalletVault(
      * force a cold recompute.
      */
     @Synchronized
-    private fun syncPhraseLocked(eoa: String, key: ByteArray, phrase: String, expectedAccount: () -> String?, waitStartNs: Long): SyncOutcome {
-        // Log only: how long this call waited for the monitor, and what it spent inside it (counts and milliseconds).
-        val lockWaitMs = (System.nanoTime() - waitStartNs) / 1_000_000L
-        val t0 = DiagTiming.now()
-        val perf = VaultPerf.mark()
+    private fun syncPhraseLocked(eoa: String, key: ByteArray, phrase: String, expectedAccount: () -> String?): SyncOutcome {
         val before = controlSignature()
         var wrote = false
         try {
@@ -781,7 +772,6 @@ class NativeWalletVault(
             return SyncOutcome.NOT_READY
         } finally {
             if (wrote || controlSignature() != before) snapshot = null
-            VaultPerf.log("vault.syncPhrase", t0, perf, lockWaitMs)
         }
     }
 

@@ -224,8 +224,6 @@ internal class AddressPgpChain internal constructor(
             rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
         ): AddressPgpChain {
             for (ep in config.endpoints) {
-                // diag5 (logging only): the endpoint, the milliseconds and the exception class of a failed read (no content, no message).
-                val t0 = DiagTiming.now()
                 val res: Result<AddressPgpRead.Snapshot> = try {
                     AddressPgpRead.snapshot(rpcFor(ep), config.contract, eoa)
                 } catch (e: Exception) {
@@ -233,7 +231,6 @@ internal class AddressPgpChain internal constructor(
                 }
                 val snap = res.getOrNull()
                 if (snap == null) {
-                    DiagTiming.log("chain:" + ep.url.substringAfter("//"), t0, "fail:" + (res.exceptionOrNull()?.javaClass?.simpleName ?: "null"))
                     continue
                 }
                 val parsed = !snap.record.exists || RegisteredArmor.identityOf(snap.record.publicKeyArmored) != null

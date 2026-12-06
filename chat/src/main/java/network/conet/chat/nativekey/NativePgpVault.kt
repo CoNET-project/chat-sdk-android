@@ -188,8 +188,6 @@ internal class NativePgpVault(
         val recBytes = try {
             encodeRecord(account, secret.fingerprint, wrap.seal(aad(account, slot), plain))
         } catch (e: Exception) {
-            // The reason goes to the log as a class name only (never a message, a name or a byte): a wrap that cannot seal is told apart from a write.
-            DiagTiming.log("vault.put:seal", DiagTiming.now(), e.javaClass.simpleName)
             return Put.STORE_FAILED
         } finally {
             plain.fill(0)
@@ -199,7 +197,6 @@ internal class NativePgpVault(
         try {
             files.write(rec, recBytes)
         } catch (e: Exception) {
-            DiagTiming.log("vault.put:write", DiagTiming.now(), e.javaClass.simpleName)
             restore(prevRec, prevMark)
             return Put.STORE_FAILED
         }

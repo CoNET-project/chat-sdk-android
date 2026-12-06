@@ -27,10 +27,10 @@ class PublicIdentitySnapshotTest {
     /** The test wrap, counting every Keystore operation as the device wrap does. */
     private class CountingWrap(val inner: NativeTestWrap = NativeTestWrap()) : KeyWrap {
         val ops = AtomicInteger(0)
-        override fun seal(aad: ByteArray, plain: ByteArray): ByteArray = VaultPerf.keystore(VaultPerf.Op.SEAL) { ops.incrementAndGet(); inner.seal(aad, plain) }
-        override fun open(aad: ByteArray, sealed: ByteArray): ByteArray? = VaultPerf.keystore(VaultPerf.Op.OPEN) { ops.incrementAndGet(); inner.open(aad, sealed) }
+        override fun seal(aad: ByteArray, plain: ByteArray): ByteArray { ops.incrementAndGet(); return inner.seal(aad, plain) }
+        override fun open(aad: ByteArray, sealed: ByteArray): ByteArray? { ops.incrementAndGet(); return inner.open(aad, sealed) }
         override fun deleteKey(): Boolean = inner.deleteKey()
-        override fun presence(): WrapKeyPresence = VaultPerf.keystore(VaultPerf.Op.PRESENCE) { ops.incrementAndGet(); inner.presence() }
+        override fun presence(): WrapKeyPresence { ops.incrementAndGet(); return inner.presence() }
     }
 
     private class Fix(account: String = SYN_EOA) {
@@ -43,14 +43,11 @@ class PublicIdentitySnapshotTest {
 
     @Before
     fun reset() {
-        VaultPerf.resetForTests()
         PublicIdentitySnapshot.resetForTests()
-        VaultPerf.sink = { _, _, _ -> }
     }
 
     @After
     fun restore() {
-        VaultPerf.sink = { label, start, code -> DiagTiming.log(label, start, code) }
         PublicIdentitySnapshot.resetForTests()
     }
 
@@ -148,14 +145,12 @@ class PublicIdentitySnapshotTest {
         assertEquals(PublicIdentitySnapshot.Kind.READY, PublicIdentitySnapshot.refresh(f.vault))
         assertEquals("the refresh is one decrypt", 1, f.wrap.ops.get())
         f.wrap.ops.set(0)
-        VaultPerf.resetForTests()
         repeat(100) {
             // What identityPublic does: a handle, the file signature (plain reads), a lookup.
             val l = PublicIdentitySnapshot.lookup(eoa, f.another().fileSignature())
             assertTrue(l is PublicIdentitySnapshot.Lookup.Hit)
         }
         assertEquals("100 identityPublic reads: no Keystore operation at all", 0, f.wrap.ops.get())
-        assertEquals(0, VaultPerf.mark().ksOps)
         val facts = (PublicIdentitySnapshot.lookup(eoa, f.vault.fileSignature()) as PublicIdentitySnapshot.Lookup.Hit).facts
         assertEquals(PublicIdentitySnapshot.Kind.READY, facts.kind)
         assertEquals(f.vault.identity()!!.subkeyKeyId, facts.keyId)
@@ -465,89 +460,9 @@ class PublicIdentitySnapshotTest {
         // The first command no longer starts the wallet snapshot by itself: it is step 1.
         val first = module.substringAfter("ensurePreread(ctxIn, \"command\")").substringBefore("val kpgpTriggerStep")
         assertFalse(first.contains("VaultSnapshotRefresh.schedule(ctxIn)"))
-        assertTrue(Regex("""PERF_COMMANDS: Set<String> = setOf\("pwaWalletSync", "identityPublic", "nativeMnemonicPreread"\)""").containsMatchIn(module))
-        assertTrue(module.contains("VaultPerf.log(\"cmd.\$type\", t0, perfMark, 0L)"))
         // The warm-up has one thread and never a lock of the vault or a wait for the caller.
         val src = File("src/main/java/network/conet/chat/nativekey/VaultWarmUp.kt").readText()
         assertFalse(src.contains("synchronized(vault") || src.contains(".get(") && src.contains("Future"))
-    }
-
-    // ---- the per-operation lines hold enumerated words and digits only ------------------------------------------------------------------
-
-    @Test
-    fun everyKeystoreOperationLogsItsKindThreadClassAndTheOthersInFlight() {
-        val lines = java.util.Collections.synchronizedList(ArrayList<Pair<String, String>>())
-        VaultPerf.sink = { label, _, code -> lines += label to code }
-        val f = Fix()
-        put(f)
-        f.vault.state()
-        val ops = lines.filter { it.first == "ks.op" }.map { it.second }
-        assertTrue(ops.isNotEmpty())
-        val shape = Regex("""^kind=(OPEN|SEAL|PRESENCE|OTHER) others=[0-9]+ cls=(MAIN|SNAPSHOT|MODULE_IO|OTHER) ok=[01]$""")
-        for (c in ops) assertTrue("'$c'", shape.matches(c))
-        assertTrue(ops.any { it.startsWith("kind=SEAL ") })
-        assertTrue(ops.any { it.startsWith("kind=OPEN ") })
-    }
-
-    @Test
-    fun anOperationSeesHowManyOthersWereAlreadyRunning() {
-        val lines = java.util.Collections.synchronizedList(ArrayList<String>())
-        VaultPerf.sink = { label, _, code -> if (label == "ks.op") lines += code }
-        val started = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val first = Thread {
-            VaultPerf.keystore(VaultPerf.Op.OPEN) { started.countDown(); release.await(10, TimeUnit.SECONDS) }
-        }.also { it.isDaemon = true; it.start() }
-        assertTrue(started.await(5, TimeUnit.SECONDS))
-        val second = Thread { VaultPerf.keystore(VaultPerf.Op.SEAL) { } }.also { it.isDaemon = true; it.start() }
-        second.join(5_000)
-        release.countDown()
-        first.join(5_000)
-        assertTrue("the second operation started while one was running: $lines", lines.any { it.startsWith("kind=SEAL others=1 ") })
-        assertTrue(lines.any { it.startsWith("kind=OPEN others=0 ") })
-    }
-
-    @Test
-    fun aFailedOperationIsLoggedWithOkZeroAndTheErrorTextIsNotLogged() {
-        val lines = ArrayList<String>()
-        VaultPerf.sink = { label, _, code -> if (label == "ks.op") lines += code }
-        try {
-            VaultPerf.keystore(VaultPerf.Op.OPEN) { throw java.io.IOException("secret detail 0xabc") }
-        } catch (_: java.io.IOException) {
-        }
-        assertEquals(1, lines.size)
-        assertTrue(lines[0].endsWith("ok=0"))
-        assertFalse(lines[0].contains("secret") || lines[0].contains("0xabc"))
-    }
-
-    @Test
-    fun theThreadIsLoggedAsAClassNeverByName() {
-        assertEquals(VaultPerf.ThreadClass.MAIN, VaultPerf.threadClassOf("anything", true))
-        assertEquals(VaultPerf.ThreadClass.SNAPSHOT, VaultPerf.threadClassOf("conet-vault-snapshot", false))
-        assertEquals(VaultPerf.ThreadClass.MODULE_IO, VaultPerf.threadClassOf("conet-chat-module", false))
-        assertEquals(VaultPerf.ThreadClass.OTHER, VaultPerf.threadClassOf("pool-3-thread-1 with 0x39581c72", false))
-        val src = File("src/main/java/network/conet/chat/nativekey/VaultPerf.kt").readText()
-        assertFalse("the line carries the class, not the thread name", src.substringAfter("sink(\"ks.op\"").substringBefore("}").contains("Thread.currentThread().name"))
-    }
-
-    @Test
-    fun theDeviceWrapMarksEachOperationWithItsKind() {
-        val src = File("src/main/java/network/conet/chat/nativekey/AndroidNativeWallet.kt").readText()
-        assertTrue(src.contains("VaultPerf.keystore(VaultPerf.Op.PRESENCE)"))
-        assertTrue(src.contains("VaultPerf.keystore(VaultPerf.Op.SEAL)"))
-        assertTrue(src.contains("VaultPerf.keystore(VaultPerf.Op.OPEN)"))
-        assertFalse(Regex("""VaultPerf\.keystore \{""").containsMatchIn(src))
-    }
-
-    @Test
-    fun theCommandLineHoldsDigitsOnly() {
-        val lines = ArrayList<String>()
-        VaultPerf.sink = { label, _, code -> if (label == "cmd.identityPublic") lines += code }
-        val mark = VaultPerf.mark()
-        VaultPerf.keystore(VaultPerf.Op.OPEN) { }
-        VaultPerf.log("cmd.identityPublic", System.nanoTime(), mark, 0L)
-        assertEquals(1, lines.size)
-        assertTrue(lines[0], Regex("""^ksOps=1 ksMs=[0-9]+ deriveOps=0 deriveMs=[0-9]+ lockWaitMs=0$""").matches(lines[0]))
     }
 
     // ---- three points of the identityPublic answer --------------------------------------------------------------------------------------

@@ -21,7 +21,7 @@ import java.util.Random
 /**
  * The vault monitor on a slow-keystore device (for example a Samsung S25): the page's pwaWalletSync, a cold state and the K upgrade trigger queued behind one
  * monitor for tens of seconds. Behaviour, not text: the snapshot is dropped only when something may have changed, the input check runs outside the
- * monitor, one compute opens and derives once, the K trigger never takes the monitor, and the timing lines hold numbers only. The vault's answers
+ * monitor, one compute opens the vault once, the K trigger never takes the monitor. The vault's answers
  * and what it writes are unchanged.
  */
 class VaultLockPerfTest {
@@ -32,29 +32,23 @@ class VaultLockPerfTest {
     private val eoaA = WalletAddress.fromPrivateKey(keyA)!!
     private val eoaB = WalletAddress.fromPrivateKey(keyB)!!
 
-    /** The test wrap, counted like the device wrap (every open, seal and presence is a Keystore operation). */
+    /** The test wrap, counting every open, seal and presence as a Keystore operation (as the device wrap does). */
     private class PerfWrap(val inner: KeyWrap) : KeyWrap {
-        override fun seal(aad: ByteArray, plain: ByteArray): ByteArray = VaultPerf.keystore { inner.seal(aad, plain) }
-        override fun open(aad: ByteArray, sealed: ByteArray): ByteArray? = VaultPerf.keystore { inner.open(aad, sealed) }
+        val ops = java.util.concurrent.atomic.AtomicInteger(0)
+        override fun seal(aad: ByteArray, plain: ByteArray): ByteArray { ops.incrementAndGet(); return inner.seal(aad, plain) }
+        override fun open(aad: ByteArray, sealed: ByteArray): ByteArray? { ops.incrementAndGet(); return inner.open(aad, sealed) }
         override fun deleteKey(): Boolean = inner.deleteKey()
-        override fun presence(): WrapKeyPresence = VaultPerf.keystore { inner.presence() }
+        override fun presence(): WrapKeyPresence { ops.incrementAndGet(); return inner.presence() }
     }
 
     private class Fix {
         val files = NativeTestFiles()
-        val vault = NativeWalletVault(PerfWrap(NativeTestWrap()), files)
+        val wrap = PerfWrap(NativeTestWrap())
+        val vault = NativeWalletVault(wrap, files)
     }
 
     private fun fixWith(phrase: String, key: ByteArray, eoa: String): Fix = Fix().also {
         assertEquals(NativeWalletVault.Import.OK, it.vault.importMnemonicKey(eoa, key, phrase))
-    }
-
-    @Before
-    fun reset() = VaultPerf.resetForTests()
-
-    @After
-    fun restoreSink() {
-        VaultPerf.sink = { label, start, code -> DiagTiming.log(label, start, code) }
     }
 
     // ---- the snapshot is dropped only when something may have changed -----------------------------------------------------------------------
@@ -65,13 +59,12 @@ class VaultLockPerfTest {
         assertTrue(f.vault.state() is NativeWalletVault.State.Ready)
         val snap = f.vault.snapshotWithKeyOnly()
         assertNotNull(snap)
-        val before = VaultPerf.mark()
+        val before = f.wrap.ops.get()
         assertEquals(NativeWalletVault.SyncOutcome.IDEMPOTENT, f.vault.syncPhrase(eoaA, keyA, phraseA))
         assertSame("the snapshot is the same object: not dropped, not recomputed", snap, f.vault.snapshotWithKeyOnly())
-        val after = VaultPerf.mark()
         // Only the comparison with the stored phrase opens things (the record and the phrase): no cold recompute (that is the presence check plus both opens).
-        assertTrue("keystore operations in an idempotent sync: ${after.ksOps - before.ksOps}", after.ksOps - before.ksOps <= 2)
-        assertEquals("the input was derived once, outside the lock, and the stored phrase once more", 2, after.deriveOps - before.deriveOps)
+        val ops = f.wrap.ops.get() - before
+        assertTrue("keystore operations in an idempotent sync: $ops", ops <= 2)
     }
 
     @Test
@@ -177,15 +170,13 @@ class VaultLockPerfTest {
     // ---- one compute opens and derives once ---------------------------------------------------------------------------------------------
 
     @Test
-    fun aColdStateOpensAndDerivesThePhraseOnce() {
+    fun aColdStateOpensThePhraseOnce() {
         val f = fixWith(phraseA, keyA, eoaA)
         f.vault.invalidateSnapshot()
-        val before = VaultPerf.mark()
+        val before = f.wrap.ops.get()
         assertTrue(f.vault.state() is NativeWalletVault.State.Ready)
-        val after = VaultPerf.mark()
-        assertEquals("one derivation (it was two)", 1, after.deriveOps - before.deriveOps)
         // The alias presence, the phrase open, the key-record open.
-        assertEquals("keystore operations of one cold state (they were four)", 3, after.ksOps - before.ksOps)
+        assertEquals("keystore operations of one cold state (they were four)", 3, f.wrap.ops.get() - before)
     }
 
     @Test
@@ -282,48 +273,5 @@ class VaultLockPerfTest {
         val warm = module.substringAfter("ensurePreread(ctxIn, \"command\")").substringBefore("BeamioConetChatSignBroker.setEmit(emit)")
         assertTrue("the trigger is a function reused by the command entry and the sync (r8)", module.contains("private fun kpgpTriggerFor(ctxIn: Context): () -> Unit {"))
         assertTrue("the first command warms the snapshots in order, with the trigger as the last step", warm.contains("VaultWarmUp.start(ctxIn, kpgpTriggerFor(ctxIn))"))
-    }
-
-    // ---- the timing lines hold numbers and enumerated words only -------------------------------------------------------------------------
-
-    @Test
-    fun theTimingLinesHoldOnlyNumbersAndEnumeratedWords() {
-        val lines = java.util.Collections.synchronizedList(ArrayList<Pair<String, String>>())
-        VaultPerf.sink = { label, _, code -> lines += label to code }
-        val f = fixWith(phraseA, keyA, eoaA)
-        f.vault.invalidateSnapshot()
-        f.vault.state()
-        f.vault.syncPhrase(eoaA, keyA, phraseA)
-        f.vault.syncPhrase(eoaB, keyB, phraseB)
-        VaultPerf.logWrapKeyLevelOnce { "STRONGBOX" }
-        assertTrue(lines.any { it.first == "vault.computeState" })
-        assertTrue(lines.any { it.first == "vault.syncPhrase" })
-        assertTrue(lines.any { it.first == "wrapKey.level" && it.second == "level=STRONGBOX" })
-        val shape = Regex("""^([A-Za-z]+=[0-9A-Z_]+ ?)+$""")
-        for ((label, code) in lines) {
-            assertTrue("label $label", label in setOf("vault.computeState", "vault.syncPhrase", "wrapKey.level", "ks.op"))
-            assertTrue("code '$code' is numbers and enumerated words only", shape.matches(code))
-            for (secret in listOf(eoaA, eoaB, eoaA.removePrefix("0x"), "abandon", "legal", "winner", "0x")) {
-                assertFalse("no $secret in '$code'", code.contains(secret, ignoreCase = true))
-            }
-        }
-    }
-
-    @Test
-    fun theWrapKeyLevelIsAnEnumeratedWordWhateverTheProbeSays() {
-        for ((probe, expected) in listOf<Pair<() -> String, String>>(
-            { "TEE" } to "level=TEE",
-            { "software" } to "level=UNKNOWN",
-            { "TEE with 0xabc" } to "level=TEE",
-            { throw IllegalStateException("secret message") } to "level=UNKNOWN",
-        )) {
-            VaultPerf.resetForTests()
-            val captured = ArrayList<String>()
-            VaultPerf.sink = { _, _, code -> captured += code }
-            VaultPerf.logWrapKeyLevelOnce(probe)
-            assertEquals(listOf(expected), captured)
-        }
-        val src = File("src/main/java/network/conet/chat/nativekey/VaultPerf.kt").readText()
-        assertFalse(src.contains("Log.") || src.contains("println"))
     }
 }

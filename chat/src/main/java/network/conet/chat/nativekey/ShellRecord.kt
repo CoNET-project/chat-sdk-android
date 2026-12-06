@@ -648,15 +648,10 @@ internal class SealedPageRecordStore(
 
     /** The stored record, or `null` when there is none. Throws [IOException] when present but unreadable. */
     fun read(): JSONObject? {
-        // diag4 (logging only): the file read and the open (decrypt) as separate segments.
-        val tFile = DiagTiming.now()
         val bytes = files.read(name)
-        DiagTiming.log("page:fileRead", tFile, if (bytes == null) "absent" else "ok")
         if (bytes == null) return null
         if (bytes.size < MIN_FILE_BYTES || bytes[0] != FORMAT_VERSION[0]) throw IOException("page record is malformed")
-        val tOpen = DiagTiming.now()
         val plain = wrap.open(aad, bytes.copyOfRange(1, bytes.size)) ?: throw IOException("page record does not open")
-        DiagTiming.log("page:open", tOpen, "ok")
         return try {
             JSONObject(String(plain, Charsets.UTF_8))
         } catch (_: Exception) {
@@ -1742,12 +1737,7 @@ object BeamioShellRecordImport {
 
     /** Answers one page request. [requestBytes] is the size of the message as received, in UTF-8 bytes. */
     fun handle(context: Context, origin: ShellOrigin, body: JSONObject, requestBytes: Int): JSONObject {
-        // diag2 (logging only): the window.BeamioShellRecord entry, thread, milliseconds and the reply code. Not through handleCommand.
-        val t0 = DiagTiming.now()
-        val out = handleInner(context, origin, body, requestBytes)
-        val code = out.optJSONObject("result")?.optString("code")?.takeIf { it.isNotEmpty() } ?: out.optString("error", "")
-        DiagTiming.log("shellRecord:" + body.optString("type", ""), t0, code)
-        return out
+        return handleInner(context, origin, body, requestBytes)
     }
 
     private fun handleInner(context: Context, origin: ShellOrigin, body: JSONObject, requestBytes: Int): JSONObject {
@@ -1824,7 +1814,7 @@ object BeamioShellRecordImport {
 
     private fun bridge(context: Context, sessionGate: Boolean = true, creationTxn: Boolean = false): ShellRecordBridge = ShellRecordBridge(
         passcodeCurrent = { MnemonicSetStore(File(context.applicationContext.noBackupFilesDir, MnemonicSetStore.DIRECTORY)).current() },
-        account = { val tAcc = DiagTiming.now(); accountOf(context, sessionGate).also { DiagTiming.log("accountOf", tAcc) } },
+        account = { accountOf(context, sessionGate) },
         migrating = { ShellRecordState.migrationPending.get() },
         outcome = { ShellRecordState.outcome.get() },
         flags = flagsOf(context.applicationContext),

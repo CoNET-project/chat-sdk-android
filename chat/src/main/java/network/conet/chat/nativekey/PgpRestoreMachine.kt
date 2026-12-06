@@ -731,8 +731,6 @@ internal class PgpRestoreMachine(
                 when (val g = RecoveryChallengeGate.verify(dev.account, RecoveryChallengeGate.Purpose.PAGE_RESTORE, origin, armor, chain.registeredKey(), gate.allowed, gate.random, gate.signer)) {
                     is RecoveryChallengeGate.Result.Verified -> verifiedKey = g.key
                     is RecoveryChallengeGate.Result.Refused -> {
-                        // The reason goes to the SDK log only; the page gets the failure class and the entry.
-                        DiagTiming.log("pgpRestore.gate", DiagTiming.now(), g.reason.wire)
                         dev.ui = PgpRestoreUi("failed", "verify_failed", offerEntry = true, observedVersion = v, code = "pgp_verify_failed")
                         return "failed:verify_failed"
                     }
