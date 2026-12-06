@@ -1184,6 +1184,42 @@
       "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"\ufeffeyJ0eXBlIjoidm9pY2VfdW5rbm93bl9iNjRfdjEifQ==\\\"}\",\"timestamp\":1796256001000}",
       "id": "accept_bom_before_std_b64_text_not_decoded",
       "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "reject",
+      "discard": true,
+      "note": "Standard base64 broken by a line feed every 76 characters. The line feeds are removed before decoding, so the unknown voice* object is decoded and refuses the line.",
+      "failureCode": "unknown_voice_type",
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"eyJ0eXBlIjoidm9pY2VfdW5rbm93bl9iNjRfdjEiLCJwYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFh\\\\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\\\\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifQ==\\\"}\",\"timestamp\":1796256001000}",
+      "id": "reject_std_b64_lf_every_76_unknown_voice",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "reject",
+      "discard": true,
+      "note": "Standard base64 broken by a CRLF every 76 characters. The CR and LF characters are removed before decoding, so the unknown voice* object is decoded and refuses the line.",
+      "failureCode": "unknown_voice_type",
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"eyJ0eXBlIjoidm9pY2VfdW5rbm93bl9iNjRfdjEiLCJwYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFh\\\\r\\\\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\\\\r\\\\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifQ==\\\"}\",\"timestamp\":1796256001000}",
+      "id": "reject_std_b64_crlf_every_76_unknown_voice",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "reject",
+      "discard": true,
+      "note": "Standard base64 with one ASCII space inserted. The space is removed before decoding, so the unknown voice* object is decoded and refuses the line.",
+      "failureCode": "unknown_voice_type",
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"eyJ0eXBlIj oidm9pY2VfdW5rbm93bl9iNjRfdjEiLCJwYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifQ==\\\"}\",\"timestamp\":1796256001000}",
+      "id": "reject_std_b64_space_inserted_unknown_voice",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "reject",
+      "discard": true,
+      "note": "Standard base64 with one tab character inserted. The tab is removed before decoding, so the unknown voice* object is decoded and refuses the line.",
+      "failureCode": "unknown_voice_type",
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"eyJ0eXBlIj\\\\toidm9pY2VfdW5rbm93bl9iNjRfdjEiLCJwYWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifQ==\\\"}\",\"timestamp\":1796256001000}",
+      "id": "reject_std_b64_tab_inserted_unknown_voice",
+      "layer": "sdk_inbound_discard"
     }
   ],
   "localEoa": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",

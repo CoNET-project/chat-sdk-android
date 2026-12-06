@@ -29,11 +29,17 @@ private val BASE64_CASE_IDS = listOf(
     "accept_std_b64_with_hyphen_not_decoded",
     "accept_bom_before_std_b64_text_not_decoded",
 )
+private val ASCII_WHITESPACE_CASE_IDS = listOf(
+    "reject_std_b64_lf_every_76_unknown_voice",
+    "reject_std_b64_crlf_every_76_unknown_voice",
+    "reject_std_b64_space_inserted_unknown_voice",
+    "reject_std_b64_tab_inserted_unknown_voice",
+)
 
 /**
  * Freeze checker / optional regenerator for non-offer-admission-shared.json.
  *
- * Default: assert every case has `layer`, case count is 28 (16 admission + 12 discard-layer), the hard cap is 32,
+ * Default: assert every case has `layer`, case count is 32 (16 admission + 16 discard-layer), the hard cap is 32,
  * and SHA256SUMS matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file from its own
  * payload: it derives the checksum-outer case and the depth-rule cases, then rewrites layer annotations and SHA256SUMS.
  */
@@ -67,6 +73,10 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         "accept_bom_known_signal_control" to "sdk_inbound_discard",
         "accept_std_b64_with_hyphen_not_decoded" to "sdk_inbound_discard",
         "accept_bom_before_std_b64_text_not_decoded" to "sdk_inbound_discard",
+        "reject_std_b64_lf_every_76_unknown_voice" to "sdk_inbound_discard",
+        "reject_std_b64_crlf_every_76_unknown_voice" to "sdk_inbound_discard",
+        "reject_std_b64_space_inserted_unknown_voice" to "sdk_inbound_discard",
+        "reject_std_b64_tab_inserted_unknown_voice" to "sdk_inbound_discard",
     )
 
     @Test
@@ -79,7 +89,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             .readBytes()
         val shared = JSONObject(String(bytes, Charsets.UTF_8))
         val cases = shared.getJSONArray("cases")
-        assertEquals(28, cases.length())
+        assertEquals(32, cases.length())
         assertEquals(32, BeamioVoiceInboundGuard.HARD_CAP)
         val ids = HashSet<String>()
         for (i in 0 until cases.length()) {
@@ -95,6 +105,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         for (id in DEPTH_RULE_CASE_IDS) assertTrue(id, ids.contains(id))
         for (id in BOM_CASE_IDS) assertTrue(id, ids.contains(id))
         for (id in BASE64_CASE_IDS) assertTrue(id, ids.contains(id))
+        for (id in ASCII_WHITESPACE_CASE_IDS) assertTrue(id, ids.contains(id))
         // Independent oracle: ethers 6.16.0 getAddress (cross-checked with eth_utils).
         val checksumCase = (0 until cases.length()).map { cases.getJSONObject(it) }.first { it.getString("id") == CHECKSUM_CASE_ID }
         assertEquals("0x1563915e194D8CfBA1943570603F7606A3115508", checksumCase.getString("outerFrom"))
@@ -327,6 +338,53 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         }
     }
 
+    /**
+     * Pins the ASCII whitespace rule the guard applies today: space, tab, LF, CR, VT and FF are removed before base64
+     * decoding, so the decoded unknown voice* object refuses the line. Built with the same construction as the probe:
+     * standard base64 of an unknown object, broken every 76 characters (LF, or CRLF), or with one character inserted
+     * at position 10. The payload is long enough to hold two line breaks, so the break cases really contain one.
+     * Appends the cases that are missing (idempotent).
+     */
+    private fun addAsciiWhitespaceCases(cases: JSONArray) {
+        val present = (0 until cases.length()).map { cases.getJSONObject(it).getString("id") }.toSet()
+        val lf = 10.toChar().toString()
+        val cr = 13.toChar().toString()
+        val tab = 9.toChar().toString()
+        val pad = "a".repeat(120)
+        val unknownJson = """{"type":"voice_unknown_b64_v1","pad":"$pad"}"""
+        val standard = java.util.Base64.getEncoder().encodeToString(unknownJson.toByteArray(Charsets.UTF_8))
+        require(standard.length > 152) { "payload must span at least two 76-character lines" }
+        val added = listOf(
+            depthRuleCase(
+                "reject_std_b64_lf_every_76_unknown_voice", "reject", true, "unknown_voice_type",
+                envelopeAround(standard.chunked(76).joinToString(lf)),
+                "Standard base64 broken by a line feed every 76 characters. The line feeds are removed before decoding, " +
+                    "so the unknown voice* object is decoded and refuses the line.",
+            ),
+            depthRuleCase(
+                "reject_std_b64_crlf_every_76_unknown_voice", "reject", true, "unknown_voice_type",
+                envelopeAround(standard.chunked(76).joinToString(cr + lf)),
+                "Standard base64 broken by a CRLF every 76 characters. The CR and LF characters are removed before " +
+                    "decoding, so the unknown voice* object is decoded and refuses the line.",
+            ),
+            depthRuleCase(
+                "reject_std_b64_space_inserted_unknown_voice", "reject", true, "unknown_voice_type",
+                envelopeAround(standard.substring(0, 10) + " " + standard.substring(10)),
+                "Standard base64 with one ASCII space inserted. The space is removed before decoding, so the unknown " +
+                    "voice* object is decoded and refuses the line.",
+            ),
+            depthRuleCase(
+                "reject_std_b64_tab_inserted_unknown_voice", "reject", true, "unknown_voice_type",
+                envelopeAround(standard.substring(0, 10) + tab + standard.substring(10)),
+                "Standard base64 with one tab character inserted. The tab is removed before decoding, so the unknown " +
+                    "voice* object is decoded and refuses the line.",
+            ),
+        )
+        for (c in added) {
+            if (c.getString("id") !in present) cases.put(c)
+        }
+    }
+
     /** EIP-55 checksum form of a lower-case 0x address, using the SDK keccak256 (tests compare against ethers literals). */
     private fun eip55(lowerEoa: String): String {
         val hex = lowerEoa.removePrefix("0x").lowercase()
@@ -350,6 +408,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         updateDepthRuleCases(cases)
         addBomCases(cases)
         addBase64Cases(cases)
+        addAsciiWhitespaceCases(cases)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
