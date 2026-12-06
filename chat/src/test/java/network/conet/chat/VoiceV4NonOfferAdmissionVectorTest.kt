@@ -33,7 +33,7 @@ class VoiceV4NonOfferAdmissionVectorTest {
         val cases: JSONArray = shared.getJSONArray("cases")
         val localEoa = shared.getString("localEoa")
         val nowMs = shared.getLong("nowMs")
-        assertEquals(18, cases.length())
+        assertEquals(23, cases.length())
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)
             val id = case.getString("id")
@@ -89,7 +89,7 @@ class VoiceV4NonOfferAdmissionVectorTest {
 
     @Test
     fun depthCapVectorsFromSharedFixtureMatchDiscardExpectation() {
-        // J253: reuse frozen shared plaintext (hand-escaped literals drift easily).
+        // Reuse the frozen shared plaintext (hand-escaped literals drift easily).
         val cases = shared.getJSONArray("cases")
         var depth9 = false
         var within8 = false
@@ -108,6 +108,30 @@ class VoiceV4NonOfferAdmissionVectorTest {
         }
         assertTrue(depth9)
         assertTrue(within8)
+    }
+
+    @Test
+    fun depthRuleVectorsCoverUserJsonBeyondEightAndTheHardCapEdge() {
+        // Depth is not a refusal reason: user JSON at layers 8, 20 and 31 is kept; an unknown voice* name beyond 8 and
+        // a string at layer 32 (HARD_CAP) are refused. Each id must be present, with the discard value from the file.
+        val expected = mapOf(
+            "accept_user_json_depth_8" to false,
+            "accept_user_json_depth_9plus" to false,
+            "reject_unknown_voice_beyond_8" to true,
+            "accept_user_json_layer_31_below_hard_cap" to false,
+            "reject_user_json_layer_32_hard_cap" to true,
+        )
+        val cases = shared.getJSONArray("cases")
+        val seen = HashMap<String, Boolean>()
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val id = case.getString("id")
+            if (id !in expected) continue
+            seen[id] = BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(case.getString("plaintext"))
+            assertEquals(id, expected.getValue(id), seen.getValue(id))
+            assertEquals(id, expected.getValue(id), case.getBoolean("discard"))
+        }
+        assertEquals(expected.keys, seen.keys)
     }
 
     @Test

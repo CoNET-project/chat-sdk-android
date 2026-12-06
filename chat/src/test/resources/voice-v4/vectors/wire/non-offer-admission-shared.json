@@ -1020,9 +1020,9 @@
     },
     {
       "expect": "reject",
-      "note": "J253: W=4 text wrappers; leaf unknown voice* at depth 9. BeamioVoiceInboundGuard refuses at depth>=8 before type check (align iOS take-strict). Product discard=true.",
+      "note": "Unknown voice* type in a leaf at layer 9, inside four JSON text wrappers. Depth is not a refusal reason; the leaf refuses the line by its name. discard=true.",
       "discard": true,
-      "failureCode": "max_depth",
+      "failureCode": "unknown_voice_type",
       "plaintext": "{\"text\":\"{\\\"text\\\":\\\"{\\\\\\\"text\\\\\\\":\\\\\\\"{\\\\\\\\\\\\\\\"text\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"{\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"type\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"voice_nested_unknown_v1\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\",\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"callId\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"x\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"}\\\\\\\\\\\\\\\"}\\\\\\\"}\\\"}\"}",
       "id": "reject_unknown_voice_nested_depth_9",
       "layer": "sdk_inbound_discard"
@@ -1094,11 +1094,56 @@
         "timestamp": 1796256001000
       },
       "layer": "sdk_inbound"
+    },
+    {
+      "expect": "accept",
+      "discard": false,
+      "note": "Plain user JSON in a real envelope; the string leaf is at layer 8. No voice* name, so kept.",
+      "failureCode": null,
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"{\\\\\\\"a\\\\\\\":{\\\\\\\"b\\\\\\\":{\\\\\\\"c\\\\\\\":\\\\\\\"x\\\\\\\"}}}\\\"}\",\"timestamp\":1796256001000}",
+      "id": "accept_user_json_depth_8",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "accept",
+      "discard": false,
+      "note": "Deeper plain user JSON; the string leaf is at layer 20. No voice* name, so kept.",
+      "failureCode": null,
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"v\\\\\\\":\\\\\\\"x\\\\\\\"}}}}}}}}}}}}}}}\\\"}\",\"timestamp\":1796256001000}",
+      "id": "accept_user_json_depth_9plus",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "reject",
+      "discard": true,
+      "note": "Unknown voice* type at layer 10 (beyond 8). Refused by name.",
+      "failureCode": "unknown_voice_type",
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"callId\\\\\\\":\\\\\\\"x\\\\\\\",\\\\\\\"type\\\\\\\":\\\\\\\"voice_call_cancel_v1\\\\\\\"}}}}}}\\\"}\",\"timestamp\":1796256001000}",
+      "id": "reject_unknown_voice_beyond_8",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "accept",
+      "discard": false,
+      "note": "String leaf at layer 31, one below HARD_CAP=32. No voice* name, so kept.",
+      "failureCode": null,
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"v\\\\\\\":\\\\\\\"x\\\\\\\"}}}}}}}}}}}}}}}}}}}}}}}}}}\\\"}\",\"timestamp\":1796256001000}",
+      "id": "accept_user_json_layer_31_below_hard_cap",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "reject",
+      "discard": true,
+      "note": "String leaf at layer 32 reaches HARD_CAP=32. The walk refuses the whole line.",
+      "failureCode": "hard_cap",
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"n\\\\\\\":{\\\\\\\"v\\\\\\\":\\\\\\\"x\\\\\\\"}}}}}}}}}}}}}}}}}}}}}}}}}}}\\\"}\",\"timestamp\":1796256001000}",
+      "id": "reject_user_json_layer_32_hard_cap",
+      "layer": "sdk_inbound_discard"
     }
   ],
   "localEoa": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
   "warning": "TEST ONLY. Shared three-SDK Voice V4 non-offer admission vectors (D91). Deterministic keys below are disposable; never use for accounts or production.",
-  "source": "D91 cont.3 / D91 cont.5 J253; protocol 5A shared inbound admission + layer; frozen accept from voice-v4/vectors/wire/offer-accept.json; sdk_inbound_discard depth vectors (max_depth / within-8 text)",
+  "source": "Protocol 5A shared inbound admission and layer; frozen accept from voice-v4/vectors/wire/offer-accept.json; sdk_inbound_discard vectors under the depth rule (depth is not a refusal reason; hard cap 32)",
   "nowMs": 1796256001000,
   "testOnlyKeys": {
     "callerAddress": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",

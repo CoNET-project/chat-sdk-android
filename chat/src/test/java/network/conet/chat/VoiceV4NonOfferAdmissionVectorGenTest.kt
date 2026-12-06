@@ -11,13 +11,22 @@ import java.security.MessageDigest
 
 private const val CHECKSUM_CASE_ID = "positive_reject_preconnect_checksum_outer"
 private const val CHECKSUM_SOURCE_ID = "positive_reject_preconnect"
+private const val DEPTH9_ID = "reject_unknown_voice_nested_depth_9"
+private const val ENVELOPE_MS = 1796256001000L
+private val DEPTH_RULE_CASE_IDS = listOf(
+    "accept_user_json_depth_8",
+    "accept_user_json_depth_9plus",
+    "reject_unknown_voice_beyond_8",
+    "accept_user_json_layer_31_below_hard_cap",
+    "reject_user_json_layer_32_hard_cap",
+)
 
 /**
- * Freeze checker / optional regenerator for non-offer-admission-shared.json (D91 cont.3).
+ * Freeze checker / optional regenerator for non-offer-admission-shared.json.
  *
- * Default: assert every case has `layer`, case count is 18 (16 admission + 2 depth discard),
- * and SHA256SUMS matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file
- * from its own payload: it derives the checksum-outer case, then rewrites layer annotations and SHA256SUMS.
+ * Default: assert every case has `layer`, case count is 23 (16 admission + 7 discard-layer), the hard cap is 32,
+ * and SHA256SUMS matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file from its own
+ * payload: it derives the checksum-outer case and the depth-rule cases, then rewrites layer annotations and SHA256SUMS.
  */
 class VoiceV4NonOfferAdmissionVectorGenTest {
     private val layers = mapOf(
@@ -39,6 +48,11 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         "reject_inner_from_mismatch" to "sdk_inbound",
         "reject_unknown_voice_nested_depth_9" to "sdk_inbound_discard",
         "accept_nested_text_within_depth_8" to "sdk_inbound_discard",
+        "accept_user_json_depth_8" to "sdk_inbound_discard",
+        "accept_user_json_depth_9plus" to "sdk_inbound_discard",
+        "reject_unknown_voice_beyond_8" to "sdk_inbound_discard",
+        "accept_user_json_layer_31_below_hard_cap" to "sdk_inbound_discard",
+        "reject_user_json_layer_32_hard_cap" to "sdk_inbound_discard",
     )
 
     @Test
@@ -51,7 +65,8 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             .readBytes()
         val shared = JSONObject(String(bytes, Charsets.UTF_8))
         val cases = shared.getJSONArray("cases")
-        assertEquals(18, cases.length())
+        assertEquals(23, cases.length())
+        assertEquals(32, BeamioVoiceInboundGuard.HARD_CAP)
         val ids = HashSet<String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
@@ -60,9 +75,10 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             assertEquals(id, layers[id], c.getString("layer"))
         }
         assertTrue(ids.contains("reject_control_never_retained"))
-        assertTrue(ids.contains("reject_unknown_voice_nested_depth_9"))
+        assertTrue(ids.contains(DEPTH9_ID))
         assertTrue(ids.contains("accept_nested_text_within_depth_8"))
         assertTrue(ids.contains(CHECKSUM_CASE_ID))
+        for (id in DEPTH_RULE_CASE_IDS) assertTrue(id, ids.contains(id))
         // Independent oracle: ethers 6.16.0 getAddress (cross-checked with eth_utils).
         val checksumCase = (0 until cases.length()).map { cases.getJSONObject(it) }.first { it.getString("id") == CHECKSUM_CASE_ID }
         assertEquals("0x1563915e194D8CfBA1943570603F7606A3115508", checksumCase.getString("outerFrom"))
@@ -134,6 +150,88 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         cases.put(derived)
     }
 
+    /**
+     * The envelope a sender produces around user content: the plaintext (layer 0) is the envelope object (layer 1); its
+     * `text` is the pending row (layer 2 string, layer 3 object); the pending row's `text` is the content (layer 4 string).
+     * A content object therefore sits at layer 5, and a string leaf inside an object at layer d sits at layer d+1.
+     */
+    private fun envelopeAround(content: String): String {
+        val pending = JSONObject()
+            .put("sendId", "5f3c1a2b-0000-4000-8000-000000000001")
+            .put("from", "me")
+            .put("text", content)
+            .put("createdAt", ENVELOPE_MS)
+        return JSONObject()
+            .put("timestamp", ENVELOPE_MS)
+            .put("text", pending.toString())
+            .put("from", "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a")
+            .put("signMessage", "0x" + "11".repeat(65))
+            .toString()
+    }
+
+    /** A chain of `{"n": …}` wrappers whose innermost object sits at layer [innermostLayer] (content object is layer 5). */
+    private fun nestedContent(innermostLayer: Int, innermost: JSONObject): String {
+        var o = innermost
+        for (layer in innermostLayer - 1 downTo 5) o = JSONObject().put("n", o)
+        return o.toString()
+    }
+
+    private fun depthRuleCase(id: String, expect: String, discard: Boolean, failureCode: String?, plaintext: String, note: String): JSONObject =
+        JSONObject()
+            .put("id", id)
+            .put("expect", expect)
+            .put("discard", discard)
+            .put("failureCode", failureCode ?: JSONObject.NULL)
+            .put("plaintext", plaintext)
+            .put("note", note)
+            .put("layer", "sdk_inbound_discard")
+
+    /**
+     * Depth rule (protocol §5A): depth is not a refusal reason. Updates the existing unknown-voice depth case (its
+     * discard and plaintext are unchanged; only the failure name and note change), then appends the depth-rule cases
+     * built in a real envelope. Idempotent: an existing case is left as it is.
+     */
+    private fun updateDepthRuleCases(cases: JSONArray) {
+        val byId = (0 until cases.length()).map { cases.getJSONObject(it) }.associateBy { it.getString("id") }
+        val depth9 = byId[DEPTH9_ID] ?: error("missing $DEPTH9_ID")
+        depth9.put("failureCode", "unknown_voice_type")
+        depth9.put(
+            "note",
+            "Unknown voice* type in a leaf at layer 9, inside four JSON text wrappers. Depth is not a refusal reason; " +
+                "the leaf refuses the line by its name. discard=true.",
+        )
+        val added = listOf(
+            depthRuleCase(
+                "accept_user_json_depth_8", "accept", false, null,
+                envelopeAround("""{"a":{"b":{"c":"x"}}}"""),
+                "Plain user JSON in a real envelope; the string leaf is at layer 8. No voice* name, so kept.",
+            ),
+            depthRuleCase(
+                "accept_user_json_depth_9plus", "accept", false, null,
+                envelopeAround(nestedContent(19, JSONObject().put("v", "x"))),
+                "Deeper plain user JSON; the string leaf is at layer 20. No voice* name, so kept.",
+            ),
+            depthRuleCase(
+                "reject_unknown_voice_beyond_8", "reject", true, "unknown_voice_type",
+                envelopeAround(nestedContent(10, JSONObject().put("type", "voice_call_cancel_v1").put("callId", "x"))),
+                "Unknown voice* type at layer 10 (beyond 8). Refused by name.",
+            ),
+            depthRuleCase(
+                "accept_user_json_layer_31_below_hard_cap", "accept", false, null,
+                envelopeAround(nestedContent(30, JSONObject().put("v", "x"))),
+                "String leaf at layer 31, one below HARD_CAP=32. No voice* name, so kept.",
+            ),
+            depthRuleCase(
+                "reject_user_json_layer_32_hard_cap", "reject", true, "hard_cap",
+                envelopeAround(nestedContent(31, JSONObject().put("v", "x"))),
+                "String leaf at layer 32 reaches HARD_CAP=32. The walk refuses the whole line.",
+            ),
+        )
+        for (c in added) {
+            if (c.getString("id") !in byId) cases.put(c)
+        }
+    }
+
     /** EIP-55 checksum form of a lower-case 0x address, using the SDK keccak256 (tests compare against ethers literals). */
     private fun eip55(lowerEoa: String): String {
         val hex = lowerEoa.removePrefix("0x").lowercase()
@@ -154,6 +252,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         val shared = JSONObject(jsonFile.readText())
         val cases = shared.getJSONArray("cases")
         addChecksumOuterCase(cases)
+        updateDepthRuleCases(cases)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
@@ -161,9 +260,8 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         }
         shared.put(
             "source",
-            "D91 cont.3 / D91 cont.5 J253; protocol 5A shared inbound admission + layer; " +
-                "frozen accept from voice-v4/vectors/wire/offer-accept.json; " +
-                "sdk_inbound_discard depth vectors (max_depth / within-8 text)",
+            "Protocol 5A shared inbound admission and layer; frozen accept from voice-v4/vectors/wire/offer-accept.json; " +
+                "sdk_inbound_discard vectors under the depth rule (depth is not a refusal reason; hard cap 32)",
         )
         val text = shared.toString(2) + "\n"
         val bytes = text.toByteArray(Charsets.UTF_8)
