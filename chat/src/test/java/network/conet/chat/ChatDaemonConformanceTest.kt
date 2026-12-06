@@ -3,6 +3,7 @@ package network.conet.chat
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -40,13 +41,16 @@ class ChatDaemonConformanceTest {
         // from the capability list, so it is added here unconditionally (restored 2026-12-06).
         // identity.first.status.v1 (0.2.34, decision of 2026-12-02) is declared by every build. The shared vector is a copy of the spec and does not list it
         // yet (the copy is never edited here): it is appended, as native-keys was before the vector had it, until the spec and the copy are updated.
-        val expected = strings(android.getJSONArray("capabilities")) + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1") +
+        val expected = strings(android.getJSONArray("capabilities")) + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) +
             listOf("wallet.credential.v1")
         assertEquals(expected, strings(result.getJSONArray("capabilities")))
+        assertFalse(
+            "shell.chat.local-first.v1 must not be declared (D78 J229)",
+            BeamioConetChatProtocol.CAPABILITIES.contains("shell.chat.local-first.v1"),
+        )
         for (cap in BeamioConetChatProtocol.CAPABILITIES) {
             // The only name outside the spec copy's top-level union is wallet.credential.v1 (declared by every build, not in the spec copy).
             if (cap == BeamioConetChatProtocol.WALLET_CREDENTIAL_CAPABILITY) continue
-            if (cap == "shell.chat.local-first.v1") continue
             if (cap == network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) continue
             if (cap == BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) continue
             assertTrue("$cap is not a spec capability", cap in all)

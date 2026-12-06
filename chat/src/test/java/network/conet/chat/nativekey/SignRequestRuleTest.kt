@@ -144,9 +144,13 @@ class SignRequestRuleTest {
         val android = d.getJSONObject("hello").getJSONObject("implementations").getJSONObject("android").getJSONArray("capabilities")
         val names = (0 until android.length()).map { android.getString(it) }
         assertFalse(names.contains("inbound.generation.v1"))
+        assertFalse(
+            "shell.chat.local-first.v1 must not be declared (D78 J229)",
+            BeamioConetChatProtocol.CAPABILITIES.contains("shell.chat.local-first.v1"),
+        )
         assertEquals("the live list is what the vector says", names.toSet(), // identity.first.status.v1 (0.2.34) is declared by every build; the vector copy does not list it yet.
-        // shell.chat.local-first.v1 (the V4 contract shell marker) is declared by the SDK hello and is not in the vector copy either.
         // wallet.credential.v1 (restored 2026-12-06) is declared by every build and is not in the spec copy.
-        BeamioConetChatProtocol.CAPABILITIES.toSet() - setOf("identity.native-keys.v1", "identity.kpresent.v1", "identity.first.status.v1", "voiceCallV4", "shell.chat.local-first.v1", "wallet.credential.v1") + names.filter { it in setOf("identity.native-keys.v1", "identity.kpresent.v1") }.toSet())
+        // shell.chat.local-first.v1 was removed (D78 J229) and must not appear in CAPABILITIES.
+        BeamioConetChatProtocol.CAPABILITIES.toSet() - setOf("identity.native-keys.v1", "identity.kpresent.v1", "identity.first.status.v1", "voiceCallV4", "wallet.credential.v1") + names.filter { it in setOf("identity.native-keys.v1", "identity.kpresent.v1") }.toSet())
     }
 }

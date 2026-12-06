@@ -57,7 +57,8 @@ object BeamioConetChatProtocol {
         listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) +
         // V4 is the eighteenth Release name. The host must still gate each call using its
         // installed PackageManager version and its own completed V4 channel implementation.
-        listOf(VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1") +
+        // shell.chat.local-first.v1 was removed (D78 J229 / Peter): neither shell nor PWA referenced it.
+        listOf(VOICE_CALL_V4_CAPABILITY) +
         // wallet.credential.v1 (restored 2026-12-06, per the confirmed outline): declared by every build from this list itself.
         // No BuildConfig field and no switch decides it; the shell's trust gate and the SDK's own check both read this list.
         listOf(WALLET_CREDENTIAL_CAPABILITY)
