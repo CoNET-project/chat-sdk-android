@@ -33,11 +33,17 @@ class VoiceV4NonOfferAdmissionVectorTest {
         val cases: JSONArray = shared.getJSONArray("cases")
         val localEoa = shared.getString("localEoa")
         val nowMs = shared.getLong("nowMs")
-        assertEquals(15, cases.length())
+        assertEquals(17, cases.length())
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)
             val id = case.getString("id")
             val layer = case.getString("layer")
+            if (layer == "sdk_inbound_discard") {
+                val plaintext = case.getString("plaintext")
+                val discard = BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(plaintext)
+                assertEquals(id, case.getBoolean("discard"), discard)
+                continue
+            }
             val inner = when {
                 case.has("accept") -> JSONObject(case.getJSONObject("accept").toString())
                 case.has("signal") -> JSONObject(case.getJSONObject("signal").toString())
@@ -79,6 +85,29 @@ class VoiceV4NonOfferAdmissionVectorTest {
                 else -> fail("unknown expect in $id")
             }
         }
+    }
+
+    @Test
+    fun depthCapVectorsFromSharedFixtureMatchDiscardExpectation() {
+        // J253: reuse frozen shared plaintext (hand-escaped literals drift easily).
+        val cases = shared.getJSONArray("cases")
+        var depth9 = false
+        var within8 = false
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            when (case.getString("id")) {
+                "reject_unknown_voice_nested_depth_9" -> {
+                    depth9 = true
+                    assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(case.getString("plaintext")))
+                }
+                "accept_nested_text_within_depth_8" -> {
+                    within8 = true
+                    assertFalse(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(case.getString("plaintext")))
+                }
+            }
+        }
+        assertTrue(depth9)
+        assertTrue(within8)
     }
 
     @Test

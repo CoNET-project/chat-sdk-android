@@ -43,7 +43,10 @@ object BeamioVoiceInboundGuard {
     fun shouldDiscardUnknownVoiceType(plaintext: String): Boolean = refuses(plaintext, 0)
 
     private fun refuses(value: Any?, depth: Int): Boolean {
-        if (depth >= MAX_DEPTH || value == null) return false
+        // Align iOS BeamioVoiceMailboxGuard: depth >= maxDepth → refuse (take the
+        // stricter path). null is still a non-refusal; keep that branch separate.
+        if (value == null) return false
+        if (depth >= MAX_DEPTH) return true
         when (value) {
             is String -> {
                 val trimmed = value.trim()

@@ -11,7 +11,7 @@ import java.security.MessageDigest
 /**
  * Freeze checker / optional regenerator for non-offer-admission-shared.json (D91 cont.3).
  *
- * Default: assert every case has `layer`, case count is 15 (incl. never_retained),
+ * Default: assert every case has `layer`, case count is 17 (15 admission + 2 J253 depth),
  * and SHA256SUMS matches on-disk bytes. Set `-Dvoice.v4.regen=true` to rewrite
  * layer annotations + SHA256SUMS from the existing payload (Kotlin-only path).
  */
@@ -32,6 +32,8 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         "reject_control_expired" to "sdk_inbound",
         "reject_chat_end_after_active" to "sdk_inbound",
         "reject_inner_from_mismatch" to "sdk_inbound",
+        "reject_unknown_voice_nested_depth_9" to "sdk_inbound_discard",
+        "accept_nested_text_within_depth_8" to "sdk_inbound_discard",
     )
 
     @Test
@@ -44,7 +46,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             .readBytes()
         val shared = JSONObject(String(bytes, Charsets.UTF_8))
         val cases = shared.getJSONArray("cases")
-        assertEquals(15, cases.length())
+        assertEquals(17, cases.length())
         val ids = HashSet<String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
@@ -53,6 +55,8 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             assertEquals(id, layers[id], c.getString("layer"))
         }
         assertTrue(ids.contains("reject_control_never_retained"))
+        assertTrue(ids.contains("reject_unknown_voice_nested_depth_9"))
+        assertTrue(ids.contains("accept_nested_text_within_depth_8"))
         val digest = sha256Hex(bytes)
         val sumsLine = javaClass.classLoader!!
             .getResource("voice-v4/SHA256SUMS")!!
@@ -113,8 +117,9 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         }
         shared.put(
             "source",
-            "D91 cont.3; protocol 5A shared inbound admission + layer; " +
-                "frozen accept from voice-v4/vectors/wire/offer-accept.json",
+            "D91 cont.3 / D91 cont.5 J253; protocol 5A shared inbound admission + layer; " +
+                "frozen accept from voice-v4/vectors/wire/offer-accept.json; " +
+                "sdk_inbound_discard depth vectors (max_depth / within-8 text)",
         )
         val text = shared.toString(2) + "\n"
         val bytes = text.toByteArray(Charsets.UTF_8)

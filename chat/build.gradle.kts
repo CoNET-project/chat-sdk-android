@@ -54,6 +54,14 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            val regen =
+                System.getProperty("voice.v4.regen")
+                    ?: project.findProperty("voice.v4.regen")?.toString()
+            if (regen != null) {
+                it.systemProperty("voice.v4.regen", regen)
+            }
+        }
     }
 
     // bcprov, bcpg and bcutil 1.87 each carry META-INF/LICENSE.md, and the three copies are byte-identical (the BouncyCastle
