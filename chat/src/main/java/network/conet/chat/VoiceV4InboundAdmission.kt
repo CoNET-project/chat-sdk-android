@@ -13,7 +13,10 @@ import org.json.JSONObject
  * ([VoiceV4CallStage.isRetainedPreconnect]). Product code never clears call stage here.
  */
 object VoiceV4InboundAdmission {
-    /** null = admit; otherwise failureCode. */
+    /**
+     * null = admit; otherwise failureCode. [outerFrom] is the EIP-191 recovered signer. The recovered
+     * address may be EIP-55 checksum case (ethers `verifyMessage`); the inner `from` is lower-case by protocol.
+     */
     fun admit(parsed: JSONObject, outerFrom: String, localEoa: String, nowMs: Long): String? {
         val type = parsed.opt("type") as? String ?: return "shape"
         if (BeamioVoiceInboundGuard.isVoiceName(type) &&
@@ -31,8 +34,16 @@ object VoiceV4InboundAdmission {
         }
     }
 
+    /**
+     * Both sides lower-cased before comparing. The inner format is not relaxed here:
+     * [VoiceV4Wire.verifyOffer], [VoiceV4Wire.acceptShape] and [VoiceV4PreconnectGuard.valid] still require
+     * the lower-case EOA rule on the inner `from`.
+     */
+    private fun sameFrom(inner: Any?, outerFrom: String): Boolean =
+        inner is String && inner.lowercase() == outerFrom.lowercase()
+
     private fun admitOffer(offer: JSONObject, outerFrom: String, localEoa: String, nowMs: Long): String? {
-        if (offer.opt("from") != outerFrom) return "inner_from_mismatch"
+        if (!sameFrom(offer.opt("from"), outerFrom)) return "inner_from_mismatch"
         val err = VoiceV4Wire.verifyOffer(offer, localEoa, nowMs)
         if (err == null) {
             val callId = offer.optString("callId")
@@ -47,7 +58,7 @@ object VoiceV4InboundAdmission {
     }
 
     private fun admitAccept(accept: JSONObject, outerFrom: String, localEoa: String, nowMs: Long): String? {
-        if (accept.opt("from") != outerFrom) return "inner_from_mismatch"
+        if (!sameFrom(accept.opt("from"), outerFrom)) return "inner_from_mismatch"
         if (VoiceV4Wire.acceptShape(accept, localEoa, nowMs)) return null
         if (accept.opt("to") != localEoa) return "recipient"
         val expires = when (val v = accept.opt("expiresAt")) {
@@ -59,7 +70,7 @@ object VoiceV4InboundAdmission {
     }
 
     private fun admitControl(signal: JSONObject, outerFrom: String, localEoa: String, nowMs: Long): String? {
-        if (signal.opt("from") != outerFrom) return "inner_from_mismatch"
+        if (!sameFrom(signal.opt("from"), outerFrom)) return "inner_from_mismatch"
         val callId = signal.opt("callId") as? String ?: return "shape"
         val sessionId = signal.opt("sessionId") as? String ?: return "shape"
         if (!VoiceV4CallStage.hasRetained(callId, sessionId, nowMs)) return "session"

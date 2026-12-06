@@ -4440,7 +4440,8 @@ object BeamioConetChatModule {
                 val parsed = voiceSignal.signalJson?.let { runCatching { JSONObject(it) }.getOrNull() }
                     ?: return@verifyEnvelope
                 // Shared product gate (protocol 5A): same function as three-SDK vectors.
-                if (VoiceV4InboundAdmission.admit(parsed, from, s.eoa, System.currentTimeMillis()) != null) {
+                // The recovered EIP-191 signer may be EIP-55 checksum case; lower-case it before the protocol 5A gate.
+                if (VoiceV4InboundAdmission.admit(parsed, from.lowercase(), s.eoa, System.currentTimeMillis()) != null) {
                     return@verifyEnvelope
                 }
             }

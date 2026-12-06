@@ -25,8 +25,12 @@ object VoiceV4PreconnectGuard {
             time(signal, "proto") != 4L ||
             !sid.matches(signal.opt("callId") as? String ?: "") ||
             !sid.matches(signal.opt("sessionId") as? String ?: "")) return false
-        if (signal.opt("from") != authenticatedFrom || signal.opt("to") != localEoa ||
-            !eoa.matches(authenticatedFrom) || !eoa.matches(localEoa)) return false
+        // The recovered signer may be EIP-55 checksum case; compare both sides lower-cased.
+        // The inner `from` must still match the lower-case EOA rule, so the wire format is not relaxed.
+        val innerFrom = signal.opt("from") as? String ?: return false
+        if (!eoa.matches(innerFrom) || innerFrom.lowercase() != authenticatedFrom.lowercase() ||
+            signal.opt("to") != localEoa ||
+            !eoa.matches(authenticatedFrom.lowercase()) || !eoa.matches(localEoa)) return false
         val created = time(signal, "createdAt") ?: return false
         val expires = time(signal, "expiresAt") ?: return false
         if (time(signal, "timestamp") == null || created > nowMs + 300_000L ||

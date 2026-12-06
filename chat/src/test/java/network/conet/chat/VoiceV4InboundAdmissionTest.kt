@@ -145,4 +145,105 @@ class VoiceV4InboundAdmissionTest {
         val now = accept.getLong("createdAt")
         assertNull(VoiceV4InboundAdmission.admit(accept, accept.getString("from"), dialer, now))
     }
+
+    // ---- Recovered signer in EIP-55 checksum form; inner `from` stays lower-case (checksum mirror) ----
+    // Checksum literals are from ethers 6.16.0 getAddress and eth_utils to_checksum_address (independent oracles).
+
+    private val calleeLower = "0x1563915e194d8cfba1943570603f7606a3115508"
+    private val callerLower = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a"
+    private val calleeChecksum = "0x1563915e194D8CfBA1943570603F7606A3115508"
+    private val callerChecksum = "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A"
+    private val otherChecksum = "0xABaBaBaBABabABabAbAbABAbABabababaBaBABaB"
+
+    private fun controlFrame(type: String, from: String, to: String, now: Long): JSONObject {
+        val frame = JSONObject()
+            .put("type", type)
+            .put("proto", 4)
+            .put("callId", fixture.getJSONObject("offer").getString("callId"))
+            .put("sessionId", fixture.getJSONObject("offer").getString("sessionId"))
+            .put("from", from)
+            .put("to", to)
+            .put("createdAt", now)
+            .put("expiresAt", now + 60_000)
+            .put("timestamp", now)
+        if (type == "voice_call_reject_v1") frame.put("reason", "declined")
+        if (type == "voice_call_timeout_v1") frame.put("reason", "timeout")
+        return frame
+    }
+
+    private val controlTypes = listOf(
+        "voice_call_ringing_v1",
+        "voice_call_reject_v1",
+        "voice_call_timeout_v1",
+        "voice_end_v1",
+    )
+
+    @Test
+    fun checksumOuterSignerAdmitsOfferWithLowerCaseInner() {
+        val offer = fixture.getJSONObject("offer")
+        val now = offer.getLong("createdAt") + 1000
+        // offer.from = caller (lower), offer.to = callee (local)
+        assertNull(VoiceV4InboundAdmission.admit(offer, callerChecksum, calleeLower, now))
+        assertTrue(VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), now))
+    }
+
+    @Test
+    fun checksumOuterSignerAdmitsAcceptWithLowerCaseInner() {
+        val accept = fixture.getJSONObject("accept")
+        val now = accept.getLong("createdAt")
+        // accept.from = callee (lower), accept.to = caller (local)
+        assertNull(VoiceV4InboundAdmission.admit(accept, calleeChecksum, callerLower, now))
+    }
+
+    @Test
+    fun checksumOuterSignerAdmitsEachControlFrameWithLowerCaseInner() {
+        val offer = fixture.getJSONObject("offer")
+        val now = 1796256001000L
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"))
+        for (type in controlTypes) {
+            assertNull(
+                type,
+                VoiceV4InboundAdmission.admit(controlFrame(type, calleeLower, callerLower, now), calleeChecksum, callerLower, now),
+            )
+        }
+    }
+
+    @Test
+    fun checksumOuterOfAnotherAddressIsStillRefused() {
+        val offer = fixture.getJSONObject("offer")
+        val accept = fixture.getJSONObject("accept")
+        val now = 1796256001000L
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"))
+        assertEquals("inner_from_mismatch", VoiceV4InboundAdmission.admit(offer, otherChecksum, calleeLower, now))
+        assertEquals("inner_from_mismatch", VoiceV4InboundAdmission.admit(accept, otherChecksum, callerLower, now))
+        for (type in controlTypes) {
+            assertEquals(
+                type,
+                "inner_from_mismatch",
+                VoiceV4InboundAdmission.admit(controlFrame(type, calleeLower, callerLower, now), otherChecksum, callerLower, now),
+            )
+        }
+    }
+
+    @Test
+    fun checksumOuterDoesNotLoosenInnerLowerCaseFormat() {
+        val offer = fixture.getJSONObject("offer")
+        val accept = fixture.getJSONObject("accept")
+        val now = 1796256001000L
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"))
+        // Inner `from` in checksum form: the case-insensitive compare passes, the lower-case EOA rule refuses it.
+        val offerChecksumInner = JSONObject(offer.toString()).put("from", callerChecksum)
+        assertEquals("identity", VoiceV4InboundAdmission.admit(offerChecksumInner, callerChecksum, calleeLower, now))
+        val acceptChecksumInner = JSONObject(accept.toString()).put("from", calleeChecksum)
+        assertEquals("shape", VoiceV4InboundAdmission.admit(acceptChecksumInner, calleeChecksum, callerLower, accept.getLong("createdAt")))
+        assertEquals(
+            "shape",
+            VoiceV4InboundAdmission.admit(
+                controlFrame("voice_call_ringing_v1", calleeChecksum, callerLower, now),
+                calleeChecksum,
+                callerLower,
+                now,
+            ),
+        )
+    }
 }
