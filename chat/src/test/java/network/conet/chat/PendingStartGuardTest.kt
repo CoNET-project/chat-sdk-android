@@ -64,13 +64,16 @@ class PendingStartGuardTest {
      * any later edit to init fails here and must be re-reviewed before the pin moves.
      * Protocol item 4 (commit 4, J72 ③): the pin moved from 75f7d8b7 to 08e6ba5d for one line in handleInit, the adoptOwner and drain hook after the
      * session is set. The prepare completion hook of finishInit is a separate change outside this pinned body; it is not pinned.
+     * strip-qa B4 (2026-12-06): the pin moved from 08e6ba5d to 15db8dad, for the six DiagTiming lines removed from handleInit and one blank
+     * line left in their place. Independent review a20f215b: conditional pass (report claudeTemp/review-sdk-android-20261206/review-report.txt,
+     * sha 7db6cc21).
      */
     @Test
     fun theInitBodyIsPinnedBySha256() {
         val hex = java.security.MessageDigest.getInstance("SHA-256")
             .digest(fn("handleInit").toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        assertEquals("08e6ba5d8492e3b2fdc50d0007ef0fbe75373ce38323e67864670474eff64846", hex)
+        assertEquals("15db8dad0069aaaf0fac477c49fcbc136342b5ca3e66f33640761ee63e9bb1dd", hex)
     }
 
     @Test
