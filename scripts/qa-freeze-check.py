@@ -171,6 +171,7 @@ def style_for(relpath, minified=False):
 def scan_tokens(text, relpath, cfg, minified=False):
     """Return hit dicts for one file: category, token, line (1-based), where (code|str|cmt)."""
     seg_words = set(w.lower() for w in cfg["segment_words"])
+    t_suffixes = tuple(cfg.get("t_class_suffixes", []))
     exact = {}
     for cat, names in cfg["exact"].items():
         for nm in names:
@@ -188,6 +189,8 @@ def scan_tokens(text, relpath, cfg, minified=False):
                 hits.append({"category": exact[tok], "token": tok, "line": ln, "where": where})
             if is_qa_token(tok, seg_words):
                 hits.append({"category": "qa_segment", "token": tok, "line": ln, "where": where})
+            if t_suffixes and tok.endswith(t_suffixes):
+                hits.append({"category": "t_class_for_tests", "token": tok, "line": ln, "where": where})
     return hits
 
 
@@ -503,6 +506,22 @@ def selftest(repo, cfg, list_path, out):
         fx11 = os.path.join(tmp, "fx11")
         make_fixture(fx11, build_extra='\nandroid { buildTypes { create("qa") { } } }\n')
         check("N11 build variant (buildTypes qa) in build chain", True, fx11)
+        # N12 T class (J147 item 1, iOS parity): a *ForTest(s) identifier in formal source must FAIL (B15)
+        fx12 = os.path.join(tmp, "fx12")
+        make_fixture(fx12, main_extra="package network.conet.chat\nobject Extra { fun resetForTests() {} }\n")
+        check("N12 planted resetForTests in formal source (T class)", True, fx12)
+        # N12b a *ForTests name inside a string of formal source must FAIL
+        fx12b = os.path.join(tmp, "fx12b")
+        make_fixture(fx12b, main_extra='package network.conet.chat\nval n = "restartForTests"\n')
+        check("N12b planted restartForTests string in formal source", True, fx12b)
+        # N12c the VisibleForTesting annotation is not a T-class token: must PASS
+        fx12c = os.path.join(tmp, "fx12c")
+        make_fixture(fx12c, main_extra="package network.conet.chat\nimport androidx.annotation.VisibleForTesting\nobject Extra { @VisibleForTesting internal val seam = 1 }\n")
+        check("N12c @VisibleForTesting seam is not a T-class token", False, fx12c)
+        # N12d a *ForTest name only in a comment: advisory, must PASS
+        fx12d = os.path.join(tmp, "fx12d")
+        make_fixture(fx12d, comment_only="// resetForTests was removed from main\n")
+        check("N12d T-class name only in a comment (advisory)", False, fx12d)
         # N9 BuildConfig with a QA switch on: must FAIL; N9b the switch field present with its false value: must FAIL (the name must be
         # absent); N10 formal values (no QA field generated): must PASS
         bc_ok = os.path.join(tmp, "BuildConfig.ok.java")

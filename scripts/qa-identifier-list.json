@@ -1,6 +1,6 @@
 {
   "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-05-p2b11",
+  "list_version": "sdk-android-qa-list/2026-12-06-p2b12",
   "owner_task": "strip-qa-sdk-android-20261205",
   "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
   "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
@@ -8,6 +8,8 @@
     "qa"
   ],
   "segment_rule": "An identifier or string token is QA when one of its camel-case, underscore, dot, slash or digit segments equals a segment word (case-insensitive). Examples: qaLog, NativeQaHooks, QA_BROWSER, chatQaHooks, src/qaTest/java.",
+  "t_class_suffixes": ["ForTest", "ForTests"],
+  "t_class_note": "T class (J147 item 1, iOS parity; chat-sdk-android B15). An identifier or string token that ends in ForTest or ForTests is a test seam. Formal Sources (chat/src/main/**) must not carry one: test-only helpers live in the test source set, and internal seams that tests use carry @VisibleForTesting. A token ending in Testing is not matched. Comments are advisory.",
   "exact": {
     "qa_switch": [
       "HISTORY_WRITES",
