@@ -20,11 +20,16 @@ private val DEPTH_RULE_CASE_IDS = listOf(
     "accept_user_json_layer_31_below_hard_cap",
     "reject_user_json_layer_32_hard_cap",
 )
+private val BOM_CASE_IDS = listOf(
+    "reject_unknown_voice_bom_base64",
+    "reject_unknown_voice_bom_string",
+    "accept_bom_known_signal_control",
+)
 
 /**
  * Freeze checker / optional regenerator for non-offer-admission-shared.json.
  *
- * Default: assert every case has `layer`, case count is 23 (16 admission + 7 discard-layer), the hard cap is 32,
+ * Default: assert every case has `layer`, case count is 26 (16 admission + 10 discard-layer), the hard cap is 32,
  * and SHA256SUMS matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file from its own
  * payload: it derives the checksum-outer case and the depth-rule cases, then rewrites layer annotations and SHA256SUMS.
  */
@@ -53,6 +58,9 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         "reject_unknown_voice_beyond_8" to "sdk_inbound_discard",
         "accept_user_json_layer_31_below_hard_cap" to "sdk_inbound_discard",
         "reject_user_json_layer_32_hard_cap" to "sdk_inbound_discard",
+        "reject_unknown_voice_bom_base64" to "sdk_inbound_discard",
+        "reject_unknown_voice_bom_string" to "sdk_inbound_discard",
+        "accept_bom_known_signal_control" to "sdk_inbound_discard",
     )
 
     @Test
@@ -65,7 +73,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             .readBytes()
         val shared = JSONObject(String(bytes, Charsets.UTF_8))
         val cases = shared.getJSONArray("cases")
-        assertEquals(23, cases.length())
+        assertEquals(26, cases.length())
         assertEquals(32, BeamioVoiceInboundGuard.HARD_CAP)
         val ids = HashSet<String>()
         for (i in 0 until cases.length()) {
@@ -79,6 +87,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         assertTrue(ids.contains("accept_nested_text_within_depth_8"))
         assertTrue(ids.contains(CHECKSUM_CASE_ID))
         for (id in DEPTH_RULE_CASE_IDS) assertTrue(id, ids.contains(id))
+        for (id in BOM_CASE_IDS) assertTrue(id, ids.contains(id))
         // Independent oracle: ethers 6.16.0 getAddress (cross-checked with eth_utils).
         val checksumCase = (0 until cases.length()).map { cases.getJSONObject(it) }.first { it.getString("id") == CHECKSUM_CASE_ID }
         assertEquals("0x1563915e194D8CfBA1943570603F7606A3115508", checksumCase.getString("outerFrom"))
@@ -232,6 +241,41 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         }
     }
 
+    /**
+     * A byte-order mark (U+FEFF) in front of JSON is skipped by the walk. The two refusals put an unknown voice* object
+     * behind a mark, once inside a base64 layer and once inside a plain string layer. The allow control puts a known
+     * call signal behind a mark. Appends the cases that are missing (idempotent).
+     */
+    private fun addBomCases(cases: JSONArray) {
+        val present = (0 until cases.length()).map { cases.getJSONObject(it).getString("id") }.toSet()
+        val bom = "﻿"
+        val unknownJson = """{"type":"voice_unknown_bom_v1"}"""
+        val knownOffer = """{"type":"voice_call_offer_v1","callId":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","sessionId":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}"""
+        val unknownBase64 = java.util.Base64.getEncoder().encodeToString((bom + unknownJson).toByteArray(Charsets.UTF_8))
+        val added = listOf(
+            depthRuleCase(
+                "reject_unknown_voice_bom_base64", "reject", true, "unknown_voice_type",
+                envelopeAround(JSONObject().put("text", unknownBase64).toString()),
+                "Standard base64 of a byte-order mark and an unknown voice* object, in a content layer. " +
+                    "The mark is skipped and the object refuses the line by its name.",
+            ),
+            depthRuleCase(
+                "reject_unknown_voice_bom_string", "reject", true, "unknown_voice_type",
+                envelopeAround(JSONObject().put("text", bom + unknownJson).toString()),
+                "A byte-order mark in front of an unknown voice* object, in a string layer. " +
+                    "The mark is skipped and the object refuses the line by its name.",
+            ),
+            depthRuleCase(
+                "accept_bom_known_signal_control", "accept", false, null,
+                envelopeAround(JSONObject().put("text", bom + knownOffer).toString()),
+                "A byte-order mark in front of a known call signal (voice_call_offer_v1). The name is allowed, so kept.",
+            ),
+        )
+        for (c in added) {
+            if (c.getString("id") !in present) cases.put(c)
+        }
+    }
+
     /** EIP-55 checksum form of a lower-case 0x address, using the SDK keccak256 (tests compare against ethers literals). */
     private fun eip55(lowerEoa: String): String {
         val hex = lowerEoa.removePrefix("0x").lowercase()
@@ -253,6 +297,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         val cases = shared.getJSONArray("cases")
         addChecksumOuterCase(cases)
         updateDepthRuleCases(cases)
+        addBomCases(cases)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")

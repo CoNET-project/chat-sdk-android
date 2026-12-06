@@ -33,7 +33,7 @@ class VoiceV4NonOfferAdmissionVectorTest {
         val cases: JSONArray = shared.getJSONArray("cases")
         val localEoa = shared.getString("localEoa")
         val nowMs = shared.getLong("nowMs")
-        assertEquals(23, cases.length())
+        assertEquals(26, cases.length())
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)
             val id = case.getString("id")
