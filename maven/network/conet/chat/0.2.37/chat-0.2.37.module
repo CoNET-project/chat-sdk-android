@@ -112,11 +112,11 @@
         {
           "name": "chat-0.2.37-sources.jar",
           "url": "chat-0.2.37-sources.jar",
-          "size": 608622,
-          "sha512": "1a3fe8c3b619906d23af8dd25fcc02a833048405ff5466a7fd0b7e69a3d3ec5cf825f89ab3d716bb59c88c10193e6e6133672222accc2430147ed3a2730b74a8",
-          "sha256": "e695c5c98ce2aca256d873641d1a2ed6f3c6432d524ccbde89182f6cf91dbf53",
-          "sha1": "8b52d2ba5526aef7aaf52ca0742e4b2a4f4a7060",
-          "md5": "e58964e57f4b553a7973e8ba731eed62"
+          "size": 608608,
+          "sha512": "8272748dd1c9ffe01906f02dcdef9d857de015ab3b2190044edf43fe7a3b0c7d23686870a858f8691d80838e3fcb0cfa4e8e96b4fe36e499df7cc7d7281237a0",
+          "sha256": "4094892dcbdaec3ad18cb92aef5c0f655517d9fb615512197ff2ffcd2cfeb348",
+          "sha1": "e0f9a221f598358b184d4e0de378a9a6f22e7cd7",
+          "md5": "f613aa4bea742c53df450f5471ea5452"
         }
       ]
     }
