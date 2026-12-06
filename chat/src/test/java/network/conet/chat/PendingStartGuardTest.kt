@@ -65,7 +65,7 @@ class PendingStartGuardTest {
      * Protocol item 4 (commit 4, J72 ③): the pin moved from 75f7d8b7 to 08e6ba5d for one line in handleInit, the adoptOwner and drain hook after the
      * session is set. The prepare completion hook of finishInit is a separate change outside this pinned body; it is not pinned.
      * strip-qa B4 (2026-12-06): the pin moved from 08e6ba5d to 15db8dad, for the six DiagTiming lines removed from handleInit and one blank
-     * line left in their place. Independent review a20f215b: conditional pass (report claudeTemp/review-sdk-android-20261206/review-report.txt,
+     * line left in their place. Independent review a20f215b: conditional pass (review record,
      * sha 7db6cc21).
      */
     @Test
