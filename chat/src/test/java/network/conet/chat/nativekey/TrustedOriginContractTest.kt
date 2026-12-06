@@ -72,7 +72,7 @@ class TrustedOriginContractTest {
     @Test
     fun theTwoWriteCommandsAdmitBeforeAnyWork() {
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8)
-        val sync = module.substring(module.indexOf("private fun pwaWalletSyncCommand("), module.indexOf("private fun pwaWalletSyncCipher("))
+        val sync = module.substring(module.indexOf("private fun pwaWalletSyncCommand("), module.indexOf("private fun pwaEmptySignalCommand("))
         val admitAt = sync.indexOf("NativeSyncAck.admit(body)")
         assertTrue("pwaWalletSync admits the trusted marker", admitAt >= 0)
         // r8 (owner decision 9): the sync path has no credential check; admit is its refusal and still precedes the store write.

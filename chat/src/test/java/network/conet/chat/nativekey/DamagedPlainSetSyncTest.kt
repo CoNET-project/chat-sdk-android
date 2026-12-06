@@ -90,7 +90,7 @@ class DamagedPlainSetSyncTest {
         file.writeBytes(damaged)
         val answer = sync(phraseB, eoaB)
         assertTrue("the valid phrase is written: $answer", answer.optBoolean("ok"))
-        assertEquals(eoaB, answer.getJSONObject("result").getString("eoa"))
+        assertEquals("updated", answer.getJSONObject("result").getString("sync"))
         assertEquals("the damaged bytes are kept and readable", damaged.toList(), plainSetFile(eoaA).readBytes().toList())
         assertEquals(eoaB, walletEoaAddress().getJSONObject("result").getString("eoa"))
     }
@@ -102,7 +102,7 @@ class DamagedPlainSetSyncTest {
         file.writeBytes("damaged-set-bytes of the same account".toByteArray(Charsets.UTF_8))
         val answer = sync(phraseA, eoaA)
         assertTrue("the same account's valid phrase is written: $answer", answer.optBoolean("ok"))
-        assertEquals(eoaA, answer.getJSONObject("result").getString("eoa"))
+        assertTrue(answer.getJSONObject("result").getString("sync") in setOf("updated", "idempotent"))
         assertEquals(eoaA, walletEoaAddress().getJSONObject("result").getString("eoa"))
     }
 }

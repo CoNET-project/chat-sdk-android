@@ -274,7 +274,8 @@ class ColdStartOpensTest {
     fun theReadyBranchOfInitRunsOffTheMainThreadAndAnswersInEveryCase() {
         val branch = module.substringAfter("private fun adoptNativeWallet(").substringBefore("is NativeWalletVault.State.NoKey ->")
         val ready = branch.substringAfter("is NativeWalletVault.State.Ready -> {")
-        assertTrue("the address check stays on the calling thread", ready.indexOf("address_mismatch") in 0 until ready.indexOf("initWorker.execute"))
+        assertFalse("no eoa check in the Ready branch: the account is the one the phrase derives", ready.contains("address_mismatch"))
+        assertTrue("the Ready work runs on the worker", ready.indexOf("initWorker.execute") >= 0)
         val worker = ready.substringAfter("initWorker.execute {")
         assertTrue("the Keystore part is InitUnlock", worker.contains("network.conet.chat.nativekey.InitUnlock.run("))
         assertTrue(worker.contains("markReady = { NativeSessionState.markReady(st.eoa) }"))

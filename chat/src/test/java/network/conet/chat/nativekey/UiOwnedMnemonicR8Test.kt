@@ -136,27 +136,27 @@ class UiOwnedMnemonicR8Test {
 
     // ---- decision 9: the sync refuses nothing but an untrusted source ----
 
-    /** Decision 9 (format). Red on the base: stagePlain refuses a phrase that does not derive the account (bad_request). */
+    /** SPEC-v2 A2 (replaces the r8 format rule): text that is not a BIP-39 phrase is refused as bad_request; nothing is stored and no pointer is written. */
     @Test
-    fun aPlaintextThatIsNotAPhraseIsStoredUnderTheRequestedAccount() {
+    fun aPlaintextThatIsNotAPhraseIsRefusedAsBadRequestAndWritesNothing() {
         val r = syncPhrase("this is not a recovery phrase at all", eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertTrue("the text is stored as sent under the requested account", names().contains("set.$eoaA.plain.1.v1"))
-        assertEquals("$eoaA|plain|1", currentPointer())
+        assertFalse(r.toString(), r.optBoolean("ok"))
+        assertEquals("bad_request", r.optString("error"))
+        assertTrue("nothing is written", names().isEmpty())
+        assertFalse("no current pointer is written", File(sets(), "current.v1").exists())
     }
 
     /**
-     * Decision 9 (address agreement). The reading taken for r8, to be confirmed as a question: the requested account is the key the UI
-     * named, so the text is stored under it as sent. The phrase's own address does not win, and a session for the requested account is
-     * not made, because the key is not that account's key. Red on the base: eoaRefusal (eoa mismatch) and nothing is written.
+     * SPEC-v2 J389 and §2 (replaces the r8 address-agreement reading): the request's eoa is not read. The account is the one the phrase derives,
+     * so the text is stored under that account and its session is ready; the requested account gets nothing.
      */
     @Test
-    fun aPlaintextWhoseAddressDiffersFromTheRequestIsStoredUnderTheRequestAccountWithoutASession() {
+    fun aPlaintextWhoseAddressDiffersFromTheRequestIsStoredUnderThePhrasesAccount() {
         val r = syncPhrase(phraseA, eoaB)
         assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals("$eoaB|plain|1", currentPointer())
-        assertFalse("no session for the requested account: its key is not the phrase's key", NativeSessionState.isReadyFor(eoaB))
-        assertFalse(NativeSessionState.isReadyFor(eoaA))
+        assertEquals("$eoaA|plain|1", currentPointer())
+        assertTrue("the session is the phrase's account", NativeSessionState.isReadyFor(eoaA))
+        assertFalse(NativeSessionState.isReadyFor(eoaB))
     }
 
     /** Decision 9 (plaintext with a passcode, owner item 1: the UI has removed the passcode). Red on the base: BAD_REQUEST. */
@@ -168,44 +168,47 @@ class UiOwnedMnemonicR8Test {
         assertNoSecretOnDisk()
     }
 
-    /** Decision 9 (cipher with a plaintext). Red on the base: BAD_REQUEST. The cipher is kept, the plaintext is not written. */
+    /**
+     * A cipher and a phrase in one request are refused as bad_request (Peter 裁定（J429）: both forms are refused), before anything is read or
+     * written. Nothing is stored, no pointer is written and no session is made.
+     */
     @Test
-    fun aCipherThatAlsoCarriesAPlaintextStoresTheCipherAndNoPlaintext() {
+    fun aCipherThatAlsoCarriesAPlaintextIsRefusedAsBadRequestAndWritesNothing() {
         val env = envelopeJson(eoaA, passcode, phraseA)
         val r = sync("cipher" to JSONObject(env.toString()), "phrase" to phraseB, "passcode" to passcode, "eoa" to eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals("$eoaA|v3|1", currentPointer())
+        assertFalse(r.toString(), r.optBoolean("ok"))
+        assertEquals("bad_request", r.optString("error"))
+        assertTrue("nothing is written", names().isEmpty())
+        assertFalse("no current pointer is written", File(sets(), "current.v1").exists())
+        assertFalse("no session is made", NativeSessionState.isReadyFor(eoaA) || NativeSessionState.isReadyFor(eoaB))
         assertNoSecretOnDisk(phraseB)
     }
 
     /**
-     * Decision 9 (cipher format). Red on the base: envelopeOf needs every field, so a cipher without `ct` is refused. Owner item 1 makes
-     * the UI responsible for the envelope; the shell stores it as sent (canonical field order, extra fields sorted after the fixed ones).
+     * SPEC-v2 A3 and §1.3 (replaces the r8 "stored as sent" reading): a cipher without `ct` is a shape error (bad_request) when its passcode is
+     * given; invalid content stops before anything is written.
      */
     @Test
-    fun aCipherWithIncompleteFieldsIsStoredAsSent() {
+    fun aCipherWithIncompleteFieldsIsRefusedAsBadRequestAndWritesNothing() {
         val partial = JSONObject(envelopeA.toString()).also { it.remove("ct") }
-        val r = syncCipher(partial, eoa = eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals("$eoaA|v3|1", currentPointer())
-        val stored = JSONObject(String(fileBytes(names().single { it.startsWith("set.$eoaA.v3.") }), Charsets.UTF_8))
-        assertFalse("the field the UI did not send is not invented", stored.has("ct"))
-        assertEquals(envelopeA.getString("salt"), stored.getString("salt"))
+        val r = syncCipher(partial, passcode, eoa = eoaA)
+        assertFalse(r.toString(), r.optBoolean("ok"))
+        assertEquals("bad_request", r.optString("error"))
+        assertTrue("nothing is written", names().isEmpty())
     }
 
     /**
-     * Decision 9 (open with a passcode that does not match the address). Red on the base: VERIFY_FAILED, nothing written. The envelope is
-     * stored under the requested account as sent, with no session and decrypted=false.
+     * SPEC-v2 (the account is the one the phrase derives; the envelope's eoa is only used to rebuild a V3 AAD). The envelope names A but opens
+     * with its passcode to B's phrase: it is stored under B, and B's session is ready (opened in memory); A gets nothing.
      */
     @Test
-    fun aCipherWhosePhraseDerivesAnotherAddressIsStoredAndGivesNoSession() {
+    fun aCipherWhosePhraseDerivesAnotherAddressIsStoredUnderThePhrasesAccount() {
         val env = envelopeJson(eoaA, passcode, phraseB) // the envelope names A but holds B's phrase
         val r = syncCipher(env, passcode, eoa = eoaA)
         assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals("$eoaA|v3|1", currentPointer())
-        assertEquals("the envelope is not opened to a phrase here", false, resultOf(r)?.opt("decrypted"))
+        assertEquals("$eoaB|v3|1", currentPointer())
+        assertTrue(NativeSessionState.isReadyFor(eoaB))
         assertFalse(NativeSessionState.isReadyFor(eoaA))
-        assertFalse(NativeSessionState.isReadyFor(eoaB))
     }
 
     /** Decision 9 (extra key-like fields, the SDK side). Red on the base: credentialRefusal (KEY_REFUSED) for a `privateKey` field. */
@@ -247,14 +250,13 @@ class UiOwnedMnemonicR8Test {
     // ---- decision 11: byte-identical content is not stored twice ----
 
     /**
-     * Decision 11 (any older version, plaintext). Plaintext A (v1), then a different text for A (v2, stored as sent, decision 9), then
-     * the phrase again: it equals v1, an older version, so no new file. Red on the base: the second text is refused (bad_request), and the
-     * base compares only with the newest version of the same kind.
+     * Decision 11 (any older version, plaintext). Plaintext A (v1), then another account's phrase (B becomes current), then A's phrase again:
+     * it equals A's v1, an older version of the same kind, so no new file is written and only the pointer moves back to it.
      */
     @Test
     fun aPlaintextThatMatchesAnOlderPlaintextVersionWritesNoNewFile() {
         assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
-        assertTrue("a second text for the account is stored as sent", syncPhrase("not the phrase, sent as text", eoaA).optBoolean("ok"))
+        assertTrue("another account comes in between", syncPhrase(phraseB, eoaB).optBoolean("ok"))
         val before = names()
         val r = syncPhrase(phraseA, eoaA)
         assertTrue(r.toString(), r.optBoolean("ok"))
@@ -278,7 +280,7 @@ class UiOwnedMnemonicR8Test {
     fun aByteIdenticalCipherWritesNoNewFile() {
         assertTrue(syncCipher(envelopeA, passcode).optBoolean("ok"))
         val before = names()
-        val r = syncCipher(envelopeA)
+        val r = syncCipher(envelopeA, passcode)
         assertTrue(r.toString(), r.optBoolean("ok"))
         assertEquals(before, names())
     }
@@ -323,10 +325,14 @@ class UiOwnedMnemonicR8Test {
 
     // ---- decision 3 for the empty signal: its stale check stays (it discards private material; see the r8 report) ----
 
-    /** CHARACTERIZATION: an older pwaEmptySignal after a sync is still stale_seq. r8 keeps this check and lists it as a question. */
+    /**
+     * CHARACTERIZATION: the pwaEmptySignal sequence bar is unchanged. A newer signal moves it, and an older one after it is stale_seq.
+     * SPEC-v2 removed the sequence from pwaWalletSync, so a sync no longer moves this bar (an open question for PM, see RECEIPT-c2).
+     */
     @Test
-    fun anOlderEmptySignalAfterASyncIsStillStale() {
-        assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
+    fun anOlderEmptySignalAfterANewerOneIsStillStale() {
+        val newer = ack(cmd("pwaEmptySignal", "trustedOrigin" to true, "seq" to 9000L, "pwaState" to "explicit_empty"))
+        assertTrue(newer.toString(), newer.optBoolean("ok"))
         val r = ack(cmd("pwaEmptySignal", "trustedOrigin" to true, "seq" to 1L, "pwaState" to "explicit_empty"))
         assertFalse(r.toString(), r.optBoolean("ok"))
         assertEquals("stale_seq", r.optString("error"))

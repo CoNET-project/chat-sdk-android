@@ -79,33 +79,6 @@ internal object NativeSyncAck {
         return if (v in 0L..MAX_SEQ) v else null
     }
 
-    /** The optional `eoa` of a pwaWalletSync request (spec 59(1)(a), 2026-11-18): `0x` plus 40 lower-case hex digits. */
-    private val EOA_FORMAT = Regex("0x[0-9a-f]{40}")
-
-    /**
-     * (3)(a) with the optional `eoa` (spec 59(1)(a), r3sa): when the request carries `eoa`, it must be well formed and equal the address
-     * derived from the phrase, otherwise bad_request and nothing is written. Absent `eoa` changes nothing (null). The caller passes the
-     * derived address, never a key.
-     */
-    fun eoaRefusal(body: JSONObject, derivedEoa: String): String? {
-        if (!body.has("eoa")) return null
-        val raw = body.opt("eoa") as? String ?: return BAD_REQUEST
-        if (!EOA_FORMAT.matches(raw)) return BAD_REQUEST
-        return if (raw == derivedEoa) null else BAD_REQUEST
-    }
-
-    /**
-     * G1 (r2.4.9): the request format is wrong, and only then, is it bad_request: the sequence is not a JSON integer, or the phrase does not
-     * derive a key and an address. Returns the answer, or null when the request is well formed. Nothing is read or written on a refusal.
-     */
-    fun formatError(body: JSONObject, phrase: String): String? {
-        if (seqOf(body) == null) return BAD_REQUEST
-        val key = MnemonicDerivation.deriveKey(phrase) ?: return BAD_REQUEST
-        key.fill(0)
-        if (MnemonicDerivation.canonicalPhrase(phrase) == null) return BAD_REQUEST
-        return null
-    }
-
     /**
      * r2.4.8 49(1), r2.4.9 G2: the external answer is one of ok, stale_seq, write_failed, untrusted_source, bad_request. Every write_failed
      * carries `reason: internal_state`. An unconfirmed rollback is write_failed as well, and nothing is deleted or overwritten in that case

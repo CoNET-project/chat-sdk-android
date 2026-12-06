@@ -103,6 +103,12 @@ class StoreStatusCommandsTest {
         context, BeamioShellRecordImport.ALLOWED_ORIGIN, true, cmd("walletEoaAddress"), 64,
     )!!
 
+    /** A new process: the in-memory session is gone and the store stays (the passcode of this process is not held). */
+    private fun newProcess() {
+        NativeSessionState.reset()
+        MnemonicPreread.resetForTests()
+    }
+
     private fun breakCurrentSet(eoa: String, kind: String) {
         val f = File(File(dir, MnemonicSetStore.DIRECTORY), "set.$eoa.$kind.1.v1")
         assertTrue(f.delete()); assertTrue(f.mkdir())
@@ -163,7 +169,8 @@ class StoreStatusCommandsTest {
     // ---- v3 ciphertext ----
     @Test
     fun aV3SetIsAnAccountThatNeedsThePasscode() {
-        assertTrue(syncCipher().optBoolean("ok"))
+        assertTrue(syncCipher(passcode).optBoolean("ok"))
+        newProcess()
         val ws = walletStatus()
         assertEquals("not_ready", ws.getString("status")); assertEquals("passcode_not_provided", ws.getString("notReadyReason"))
         val ps = passcodeStatus()
@@ -183,14 +190,14 @@ class StoreStatusCommandsTest {
     }
 
 
-    /** r7 owner decision 2: a wrong passcode with the same envelope is stored as sent (the bytes are already there); the session stays locked. */
+    /** A wrong passcode with the same envelope is refused as unlock_failed and changes nothing; the session stays locked (SPEC-v2 A3). */
     @Test
-    fun aWrongPasscodeIsStoredAsSentAndLeavesTheSessionLocked() {
-        assertTrue(syncCipher().optBoolean("ok"))
+    fun aWrongPasscodeIsRefusedAsUnlockFailedAndLeavesTheSessionLocked() {
+        assertTrue(syncCipher(passcode).optBoolean("ok"))
+        newProcess()
         val before = storeHash()
         val wrong = syncCipher(wrongPasscode)
-        assertTrue(wrong.toString(), wrong.optBoolean("ok")); assertEquals("ok", wrong.getJSONObject("result").getString("code"))
-        assertFalse(wrong.getJSONObject("result").getBoolean("decrypted"))
+        assertFalse(wrong.toString(), wrong.optBoolean("ok")); assertEquals("unlock_failed", wrong.optString("error"))
         assertEquals(before, storeHash())
         assertEquals("passcode_not_provided", walletStatus().getString("notReadyReason"))
         assertTrue(passcodeStatus().getBoolean("nativeLocked"))
@@ -198,7 +205,8 @@ class StoreStatusCommandsTest {
 
     @Test
     fun aSessionUnlockedForAnotherAccountDoesNotUnlockTheV3Set() {
-        assertTrue(syncCipher().optBoolean("ok"))
+        assertTrue(syncCipher(passcode).optBoolean("ok"))
+        newProcess()
         NativeSessionState.markReady(eoaB)
         assertEquals("passcode_not_provided", walletStatus().getString("notReadyReason"))
         assertTrue(passcodeStatus().getBoolean("nativeLocked"))
@@ -223,21 +231,22 @@ class StoreStatusCommandsTest {
     /** r7 owner decision 4: an unreadable current set does not refuse the phrase; the phrase is written and made current. */
     @Test
     fun pwaWalletSyncWithAPhraseWritesOverAnUnreadableCurrentSet() {
-        assertTrue(syncCipher().optBoolean("ok"))
+        assertTrue(syncCipher(passcode).optBoolean("ok"))
         breakCurrentSet(eoaA, "v3")
         val ans = syncPhrase(phraseB, eoaB)
         assertTrue(ans.toString(), ans.optBoolean("ok"))
-        assertEquals(eoaB, ans.getJSONObject("result").getString("eoa"))
+        assertEquals("updated", ans.getJSONObject("result").getString("sync"))
+        assertEquals(eoaB, walletEoaAddress().getJSONObject("result").getString("eoa"))
     }
 
 
     /** r7 owner decisions 2, 4: an unreadable current set does not refuse a cipher; the envelope is stored and unlocks with its passcode. */
     @Test
     fun pwaWalletSyncWithACipherWritesOverAnUnreadableCurrentSetAndUnlocks() {
-        assertTrue(syncCipher().optBoolean("ok"))
+        assertTrue(syncCipher(passcode).optBoolean("ok"))
         breakCurrentSet(eoaA, "v3")
         val ans = syncCipher(passcode)
-        assertTrue(ans.toString(), ans.optBoolean("ok")); assertTrue(ans.getJSONObject("result").getBoolean("decrypted"))
+        assertTrue(ans.toString(), ans.optBoolean("ok")); assertEquals("updated", ans.getJSONObject("result").getString("sync"))
         assertTrue("the session is unlocked by the passcode that opens the envelope", NativeSessionState.isReadyFor(eoaA))
     }
 

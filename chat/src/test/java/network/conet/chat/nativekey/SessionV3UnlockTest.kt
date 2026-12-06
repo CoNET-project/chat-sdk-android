@@ -132,28 +132,33 @@ class SessionV3UnlockTest {
         assertNull(NativeMessageSigner.signFromStore(cur, NativeMessageSigner.KIND_ENVELOPE, "hello".toByteArray()))
     }
 
-    /** Positive: the correct passcode opens the envelope in memory and yields the phrase (for the in-session key); no passcode yields none. */
+    /**
+     * Positive (D116, SPEC-v2 §2 step 3): the correct passcode opens the v3 envelope in memory, and the decision carries the account key for the
+     * in-session unlock; no passcode is refused as unlock_failed.
+     */
     @Test
-    fun theCorrectPasscodeYieldsThePhraseOnlyInMemory() {
+    fun theCorrectPasscodeYieldsTheAccountKeyOnlyInMemory() {
         val s = store()
         val env = MnemonicCipherV3.seal(eoa, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        val ok = PwaSyncCipher.run(cipherOf(env), null, passcode) { e, c -> s.stageCipher(e, c) } as PwaSyncCipher.Outcome.Ok
-        assertEquals(phrase, ok.phrase)
-        val none = PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } as PwaSyncCipher.Outcome.Ok
-        assertNull(none.phrase)
+        val body = org.json.JSONObject().put("type", "pwaWalletSync").put("cipher", cipherOf(env)).put("passcode", passcode)
+        val ok = PwaSyncCipher.decide(s, body) as PwaSyncCipher.Decision.Applied
+        assertEquals(eoa, ok.eoa)
+        assertTrue(ok.key.contentEquals(MnemonicDerivation.deriveKey(phrase)!!))
+        val noPasscode = org.json.JSONObject().put("type", "pwaWalletSync").put("cipher", cipherOf(env))
+        assertEquals(NativeSyncAck.UNLOCK_FAILED, (PwaSyncCipher.decide(s, noPasscode) as PwaSyncCipher.Decision.Refused).code)
     }
 
-    /** Negative: a wrong passcode is unlock_failed, writes no set, and the session is not ready. */
-
-    /** r7 owner decision 2: a wrong passcode is stored as sent; the session stays locked because nothing is decrypted. */
+    /**
+     * Negative (D116): a wrong passcode is refused as unlock_failed before anything is written; no set is stored, and the session is not ready.
+     */
     @Test
-    fun aWrongPasscodeIsStoredAndTheSessionStaysLocked() {
+    fun aWrongPasscodeIsRefusedAndTheSessionStaysLocked() {
         val s = store()
         val env = MnemonicCipherV3.seal(eoa, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        val out = PwaSyncCipher.run(cipherOf(env), null, "000000") { e, c -> s.stageCipher(e, c) }
-        assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
-        assertFalse((out as PwaSyncCipher.Outcome.Ok).decrypted)
-        assertTrue(s.current() is MnemonicSetStore.Current.Found)
+        val body = org.json.JSONObject().put("type", "pwaWalletSync").put("cipher", cipherOf(env)).put("passcode", "000000")
+        val out = PwaSyncCipher.decide(s, body)
+        assertEquals(NativeSyncAck.UNLOCK_FAILED, (out as PwaSyncCipher.Decision.Refused).code)
+        assertTrue(s.current() == MnemonicSetStore.Current.Absent)
         assertFalse(NativeSessionState.isReady())
         assertNull(SessionKeyHolder.keyFor(eoa))
     }

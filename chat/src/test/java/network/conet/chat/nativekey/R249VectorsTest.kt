@@ -55,7 +55,6 @@ class R249VectorsTest {
     fun lc01EmptyShellWithTheTrustedSyncWritesReadsBackAndAnswersOk() {
         assertEquals(NoKeyGate.Route.LIFECYCLE, NoKeyGate.route("pwaWalletSync"))
         assertNull(NativeSyncAck.admit(body(pwaPhrase)))
-        assertNull(NativeSyncAck.formatError(body(pwaPhrase), pwaPhrase))
         val k = keyOf(pwaPhrase)
         assertTrue(MnemonicPreread.accept(1L))
         val outcome = vault().syncPhrase(eoaOf(k), k, pwaPhrase)
@@ -180,14 +179,20 @@ class R249VectorsTest {
         }
     }
 
+    /**
+     * AC-10 (D116, J389): a phrase that is present must be a string (a number or null is bad_request); a phrase that is not BIP-39 is bad_request and
+     * writes nothing. `seq` is never read: an out-of-range, string or fractional value neither refuses nor changes the decision.
+     */
     @Test
     fun ac10ABadFormatIsBadRequest() {
-        assertEquals("bad_request", NativeSyncAck.formatError(JSONObject().put("seq", "abc"), pwaPhrase))
-        assertEquals("bad_request", NativeSyncAck.formatError(JSONObject().put("seq", "5"), pwaPhrase))
-        assertEquals("bad_request", NativeSyncAck.formatError(JSONObject().put("phrase", pwaPhrase), pwaPhrase))
-        assertEquals("bad_request", NativeSyncAck.formatError(body(pwaPhrase, seq = -1), pwaPhrase))
-        assertEquals("bad_request", NativeSyncAck.formatError(body("not a phrase at all"), "not a phrase at all"))
-        assertNull(NativeSyncAck.formatError(body(pwaPhrase, seq = 7), pwaPhrase))
+        val s = MnemonicSetStore(File(tmp.root, MnemonicSetStore.DIRECTORY))
+        assertEquals("bad_request", (PwaSyncCipher.decide(s, JSONObject().put("phrase", 1)) as PwaSyncCipher.Decision.Refused).code)
+        assertEquals("bad_request", (PwaSyncCipher.decide(s, JSONObject().put("phrase", JSONObject.NULL)) as PwaSyncCipher.Decision.Refused).code)
+        assertEquals("bad_request", (PwaSyncCipher.decide(s, body("not a phrase at all")) as PwaSyncCipher.Decision.Refused).code)
+        assertTrue("a refusal writes nothing", s.current() == MnemonicSetStore.Current.Absent)
+        for (seq in listOf<Any>("abc", "5", -1, 9007199254740992L, 1.0)) {
+            assertTrue("seq $seq is not read", PwaSyncCipher.decide(s, body(pwaPhrase, seq = seq)) is PwaSyncCipher.Decision.Applied)
+        }
     }
 
     // RP-01 .. RP-03

@@ -237,14 +237,18 @@ class SetWithoutPointerTest {
 
     // ---- the repair: a repeat of the same sync moves the pointer ----
 
-    /** Self-heal 1: the same envelope again, no passcode: idempotent content, only the pointer moves, no new version. */
+    /**
+     * Self-heal 1: the same envelope again, with its passcode (D116: a cipher sync is opened first, so it carries the passcode): the content is the
+     * same, the pointer moves, and no new version is written.
+     */
     @Test
     fun theSameEnvelopeAgainRepairsThePointerWithoutANewVersion() {
         val s = store()
         val env = sealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
-        val out = PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) }
-        assertTrue(out is PwaSyncCipher.Outcome.Ok)
+        val body = JSONObject().put("type", "pwaWalletSync").put("cipher", cipherOf(env)).put("passcode", passcode)
+        val out = PwaSyncCipher.decide(s, body)
+        assertTrue(out.toString(), out is PwaSyncCipher.Decision.Applied && out.committed)
         val c = store().current() as MnemonicSetStore.Current.Found
         assertEquals(MnemonicSetStore.Kind.V3, c.kind)
         assertEquals(1, c.version)
@@ -256,22 +260,24 @@ class SetWithoutPointerTest {
     fun aVerifiedReSealRepairsThePointerAsANewVersion() {
         v3WithoutPointer()
         val s = store()
-        assertTrue(PwaSyncCipher.run(cipherOf(sealed()), null, passcode) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
+        val out = PwaSyncCipher.decide(s, JSONObject().put("cipher", cipherOf(sealed())).put("passcode", passcode))
+        assertTrue(out.toString(), out is PwaSyncCipher.Decision.Applied && out.committed)
         assertEquals(2, (store().current() as MnemonicSetStore.Current.Found).version)
         assertEquals(listOf("set.$eoa.v3.1.v1", "set.$eoa.v3.2.v1"), setFiles())
     }
 
-    /** Negative: a re-sealed envelope without a passcode cannot be verified: refused, nothing written, the store stays unknown (no silent adoption). */
-
-    /** r7 owner decisions 2, 4: an unverified envelope with different bytes is stored as a new version, and the pointer is repaired. */
+    /**
+     * D116 (J389): a cipher object without its passcode cannot be opened, so it is refused as unlock_failed before anything is written. The set files
+     * and the missing pointer stay as they were; the store stays unknown and is never silently adopted.
+     */
     @Test
-    fun anUnverifiedDifferentEnvelopeIsStoredAsANewVersionAndRepairsThePointer() {
+    fun aCipherWithoutThePasscodeIsRefusedAndNothingIsWritten() {
         v3WithoutPointer()
-        val s = store()
-        val out = PwaSyncCipher.run(cipherOf(sealed()), null, null) { e, c -> s.stageCipher(e, c) }
-        assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
-        assertEquals(setOf("set.$eoa.v3.1.v1", "set.$eoa.v3.2.v1"), setFiles().toSet())
-        assertEquals(2, (store().current() as MnemonicSetStore.Current.Found).version)
+        val before = snapshot()
+        val out = PwaSyncCipher.decide(store(), JSONObject().put("cipher", cipherOf(sealed())))
+        assertEquals(NativeSyncAck.UNLOCK_FAILED, (out as PwaSyncCipher.Decision.Refused).code)
+        assertEquals("vault files unchanged", before, snapshot())
+        assertEquals(MnemonicSetStore.POINTER_MISSING, (store().current() as MnemonicSetStore.Current.Unknown).reason)
     }
 
     /** Self-heal 3: the same plain phrase again moves the pointer to the saved plain set. */
@@ -293,7 +299,8 @@ class SetWithoutPointerTest {
         val s = store()
         val env = sealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
-        assertTrue(PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
+        val synced = PwaSyncCipher.decide(s, JSONObject().put("cipher", cipherOf(env)).put("passcode", passcode))
+        assertTrue(synced.toString(), synced is PwaSyncCipher.Decision.Applied && synced.committed)
         val p = NativeSyncAck.prereadStorePayload(9, body(9), vault = { PrereadStoreAnswer.VaultSource.NoKey }) { store().current() }
         val r = p.getJSONObject("result")
         assertEquals("ok", r.getString("code"))
@@ -336,8 +343,10 @@ class SetWithoutPointerTest {
 
     // ---- identity_cleared: the marker is store-wide, so it must not hide a version written after the clear ----
 
-    private val other = "0x1111111111111111111111111111111111111111"
-    private fun otherSealed() = MnemonicCipherV3.seal(other, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
+    /** The other account is the one its own phrase derives: D116 takes the account from the phrase, so the fixture's phrase must derive `other`. */
+    private val otherPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    private val other = "0x9858effd232b4033e47d90003d41ec34ecaeda94"
+    private fun otherSealed() = MnemonicCipherV3.seal(other, passcode, otherPhrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
 
     /** Moves the mtime of every file of [names] (and only them) to [at], so "written before the clear" and "after" do not depend on the clock. */
     private fun touch(at: Long, vararg names: String) = names.forEach { assertTrue(File(dir(), it).setLastModified(at)) }
@@ -394,7 +403,8 @@ class SetWithoutPointerTest {
         val env = otherSealed()
         assertEquals(MnemonicSetStore.Commit.WRITE_FAILED, writeThenFailThePointer { s.stageEnvelope(env) })
         touch(clearAt + 5_000, "set.$other.v3.1.v1")
-        assertTrue(PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
+        val synced = PwaSyncCipher.decide(s, JSONObject().put("cipher", cipherOf(env)).put("passcode", passcode))
+        assertTrue(synced.toString(), synced is PwaSyncCipher.Decision.Applied && synced.committed)
         assertFalse(File(dir(), MnemonicSetStore.IDENTITY_CLEARED).exists())
         val c = store().current() as MnemonicSetStore.Current.Found
         assertEquals(other, c.eoa)

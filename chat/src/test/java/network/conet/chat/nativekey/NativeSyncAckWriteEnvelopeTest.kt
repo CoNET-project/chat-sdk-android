@@ -38,10 +38,10 @@ class NativeSyncAckWriteEnvelopeTest {
     fun pwaWalletSyncWriteFailuresUseTheEnvelope() {
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8)
         val start = module.indexOf("private fun pwaWalletSyncCommand(")
-        val end = module.indexOf("private fun pwaWalletSyncCipher(")
+        val end = module.indexOf("private fun pwaEmptySignalCommand(")
         val sync = module.substring(start, end)
         assertFalse("no write failure is answered with the old ack reason form", sync.contains("error = NativeSyncAck.WRITE_FAILED, reason"))
         assertTrue("the write failures use writeFailedAck", sync.contains("writeFailedAck(reqId, NativeSyncAck.STORAGE_WRITE)"))
-        assertTrue("the cipher write failure uses the envelope too", module.substring(module.indexOf("private fun pwaWalletSyncCipher(")).contains("writeFailedAck(reqId, out.reason ?: NativeSyncAck.STORAGE_WRITE)"))
+        assertTrue("a failed write of either form uses the envelope with its reason", sync.contains("writeFailedAck(reqId, d.writeReason ?: NativeSyncAck.STORAGE_WRITE)"))
     }
 }

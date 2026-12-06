@@ -14,11 +14,9 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * r9 (project decision 13, 2026-12-01): when a pwaWalletSync request carries a phrase and a cipher at the same time, only the cipher is
- * processed. The plaintext is not stored, not used (no session, no account, no answer, no log) and not echoed.
- *
- * These are characterization tests: the r8 cipher branch returns before the request's `phrase` is read, so they pass before and after the
- * r9 change, and the red count for decision 13 is 0 (reason in the r9 receipt). Synthetic phrases, accounts and passcodes only.
+ * A pwaWalletSync request that carries a phrase and a cipher at the same time is refused as bad_request, and both are refused alike (Peter 裁定（J429）).
+ * It is refused before anything is read or written: nothing is stored, the current pointer does not move, no session is made, and the phrase is
+ * not echoed or logged. Synthetic phrases, accounts and passcodes only.
  */
 class UiOwnedMnemonicR9Test {
     private val vec = JSONObject(javaClass.getResource("/vectors/mnemonic-cipher-format.v3.json")!!.readText())
@@ -101,49 +99,66 @@ class UiOwnedMnemonicR9Test {
         }
     }
 
-    // ---- decision 13: the cipher is stored, the plaintext is not ----
+    /** The refusal of a request that carries a cipher and a phrase: bad_request, and the answer carries no phrase. */
+    private fun assertBadRequest(r: JSONObject) {
+        assertFalse(r.toString(), r.optBoolean("ok"))
+        assertEquals("bad_request", r.optString("error"))
+        assertFalse("the answer carries no phrase", r.toString().contains(phraseB))
+    }
+
+    // ---- a cipher and a phrase in one request: bad_request, and nothing changes ----
 
     @Test
-    fun aCipherWithAPlaintextStoresOnlyTheCipherOnAnEmptyStore() {
+    fun aCipherWithAPlaintextIsRefusedAsBadRequestOnAnEmptyStore() {
         val r = sync("cipher" to JSONObject(envelopeJson(eoaA, passcode, phraseA).toString()), "phrase" to phraseB, "passcode" to passcode, "eoa" to eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals("$eoaA|v3|1", currentPointer())
-        assertTrue("no plaintext set is written for the request's phrase", plainFiles(eoaA).isEmpty() && plainFiles(eoaB).isEmpty())
+        assertBadRequest(r)
+        assertTrue("nothing is written", names().isEmpty())
+        assertFalse("no current pointer is written", File(sets(), "current.v1").exists())
+        assertFalse("no session is made", NativeSessionState.isReadyFor(eoaA) || NativeSessionState.isReadyFor(eoaB))
         assertPhraseNotOnDisk(phraseB)
         assertPhraseNotOnDisk(phraseA)
     }
 
     @Test
-    fun aCipherWithAPlaintextAndAWrongPasscodeDoesNotUseThePlaintext() {
-        // the phrase is the account's own phrase: a session must still come only from a passcode that opens the cipher
+    fun aCipherWithAPlaintextIsRefusedAsBadRequestEvenWithAWrongPasscode() {
+        // the shape is checked first: a wrong passcode gives no unlock_failed, and the phrase neither unlocks nor stores anything
         val r = sync("cipher" to JSONObject(envelopeJson(eoaA, passcode, phraseA).toString()), "phrase" to phraseA, "passcode" to wrongPasscode, "eoa" to eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals(false, r.getJSONObject("result").getBoolean("decrypted"))
-        assertFalse("the plaintext does not unlock the session", NativeSessionState.isReadyFor(eoaA))
-        assertTrue("no plaintext set is written", plainFiles(eoaA).isEmpty())
-        assertEquals("$eoaA|v3|1", currentPointer())
+        assertBadRequest(r)
+        assertTrue("nothing is written", names().isEmpty())
+        assertFalse("no session is made from the plaintext", NativeSessionState.isReadyFor(eoaA))
     }
 
     @Test
-    fun aCipherWithAPlaintextLeavesAnExistingPlaintextSetByteForByte() {
+    fun aCipherWithAPlaintextIsRefusedAndAnExistingSetStaysByteForByte() {
         assertTrue(sync("phrase" to phraseA, "eoa" to eoaA).optBoolean("ok"))
+        val namesBefore = names()
+        val pointerBefore = currentPointer()
         val plainBefore = plainFiles(eoaA).associateWith { File(sets(), it).readBytes() }
         assertEquals(1, plainBefore.size)
         val r = sync("cipher" to JSONObject(envelopeJson(eoaA, passcode, phraseA).toString()), "phrase" to phraseB, "passcode" to passcode, "eoa" to eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals("$eoaA|v3|1", currentPointer())
-        assertEquals("the stored plaintext is not replaced or added to", plainBefore.keys.toList(), plainFiles(eoaA))
+        assertBadRequest(r)
+        assertEquals("no set is added or removed", namesBefore, names())
+        assertEquals("the current pointer does not move", pointerBefore, currentPointer())
         plainBefore.forEach { (name, bytes) -> assertTrue("$name is byte-identical", File(sets(), name).readBytes().contentEquals(bytes)) }
+        assertTrue("the session of the existing account is unchanged", NativeSessionState.isReadyFor(eoaA))
+        assertFalse(NativeSessionState.isReadyFor(eoaB))
     }
 
     @Test
-    fun aCipherWithAPlaintextAndNoAccountStoresNeitherKind() {
-        // the envelope names no account and the request names none: nothing can be stored under an account (bad_request), and the plaintext is not stored
-        val noEoa = JSONObject(envelopeA.toString()).also { it.remove("eoa") }
-        val r = sync("cipher" to noEoa, "phrase" to phraseB)
-        assertFalse(r.toString(), r.optBoolean("ok"))
-        assertEquals("bad_request", r.optString("error"))
-        assertTrue("nothing is written", names().isEmpty())
+    fun aCipherWithAPlaintextIsRefusedAndNeverEchoesThePhraseOrLogsIt() {
+        val r = sync("cipher" to JSONObject(envelopeJson(eoaA, passcode, phraseA).toString()), "phrase" to phraseB, "passcode" to passcode, "eoa" to eoaA)
+        assertBadRequest(r)
+        val lines = android.util.Log.captured()
+        for (l in lines) assertFalse("a log line carries the phrase: ${l.take(80)}", l.contains(phraseB) || l.contains("abandon abandon"))
+    }
+
+    @Test
+    fun aCipherWithAPlaintextIsRefusedAndNothingIsStoredAfterARestart() {
+        val r = sync("cipher" to JSONObject(envelopeJson(eoaA, passcode, phraseA).toString()), "phrase" to phraseB, "passcode" to passcode, "eoa" to eoaA)
+        assertBadRequest(r)
+        restart()
+        assertTrue("nothing is stored after a restart", names().isEmpty())
+        assertFalse("no session after a restart", NativeSessionState.isReadyFor(eoaA) || NativeSessionState.isReadyFor(eoaB))
     }
 
     @Test
@@ -155,24 +170,12 @@ class UiOwnedMnemonicR9Test {
     }
 
     @Test
-    fun aCipherWithAPlaintextNeverEchoesThePhraseOrLogsIt() {
-        val r = sync("cipher" to JSONObject(envelopeJson(eoaA, passcode, phraseA).toString()), "phrase" to phraseB, "passcode" to passcode, "eoa" to eoaA)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertFalse("the answer carries no phrase", r.toString().contains(phraseB))
-        val lines = android.util.Log.captured()
-        for (l in lines) assertFalse("a log line carries the phrase: ${l.take(80)}", l.contains(phraseB) || l.contains("abandon abandon"))
-    }
-
-    @Test
-    fun aCipherWithAPlaintextAfterARestartIsAnsweredFromTheCipherOnly() {
-        assertTrue(sync("cipher" to JSONObject(envelopeJson(eoaA, passcode, phraseA).toString()), "phrase" to phraseB, "passcode" to passcode, "eoa" to eoaA).optBoolean("ok"))
-        restart()
-        val store = MnemonicSetStore(sets())
-        val p = NativeSyncAck.prereadStorePayload(7, JSONObject().put("type", "nativeMnemonicPreread").put("reqId", 7).put("trustedOrigin", true).put("seq", 99999L)) { store.current() }
-        assertTrue(p.toString(), p.optBoolean("ok"))
-        val result = p.getJSONObject("result")
-        assertTrue("the pre-read answers from the cipher", result.has("cipher"))
-        assertFalse("the pre-read carries no mnemonic", result.has("mnemonic"))
-        assertFalse("no session from the plaintext after a restart", NativeSessionState.isReadyFor(eoaB))
+    fun aCipherWithAPlaintextAndNoAccountStoresNeitherKind() {
+        // the envelope names no account and the request names none: nothing can be stored under an account (bad_request), and the plaintext is not stored
+        val noEoa = JSONObject(envelopeA.toString()).also { it.remove("eoa") }
+        val r = sync("cipher" to noEoa, "phrase" to phraseB)
+        assertFalse(r.toString(), r.optBoolean("ok"))
+        assertEquals("bad_request", r.optString("error"))
+        assertTrue("nothing is written", names().isEmpty())
     }
 }

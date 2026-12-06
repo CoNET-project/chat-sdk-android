@@ -2,12 +2,13 @@ package network.conet.chat.nativekey
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
  * Transaction sequence range (supplement, shellTxSeq): an integer in 0 .. 2^53 - 1, kept as Long. 1.0, 1e0, negatives, 2^53 and above, strings
- * and a missing value are bad_request. The check is [NativeSyncAck.seqOf], used by pwaWalletSync (formatError) and pwaEmptySignal.
+ * and a missing value are bad_request. The check is [NativeSyncAck.seqOf], used by pwaEmptySignal. pwaWalletSync does not read `seq` (D116).
  */
 class SeqRangeTest {
     private fun seqOfJson(text: String): Long? = NativeSyncAck.seqOf(JSONObject(text))
@@ -47,10 +48,13 @@ class SeqRangeTest {
         assertNull(seqOfJson("""{}"""))
     }
 
-    /** The format check of pwaWalletSync uses the same range: an out-of-range sequence is bad_request before any read or write. */
+    /**
+     * D116 (J389, 守则第 2 条): pwaWalletSync does not read `seq`, so an out-of-range or fractional sequence neither refuses nor changes the decision.
+     * Source guard on the decision file; the behaviour is in PwaSyncCipherTest.a6.
+     */
     @Test
-    fun theSyncFormatCheckRefusesOutOfRangeSequences() {
-        assertEquals("bad_request", NativeSyncAck.formatError(JSONObject("""{"seq":9007199254740992}""").put("phrase", "x"), "x"))
-        assertEquals("bad_request", NativeSyncAck.formatError(JSONObject("""{"seq":1.0}"""), "x"))
+    fun theSyncDecisionDoesNotReadTheSequence() {
+        val decision = java.io.File("src/main/java/network/conet/chat/nativekey/PwaSyncCipher.kt").readText(Charsets.UTF_8)
+        assertFalse("the sync decision reads no seq", decision.contains("seqOf") || decision.contains("\"seq\""))
     }
 }

@@ -134,11 +134,21 @@ class StoreOnlyAccountSignsTest {
         assertSigned(sign(), eoaB)
     }
 
-    /** Counter-example: a ciphertext (v3) account whose passcode was not given is not unlocked: not_ready with the reason, never no_key, no signature. */
+    /** A new process: the in-memory session is gone and the store stays (the passcode of this process is not held). */
+    private fun newProcess() {
+        NativeSessionState.reset()
+        MnemonicPreread.resetForTests()
+    }
+
+    /**
+     * Counter-example: a ciphertext (v3) account is stored with its passcode, then the process restarts: the account is not unlocked, so it is
+     * not_ready with the reason, never no_key, no signature. (A cipher without its passcode is refused as unlock_failed and nothing is stored.)
+     */
     @Test
     fun aV3AccountThatIsNotUnlockedIsRefused() {
-        val sync = syncCipher(eoaA, phraseA, withPasscode = false)
-        assertTrue("the envelope is stored, got $sync", sync.optBoolean("ok"))
+        val sync = syncCipher(eoaA, phraseA, withPasscode = true)
+        assertTrue("the envelope is stored and opened, got $sync", sync.optBoolean("ok"))
+        newProcess()
         val ack = sign()
         assertRefused(ack, "not_ready")
         assertEquals("passcode_not_provided", ack.getJSONObject("result").getString("reason"))
@@ -155,7 +165,8 @@ class StoreOnlyAccountSignsTest {
     /** Counter-example: the session is unlocked for another account than the stored v3 set names: refused, no signature. */
     @Test
     fun aV3SetOfAnotherAccountThanTheUnlockedOneIsRefused() {
-        assertTrue(syncCipher(eoaA, phraseA, withPasscode = false).optBoolean("ok"))
+        assertTrue(syncCipher(eoaA, phraseA, withPasscode = true).optBoolean("ok"))
+        newProcess()
         NativeSessionState.markReady(eoaB)
         val ack = sign()
         assertRefused(ack, "not_ready")

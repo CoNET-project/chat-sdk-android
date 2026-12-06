@@ -239,9 +239,9 @@ class HistoryWarmWiringTest {
         assertTrue(module.contains("NativeSessionState.onReadyChanged = { MainPoster.post { drainParkedHistory() } }"))
         assertTrue(module.contains("NativeWallet.onLegacyAdoptionFinished = { MainPoster.post { drainParkedHistory() } }"))
         assertTrue(module.contains("VaultSnapshotRefresh.onSnapshotReady = { MainPoster.post { drainParkedHistory() } }"))
-        // J74: both pwaWalletSync write paths make a committed write an unlock event for the locked waits
-        assertTrue("a committed plaintext sync drains the waits", fn("pwaWalletSyncCommand").contains("if (storeCommitted) MainPoster.post { historyCore.onWalletCommitted() }"))
-        assertTrue("a committed cipher sync drains the waits", fn("pwaWalletSyncCipher").contains("MainPoster.post { historyCore.onWalletCommitted() }"))
+        // J74 (D116): the one pwaWalletSync path (plaintext and cipher share it) makes a committed write an unlock event for the locked waits
+        assertTrue("a committed sync drains the waits", fn("pwaWalletSyncCommand").contains("MainPoster.post { historyCore.onWalletCommitted() }"))
+        assertTrue("the drain follows a committed write only", fn("pwaWalletSyncCommand").contains("if (d.committed && outcome != null) {"))
         assertTrue(fn("kickWarm").contains("warm.prepare { main.post { drainParkedHistory() } }"))
         assertTrue(fn("onWarmDone").contains("main.post { drainParkedHistory() }"))
         for (gone in listOf(

@@ -121,6 +121,14 @@ internal object MnemonicPreread {
         cached = null
     }
 
+    /**
+     * A committed or attempted pwaWalletSync drops the cached pre-read answer without a request sequence (SPEC-v2 §2, D116): the sync no longer
+     * reads `seq`, so the epoch is not moved here; only the cached answer is dropped, and [publishAfterSync] refills it.
+     */
+    fun invalidateForSync() = synchronized(lock) {
+        cached = null
+    }
+
     /** The newest sequence of either command (read only). */
     fun latestAcceptedSeq(): Long = synchronized(lock) { latestSeq }
 

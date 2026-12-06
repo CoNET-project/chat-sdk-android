@@ -134,7 +134,8 @@ class UiOwnedMnemonicSyncTest {
         return out
     }
 
-    private fun code(r: JSONObject): String = r.optJSONObject("result")?.optString("code")?.takeIf { it.isNotEmpty() } ?: r.optString("error")
+    /** The closed answer of a sync (SPEC-v2 §2): "ok" when it was written (the label is in result.sync), otherwise the error code. */
+    private fun code(r: JSONObject): String = if (r.optBoolean("ok")) "ok" else r.optString("error")
 
     /** Nothing the SDK wrote under the context directory contains the passcode (standalone) or a phrase. */
     private fun assertNoSecretOnDisk(vararg phrases: String, passcodes: List<String> = listOf(passcode, wrongPasscode)) {
@@ -211,34 +212,33 @@ class UiOwnedMnemonicSyncTest {
     // ---- decision 1, 2, 6, 8: a cipher is saved and made current with or without a passcode; the passcode is never kept ----
 
     @Test
-    fun cipherWithThePasscodeIsStoredDecryptedAndTheSessionIsReady() {
+    fun cipherWithThePasscodeIsStoredAndTheSessionIsReady() {
         val r = syncCipher(envelopeA, passcode)
         assertTrue(r.toString(), r.optBoolean("ok"))
         assertEquals("ok", code(r))
-        assertTrue(r.getJSONObject("result").optBoolean("decrypted"))
+        assertEquals("updated", r.getJSONObject("result").getString("sync"))
         assertEquals("$eoaA|v3|1", currentPointer())
         assertTrue(NativeSessionState.isReadyFor(eoaA))
         assertNoSecretOnDisk(phraseA)
     }
 
+    /** SPEC-v2 A3: a wrong passcode is refused as unlock_failed; nothing is stored, the current set does not exist, and no session is made. */
     @Test
-    fun cipherWithAWrongPasscodeIsStoredAndCurrentButNotDecrypted() {
-        // decision 2: the UI checks its passcode; the shell stores the ciphertext as it is sent and makes it current
+    fun cipherWithAWrongPasscodeIsRefusedAsUnlockFailedAndWritesNothing() {
         val r = syncCipher(envelopeA, wrongPasscode)
-        assertTrue(r.toString(), r.optBoolean("ok"))
-        assertEquals("ok", code(r))
-        assertFalse(r.getJSONObject("result").optBoolean("decrypted"))
-        assertEquals("$eoaA|v3|1", currentPointer())
+        assertFalse(r.toString(), r.optBoolean("ok"))
+        assertEquals("unlock_failed", code(r))
+        assertTrue("nothing is written", names().isEmpty())
         assertFalse("no session without the passcode that opens it", NativeSessionState.isReadyFor(eoaA))
         assertNoSecretOnDisk(phraseA)
     }
 
     @Test
-    fun cipherWithoutPasscodeWithDifferentBytesIsStoredAsANewVersionAndCurrent() {
+    fun cipherWithDifferentBytesIsStoredAsANewVersionAndCurrent() {
         assertEquals("ok", code(syncCipher(envelopeA, passcode)))
         val first = fileBytes("set.$eoaA.v3.1.v1")
         val other = envelopeJson(eoaA, passcode, phraseA) // the same account, another salt and iv: the UI re-sealed it
-        val r = syncCipher(other)
+        val r = syncCipher(other, passcode)
         assertTrue(r.toString(), r.optBoolean("ok"))
         assertEquals("ok", code(r))
         assertEquals("$eoaA|v3|2", currentPointer())
@@ -250,7 +250,7 @@ class UiOwnedMnemonicSyncTest {
         assertEquals("ok", code(syncCipher(envelopeA, passcode)))
         assertEquals("ok", code(syncCipher(envelopeB(), passcode, eoaB)))
         val before = names()
-        val r = syncCipher(envelopeA)
+        val r = syncCipher(envelopeA, passcode)
         assertTrue(r.toString(), r.optBoolean("ok"))
         assertEquals("$eoaA|v3|1", currentPointer())
         assertEquals("no version is added", before, names())
@@ -262,7 +262,7 @@ class UiOwnedMnemonicSyncTest {
         val reseal = envelopeJson(eoaA, passcode, phraseA)
         val r = syncCipher(reseal, passcode)
         assertTrue(r.toString(), r.optBoolean("ok"))
-        assertTrue(r.getJSONObject("result").optBoolean("decrypted"))
+        assertEquals("updated", r.getJSONObject("result").getString("sync"))
         assertEquals("$eoaA|v3|2", currentPointer())
     }
 
@@ -333,7 +333,7 @@ class UiOwnedMnemonicSyncTest {
         assertEquals("ok", code(syncCipher(envelopeB(), passcode, eoaB)))
         val before = snapshot().filterKeys { it.contains("/set.") }
         assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
-        assertEquals("ok", code(syncCipher(envelopeA)))
+        assertEquals("ok", code(syncCipher(envelopeA, passcode)))
         val after = snapshot().filterKeys { it.contains("/set.") }
         before.forEach { (k, v) -> assertEquals("set file $k is unchanged", v, after[k]) }
     }

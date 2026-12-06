@@ -826,8 +826,8 @@ object BeamioConetChatModule {
             }
             is IdentityProvisionContract.Result.Accept -> Unit
         }
-        // G1 (25.26.4c item 4): a native record exists and this session is not ready. The EOA in the payload must equal
-        // the record; a mismatch or a missing EOA changes nothing. A locked record cannot be checked against the EOA.
+        // G1 (25.26.4c item 4): a native record exists and this session is not ready. The account is the record's own, derived from its phrase;
+        // the EOA in the payload is not compared (D116, 守则「冷启动唯一变量」: an account field of a request never decides the entry).
         // 25.52Y.75: the snapshot, never the keystore on this thread. An unknown snapshot is not_ready once, with nothing changed.
         val vaultNow = NativeWallet.vault(ctx).snapshotState() ?: run {
             scheduleSnapshotRefresh(ctx)
@@ -837,10 +837,6 @@ object BeamioConetChatModule {
         if (NoKeyGate.gateOf(vaultNow, NativeSessionState.isReady(), keyOnly = NativeWallet.vault(ctx).snapshotKeyOnly()) == NoKeyGate.Gate.G1) {
             if (vaultNow !is NativeWalletVault.State.Ready) {
                 notReadyAck(reqId, NoKeyGate.lockedReasonOf(vaultNow, NativeWallet.vault(ctx)))
-                return
-            }
-            if (NoKeyGate.initAnswer(vaultNow.eoa, idEoa) != "ok") {
-                ack(reqId, false, error = "address_mismatch")
                 return
             }
             // Y.29 / Y.32: the nodes rule of the G1 identity-only init, after the EOA check. A refusal is not ready, and the
@@ -1034,11 +1030,7 @@ object BeamioConetChatModule {
         }
         when (val st = known) {
             is NativeWalletVault.State.Ready -> {
-                if (st.eoa != eoa) {
-                    BeamioConetChatSignBroker.clearNativeSigner()
-                    ack(reqId, false, error = "address_mismatch")
-                    return
-                }
+                // D116: the vault's own account is the one that unlocks; the payload's EOA is not compared (no address_mismatch on init).
                 // The unlock is a StrongBox decrypt and the key-only check used to be a live compute (PRESENCE and two more
                 // decrypts), all on the main thread when the OpenPGP host was still booting: 12.5 s of main-thread blocking. They run on the init worker
                 // (one thread, so two inits stay in order as they did on main), the key-only flag is the snapshot's vouched for by the records' signature
@@ -2213,11 +2205,11 @@ object BeamioConetChatModule {
     }
 
     /**
-     * `pwaWalletSync` (r2.4.2 42(1); r7 owner decisions 1–5; r8 owner decisions 9–10). The UI sends the recovery phrase it holds and the shell makes it
-     * the current account, stored as sent. r8: the shell checks only the source (the trusted origin). Nothing else refuses a sync: not the format, the
-     * account, a passcode, a text that is not a phrase, the sequence or the state of the store. The account is the request's `eoa`, else the address the
-     * phrase derives. The SDK prepares the session when the phrase derives that account (decision 5), and after a commit starts the existing warm-up
-     * (decision 10). Answers: ok with `result.sync` (`updated` or `idempotent`); a write failure is `write_failed` with its reason.
+     * `pwaWalletSync` (SPEC-v2 §2, D116; Peter's ruling J389). The shell checks only the source (the trusted origin). The request is either a plaintext
+     * `phrase` or a `cipher` object with its `passcode`; the decision is [PwaSyncCipher.decide]. The account is the one the phrase derives; the request's
+     * `eoa` and `seq` are not read. A refusal (bad_request, unlock_failed, verify_failed) writes nothing and changes no session. A qualified phrase is
+     * stored (plaintext as PLAIN, a cipher object as sent) and the SDK is initialised in memory from it, whether the write commits or not (step 7).
+     * Answers: ok with `result.sync` (`updated` or `idempotent`); a write failure is `write_failed` with its reason.
      */
     private fun pwaWalletSyncCommand(body: JSONObject) {
         val reqId = echoId(body)
@@ -2227,58 +2219,44 @@ object BeamioConetChatModule {
             return ack(reqId, false, error = code)
         }
         val ctx = appContext ?: return writeFailedAck(reqId, NativeSyncAck.STORAGE_WRITE)
-        if (body.has("cipher")) return pwaWalletSyncCipher(reqId, body, ctx)
-        // r10 (review item 1, iOS testD9C): a plaintext needs a phrase. A missing, non-string or blank one is bad_request, and nothing is written
-        // (a blank text would name no account and would move the current set to an empty version).
-        val phrase = (body.opt("phrase") as? String)?.takeIf { it.isNotBlank() }
-            ?: return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
-        val key = MnemonicDerivation.deriveKey(phrase)
-        try {
-            val derived = key?.let { WalletAddress.fromPrivateKey(it) }?.lowercase()
-            // The account: the request's eoa, or the address the phrase derives. A request with neither has no account to store under.
-            val eoa = body.optString("eoa", "").takeIf { it.isNotEmpty() }?.lowercase() ?: derived
-                ?: return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
-            // The text stored is the canonical phrase when the phrase derives one; any other text is stored as sent.
-            val text = MnemonicDerivation.canonicalPhrase(phrase) ?: phrase
-            val seq = NativeSyncAck.seqOf(body)
-            // r7 decision 3 / r8: the sequence is correlation only; it is recorded when present and never refuses the sync.
-            seq?.let { MnemonicPreread.recordSync(it) }
-            val store = MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY))
-            // read only: the current set decides the answer label, it never refuses the write
-            val currentSet = storeCurrentOf(ctx)
-            val staged = when (val st = PwaSyncCipher.startPlain(store, eoa, text)) {
-                is PwaSyncCipher.PlainStart.Ready -> st.staged
-                is PwaSyncCipher.PlainStart.Fail ->
-                    return if (st.code == NativeSyncAck.WRITE_FAILED) {
-                        writeFailedAck(reqId, st.reason ?: NativeSyncAck.STORAGE_WRITE)
-                    } else {
-                        ack(reqId, false, error = st.code)
+        val store = MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY))
+        // SPEC-v2 §2 (D116): the decision reads no `eoa` and no `seq`; the account is the one the phrase derives. A refusal writes nothing.
+        when (val d = PwaSyncCipher.decide(store, body)) {
+            is PwaSyncCipher.Decision.Refused -> {
+                Log.i(TAG, NativeSyncAck.refusedLogLine(d.code))
+                ack(reqId, false, error = d.code)
+            }
+            is PwaSyncCipher.Decision.Applied -> try {
+                // SPEC-v2 §2 step 7: the SDK is initialised in memory from the phrase. The store result never blocks it, and the answer does not wait for it.
+                when (d.form) {
+                    PwaSyncCipher.Form.PLAIN -> prepareSession(d.eoa, d.key)
+                    PwaSyncCipher.Form.CIPHER -> {
+                        NativeSessionState.unlockWith(d.eoa, d.key)
+                        BeamioConetChatSignBroker.setNativeSigner(d.key)
                     }
+                }
+                val outcome = d.outcome
+                if (d.committed && outcome != null) {
+                    Log.i(TAG, NativeSyncAck.logLine(outcome))
+                    if (!network.conet.chat.nativekey.AccountPointerEvents.ownerEoa().equals(d.eoa, ignoreCase = true)) {
+                        network.conet.chat.nativekey.AccountPointerEvents.notifyChanged(d.eoa)
+                    }
+                    // J74 (protocol item 4, commit 6): a committed write is an unlock event for the locked history waits, as on iOS. The drain serves them
+                    // again; a wait that is still locked parks again.
+                    MainPoster.post { historyCore.onWalletCommitted() }
+                    // Decision 10: after the commit, the existing warm-up runs (wallet snapshot, public identity snapshot, K trigger).
+                    network.conet.chat.nativekey.VaultWarmUp.start(ctx, kpgpTriggerFor(ctx))
+                }
+                MnemonicPreread.invalidateForSync()
+                publishAfterSync(ctx)
+                if (!d.committed || outcome == null) {
+                    Log.i(TAG, "pwaWalletSync write_failed reason=${d.writeReason}")
+                    return writeFailedAck(reqId, d.writeReason ?: NativeSyncAck.STORAGE_WRITE)
+                }
+                ack(reqId, true, result = JSONObject().put("sync", checkNotNull(NativeSyncAck.syncLabel(outcome))))
+            } finally {
+                d.key.fill(0)
             }
-            val pointerMoves = !(currentSet is MnemonicSetStore.Current.Found &&
-                "${currentSet.eoa.lowercase()}|${currentSet.kind.tag}|${currentSet.version}" == staged.pointerValue)
-            val outcome = if (staged.isNew || pointerMoves) NativeWalletVault.SyncOutcome.UPDATED else NativeWalletVault.SyncOutcome.IDEMPOTENT
-            Log.i(TAG, NativeSyncAck.logLine(outcome))
-            val commit = staged.commitOutcome()
-            val storeCommitted = commit == MnemonicSetStore.Commit.OK
-            if (!storeCommitted) staged.abort()
-            if (storeCommitted && !network.conet.chat.nativekey.AccountPointerEvents.ownerEoa().equals(eoa, ignoreCase = true)) {
-                network.conet.chat.nativekey.AccountPointerEvents.notifyChanged(eoa)
-            }
-            // Decision 5: a phrase that derives the account it is stored under prepares that account's session in the SDK.
-            if (storeCommitted && key != null && derived == eoa) prepareSession(eoa, key)
-            // J74 (protocol item 4, commit 6): a committed write is an unlock event for the locked history waits, as on iOS. The drain serves them
-            // again; a wait that is still locked parks again.
-            if (storeCommitted) MainPoster.post { historyCore.onWalletCommitted() }
-            publishAfterSync(seq, ctx)
-            if (!storeCommitted) {
-                return writeFailedAck(reqId, if (commit == MnemonicSetStore.Commit.READBACK_MISMATCH) NativeSyncAck.INTERNAL_STATE else NativeSyncAck.STORAGE_WRITE)
-            }
-            // Decision 10: after the commit, the existing warm-up runs (wallet snapshot, public identity snapshot, K trigger).
-            network.conet.chat.nativekey.VaultWarmUp.start(ctx, kpgpTriggerFor(ctx))
-            ack(reqId, true, result = JSONObject().put("sync", NativeSyncAck.syncLabel(outcome)).put("eoa", eoa))
-        } finally {
-            key?.fill(0)
         }
     }
 
@@ -2403,68 +2381,14 @@ object BeamioConetChatModule {
      * The pre-read answer after a sync: the vault's independent read when the vault can be built, unknown otherwise. The store was written without it
      * (r7 decision 4), so a vault that cannot be built never refuses a write.
      */
-    private fun publishAfterSync(seq: Long?, ctx: Context) {
+    private fun publishAfterSync(ctx: Context) {
         val vault = try {
             NativeWallet.vault(ctx)
         } catch (_: Exception) {
             null
         }
         val answer = vault?.let { MnemonicPreread.vaultAnswerOrUnknown(it) { legacyReportOf(ctx) } } ?: MnemonicPreread.Answer.Unknown
-        MnemonicPreread.publishAfterSync(seq, answer)
-    }
-
-    /**
-     * The cipher branch of `pwaWalletSync` (step (2); r7 owner decisions 1, 2, 5, 6; r8 owner decisions 9, 10). The cipher object is stored as the UI sent
-     * it, under the request's account (or the envelope's), with or without a passcode. A passcode is used in memory only, to open the phrase for this call;
-     * one that does not open it is not refused. The session is unlocked only when the opened phrase derives the account it was stored under. After a
-     * commit the existing warm-up runs (decision 10).
-     */
-    private fun pwaWalletSyncCipher(reqId: Any?, body: JSONObject, ctx: Context) {
-        NativeSyncAck.seqOf(body)?.let { MnemonicPreread.recordSync(it) }
-        val cipher = body.optJSONObject("cipher") ?: return ack(reqId, false, error = NativeSyncAck.BAD_REQUEST)
-        val passcode: String? = if (body.has("passcode")) body.optString("passcode", "") else null
-        val requestEoa = body.optString("eoa", "").takeIf { it.isNotEmpty() }
-        val store = MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY))
-        // read only: the answer label only
-        val before = storeCurrentOf(ctx)
-        return when (val out = PwaSyncCipher.run(cipher, requestEoa, passcode) { e, c -> store.stageCipher(e, c) }) {
-            is PwaSyncCipher.Outcome.Ok -> {
-                // The staged store commit is the verified current-wallet boundary. Publish even when this is the
-                // first bound owner; a stale session must not survive a wallet sync merely because its EOA is reused.
-                if (!network.conet.chat.nativekey.AccountPointerEvents.ownerEoa().equals(out.eoa, ignoreCase = true)) {
-                    network.conet.chat.nativekey.AccountPointerEvents.notifyChanged(out.eoa)
-                }
-                // The in-session unlock (decision 5): only after the object is stored, the opened phrase must derive the account it was stored under.
-                out.phrase?.let { phrase ->
-                    val key = MnemonicDerivation.deriveKey(phrase)
-                    val account = key?.let { WalletAddress.fromPrivateKey(it) }
-                    if (key != null && account != null && account.equals(out.eoa, ignoreCase = true)) {
-                        NativeSessionState.unlockWith(account, key)
-                        BeamioConetChatSignBroker.setNativeSigner(key)
-                    }
-                    key?.fill(0)
-                }
-                Log.i(TAG, "pwaWalletSync cipher stored decrypted=${out.decrypted}")
-                // J74 (protocol item 4, commit 6): the stored write is an unlock event for the locked history waits (see pwaWalletSyncCommand).
-                MainPoster.post { historyCore.onWalletCommitted() }
-                // Decision 10: after the commit, the existing warm-up runs.
-                network.conet.chat.nativekey.VaultWarmUp.start(ctx, kpgpTriggerFor(ctx))
-                val result = JSONObject().put("code", NativeSyncAck.OK).put("stored", true).put("readback", "match").put("decrypted", out.decrypted)
-                // A switch of the current account: the new account was stored and made current; the answer names it and says updated.
-                if (before is MnemonicSetStore.Current.Found && !before.eoa.equals(out.eoa, ignoreCase = true)) {
-                    result.put("eoa", out.eoa).put("sync", "updated")
-                }
-                ack(reqId, true, result = result)
-            }
-            is PwaSyncCipher.Outcome.Fail -> {
-                Log.i(TAG, "pwaWalletSync cipher refused code=${out.code}")
-                if (out.code == NativeSyncAck.WRITE_FAILED) {
-                    writeFailedAck(reqId, out.reason ?: NativeSyncAck.STORAGE_WRITE)
-                } else {
-                    ack(reqId, false, error = out.code)
-                }
-            }
-        }
+        MnemonicPreread.publishAfterSync(null, answer)
     }
 
     /**
@@ -4509,22 +4433,8 @@ object BeamioConetChatModule {
      * the recovered address is the only trusted sender identity.
      */
     private fun verifyEnvelope(ctx: Context, plaintext: String, completion: (String?) -> Unit) {
-        val obj = try {
-            JSONObject(plaintext)
-        } catch (_: Exception) {
-            completion(null)
-            return
-        }
-        val text = when {
-            obj.has("text") && obj.opt("text") is String -> obj.getString("text")
-            obj.has("message") && obj.opt("message") is String -> obj.getString("message")
-            else -> {
-                completion(null)
-                return
-            }
-        }
-        val sig = obj.optString("signMessage", "")
-        if (sig.isEmpty()) {
+        // D116 / J386: only `text` is the signed text; a `message`-only envelope has none and is not verified (SignedEnvelopeText).
+        val (text, sig) = SignedEnvelopeText.textAndSignature(plaintext) ?: run {
             completion(null)
             return
         }

@@ -1,8 +1,9 @@
 package network.conet.chat.nativekey
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -10,186 +11,302 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * The pwaWalletSync cipher branch (step (2)). Synthetic phrase and passcode only. The decision and the write are
- * checked against the two-state store: a failed check or a wrong passcode writes nothing; a success writes a new version and moves the
- * pointer only at commit; a failed commit leaves the current set as it was.
+ * The pwaWalletSync decision (SPEC-v2 §2, D116; Peter's ruling J389). Synthetic phrases and passcodes only.
+ *
+ * Each refusal is checked against the store it would have written to: nothing is stored, the current set does not move. A qualified phrase is stored
+ * under the account it derives, whatever `eoa` or `seq` the request carries. A write failure is still an applied decision, so the SDK is initialised
+ * in memory from the phrase (step 7).
  */
 class PwaSyncCipherTest {
-
-    /** r8: the cipher object of an envelope, as the UI sends it (the fields by name). */
-    private fun cipherOf(env: MnemonicCipherV3.Envelope): org.json.JSONObject = org.json.JSONObject()
-        .put("v", env.v).put("mode", env.mode).put("eoa", env.eoa).put("kdf", env.kdf)
-        .put("salt", env.saltB64).put("iv", env.ivB64).put("alg", env.alg).put("ct", env.ctB64)
 
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val eoa = "0xd49251e1e9f4d4d5bac808861fa4ce23053c986f"
-    private val phrase = "fog spot notable regret pizza coffee harvest ensure fog spot notable reflect"
+    /** The fixture of the account the rest of this file uses; its address is checked against the phrase in [theFixtureDerivesItsAccount]. */
+    private val phraseA = "fog spot notable regret pizza coffee harvest ensure fog spot notable reflect"
+    private val eoaA = "0xd49251e1e9f4d4d5bac808861fa4ce23053c986f"
+    private val phraseB = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
     private val passcode = "123456"
 
-    private fun store(): MnemonicSetStore = MnemonicSetStore(File(tmp.root, MnemonicSetStore.DIRECTORY))
-
-    private fun sealed(pc: String = passcode) =
-        MnemonicCipherV3.seal(eoa, pc, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-
-    private fun setFiles(): List<String> =
-        File(tmp.root, MnemonicSetStore.DIRECTORY).list()?.filter { it.startsWith("set.") }?.sorted() ?: emptyList()
-
-    /** Positive: no passcode sent: the format is checked, the envelope is stored, nothing is decrypted (decrypted=false). */
-    @Test
-    fun withoutPasscodeStoresAndDoesNotDecrypt() {
-        val s = store()
-        val out = PwaSyncCipher.run(cipherOf(sealed()), null, null) { e, c -> s.stageCipher(e, c) }
-        assertTrue(out is PwaSyncCipher.Outcome.Ok)
-        assertFalse((out as PwaSyncCipher.Outcome.Ok).decrypted)
-        val c = s.current() as MnemonicSetStore.Current.Found
-        assertEquals(MnemonicSetStore.Kind.V3, c.kind)
-        assertEquals(1, c.version)
+    private fun derivedOf(phrase: String): String {
+        val key = checkNotNull(MnemonicDerivation.deriveKey(phrase)) { "fixture phrase does not derive a key" }
+        return checkNotNull(WalletAddress.fromPrivateKey(key)).lowercase()
     }
 
-    /** Positive: the correct passcode opens the envelope in memory and the record is stored with decrypted=true. */
-    @Test
-    fun withCorrectPasscodeStoresAndDecrypts() {
-        val s = store()
-        val out = PwaSyncCipher.run(cipherOf(sealed()), null, passcode) { e, c -> s.stageCipher(e, c) }
-        assertTrue((out as PwaSyncCipher.Outcome.Ok).decrypted)
-        assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
+    private fun storeIn(name: String = MnemonicSetStore.DIRECTORY): MnemonicSetStore =
+        MnemonicSetStore(File(tmp.root, name))
+
+    private fun setDir(): File = File(tmp.root, MnemonicSetStore.DIRECTORY)
+
+    private fun setFiles(): List<String> = setDir().list()?.filter { it.startsWith("set.") }?.sorted() ?: emptyList()
+
+    private fun plainBody(phrase: String, extra: Map<String, Any> = emptyMap()): JSONObject {
+        val o = JSONObject().put("type", "pwaWalletSync").put("reqId", "r1").put("trustedOrigin", true).put("phrase", phrase)
+        for ((k, v) in extra) o.put(k, v)
+        return o
     }
 
-    /** Negative: a wrong passcode is unlock_failed and writes nothing (no set file, the store stays Absent). */
-
-    /** r7 owner decision 2: a passcode that does not open the envelope is stored as sent; nothing is decrypted and no phrase comes back. */
-    @Test
-    fun wrongPasscodeIsStoredAsSentAndDoesNotDecrypt() {
-        val s = store()
-        val out = PwaSyncCipher.run(cipherOf(sealed()), null, "000000") { e, c -> s.stageCipher(e, c) }
-        assertTrue(out.toString(), out is PwaSyncCipher.Outcome.Ok)
-        assertFalse((out as PwaSyncCipher.Outcome.Ok).decrypted)
-        assertNull(out.phrase)
-        assertEquals(listOf("set.$eoa.v3.1.v1"), setFiles())
-        assertTrue(s.current() is MnemonicSetStore.Current.Found)
+    private fun cipherBody(cipher: JSONObject, pass: Any? = passcode): JSONObject {
+        val o = JSONObject().put("type", "pwaWalletSync").put("reqId", "r2").put("trustedOrigin", true).put("cipher", cipher)
+        if (pass != null) o.put("passcode", pass)
+        return o
     }
 
-    /** r8 (owner decisions 9, 11): a format failure is stored as sent (not refused); only an object with no account to store under is bad_request. */
-    @Test
-    fun badFormatIsStoredAsSentAndAMissingAccountIsBadRequest() {
-        val s = store()
-        val bad = PwaSyncCipher.run(cipherOf(sealed().copy(v = 2)), null, passcode) { e, c -> s.stageCipher(e, c) }
-        assertTrue(bad is PwaSyncCipher.Outcome.Ok)
-        assertFalse((bad as PwaSyncCipher.Outcome.Ok).decrypted)
-        val none = PwaSyncCipher.run(org.json.JSONObject(), null, null) { e, c -> s.stageCipher(e, c) }
-        assertEquals("bad_request", (none as PwaSyncCipher.Outcome.Fail).code)
-        assertEquals(1, setFiles().size)
-        assertTrue(s.current() is MnemonicSetStore.Current.Found)
+    /** The v4 envelope of [phrase] under [pass] (the account is not in the envelope). */
+    private fun v4(phrase: String, pass: String = passcode): JSONObject =
+        MnemonicCipherV4.seal(pass, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
+
+    /** The v3 envelope of [phrase] for [eoa] under [pass], as the UI sends it. */
+    private fun v3(eoa: String, phrase: String, pass: String = passcode): JSONObject {
+        val env = MnemonicCipherV3.seal(eoa, pass, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
+        return JSONObject().put("v", env.v).put("mode", env.mode).put("eoa", env.eoa).put("kdf", env.kdf)
+            .put("salt", env.saltB64).put("iv", env.ivB64).put("alg", env.alg).put("ct", env.ctB64)
     }
 
-    /** Negative: a stage that cannot write (the store directory is a file) is write_failed; the pointer does not exist. */
+    private fun applied(d: PwaSyncCipher.Decision): PwaSyncCipher.Decision.Applied =
+        (d as? PwaSyncCipher.Decision.Applied) ?: throw AssertionError("expected Applied, got $d")
+
+    private fun refusedCode(d: PwaSyncCipher.Decision): String =
+        (d as? PwaSyncCipher.Decision.Refused)?.code ?: throw AssertionError("expected Refused, got $d")
+
+    /** Seeds the store with the plaintext set of [phraseA] as the current set (version 1). */
+    private fun seeded(): MnemonicSetStore {
+        val s = storeIn()
+        assertTrue(applied(PwaSyncCipher.decide(s, plainBody(phraseA))).committed)
+        return s
+    }
+
+    /** The current set as a comparable tuple; null when the store is not Found. */
+    private fun currentKey(s: MnemonicSetStore): String? =
+        (s.current() as? MnemonicSetStore.Current.Found)?.let { "${it.eoa}|${it.kind.tag}|${it.version}|${it.value}" }
+
+    /** A1: a request `eoa` naming another account changes nothing: the phrase's account is stored. Mutation control: reading the request eoa turns this red. */
     @Test
-    fun stageFailureIsWriteFailedAndNothingIsSwitched() {
-        val blocker = File(tmp.root, MnemonicSetStore.DIRECTORY)
-        blocker.writeText("not a directory", Charsets.UTF_8)
-        val out = PwaSyncCipher.run(cipherOf(sealed()), null, null) { e, c -> store().stageCipher(e, c) }
-        assertEquals("write_failed", (out as PwaSyncCipher.Outcome.Fail).code)
-        assertFalse(File(blocker, "current.v1").exists())
+    fun a1_aRequestEoaOfAnotherAccountDoesNotChangeTheAccount() {
+        val s = storeIn()
+        val other = "0x1111111111111111111111111111111111111111"
+        val d = applied(PwaSyncCipher.decide(s, plainBody(phraseA, mapOf("eoa" to other))))
+        assertTrue(d.committed)
+        assertEquals(eoaA, d.eoa)
+        assertEquals(listOf("set.$eoaA.plain.1.v1"), setFiles())
+        assertEquals(eoaA, (s.current() as MnemonicSetStore.Current.Found).eoa)
+    }
+
+    /** A2: a phrase that is not BIP-39 is bad_request; the store and the current set do not change. */
+    @Test
+    fun a2_aPhraseThatIsNotBip39IsBadRequestAndWritesNothing() {
+        val s = seeded()
+        val before = currentKey(s)
+        val files = setFiles()
+        assertEquals("bad_request", refusedCode(PwaSyncCipher.decide(s, plainBody("not a phrase at all"))))
+        assertEquals(before, currentKey(s))
+        assertEquals(files, setFiles())
     }
 
     /**
-     * Negative: a commit that cannot move the new file into place (the target exists) returns false; the pointer is not moved, and the
-     * current set stays the older one (version 1). The temp file is removed by abort.
+     * A3: a cipher object that does not open is refused and writes nothing: no passcode, a wrong passcode, a tampered ciphertext, a v4 envelope whose
+     * phrase is not qualified, and an unknown version. The store and the current set stay as they were.
      */
     @Test
-    fun failedCommitKeepsTheCurrentSet() {
-        val s = store()
-        val first = PwaSyncCipher.run(cipherOf(sealed()), null, null) { e, c -> s.stageCipher(e, c) } as PwaSyncCipher.Outcome.Ok
-        assertTrue(first.decrypted.not())
-        val before = s.current() as MnemonicSetStore.Current.Found
-        val next = sealed()
-        val st = (s.stageEnvelope(next) as MnemonicSetStore.Stage.Ready).staged
-        File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.2.v1").writeText("occupied", Charsets.UTF_8)
-        assertFalse(st.commit())
-        st.abort()
-        val after = s.current() as MnemonicSetStore.Current.Found
-        assertEquals(before.version, after.version)
-        assertEquals(before.value, after.value)
-        assertFalse(File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.2.v1.tmp").exists())
+    fun a3_aCipherThatDoesNotOpenIsRefusedAndWritesNothing() {
+        val s = seeded()
+        val before = currentKey(s)
+        val files = setFiles()
+        fun assertRefused(code: String, body: JSONObject) {
+            val d = PwaSyncCipher.decide(s, body)
+            assertEquals(code, refusedCode(d))
+            assertEquals(before, currentKey(s))
+            assertEquals(files, setFiles())
+        }
+        assertRefused("unlock_failed", cipherBody(v4(phraseB), pass = null))
+        assertRefused("unlock_failed", cipherBody(v4(phraseB), pass = "000000"))
+        val tampered = v4(phraseB)
+        val ct = java.util.Base64.getDecoder().decode(tampered.getString("ct"))
+        ct[0] = (ct[0].toInt() xor 0x01).toByte()
+        assertRefused("unlock_failed", cipherBody(tampered.put("ct", java.util.Base64.getEncoder().encodeToString(ct))))
+        assertRefused("verify_failed", cipherBody(v4("not a phrase at all")))
+        assertRefused("bad_request", cipherBody(v4(phraseB).put("v", 2)))
+        assertRefused("bad_request", cipherBody(v4(phraseB).put("v", 5)))
     }
 
-    /** Guard 1 (2026-11-22): after a switch to v3 the earlier PLAIN set and the earlier v3 versions stay, readable and byte-identical. */
-
-    /** r7 owner decisions 1, 2, 4: a v3 after a plaintext keeps both older sets; a v3 without a passcode is stored as a new version, never refused. */
+    /**
+     * A4: the store's residual states do not refuse a valid cipher write: a damaged pointer, a pointer that is missing beside a set, and the identity
+     * cleared marker. Each commits the new version and makes it current. (The vault's own states are not read by this decision at all.)
+     */
     @Test
-    fun olderSetsSurviveTheSwitchToV3() {
-        val s = store()
-        assertTrue(s.writePlain(eoa, phrase) is MnemonicSetStore.Write.Stored)
-        val plainFile = File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.plain.1.v1")
-        val plainBefore = plainFile.readBytes()
-        val first = sealed()
-        PwaSyncCipher.run(cipherOf(first), null, null) { e, c -> s.stageCipher(e, c) }
-        assertTrue(s.current() is MnemonicSetStore.Current.Found && (s.current() as MnemonicSetStore.Current.Found).kind == MnemonicSetStore.Kind.V3)
-        assertTrue(plainBefore.contentEquals(plainFile.readBytes()))
-        val v3First = File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()
-        val stored = PwaSyncCipher.run(cipherOf(sealed()), null, null) { e, c -> s.stageCipher(e, c) }
-        assertTrue(stored.toString(), stored is PwaSyncCipher.Outcome.Ok)
-        assertEquals(2, (s.current() as MnemonicSetStore.Current.Found).version)
-        assertTrue(PwaSyncCipher.run(cipherOf(sealed()), null, passcode) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
-        assertTrue(v3First.contentEquals(File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()))
-        assertEquals(3, (s.current() as MnemonicSetStore.Current.Found).version)
-        assertTrue(plainBefore.contentEquals(plainFile.readBytes()))
+    fun a4_aResidualStoreStateDoesNotRefuseAValidCipherWrite() {
+        // a) the pointer is damaged
+        run {
+            val s = seeded()
+            File(setDir(), "current.v1").writeText("garbage", Charsets.UTF_8)
+            assertTrue(s.current() is MnemonicSetStore.Current.Unknown)
+            val d = applied(PwaSyncCipher.decide(s, cipherBody(v4(phraseA))))
+            assertTrue("damaged pointer", d.committed)
+            assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
+        }
+        // b) the pointer is missing beside a set
+        run {
+            val s = seeded()
+            assertTrue(File(setDir(), "current.v1").delete())
+            assertTrue(s.current() is MnemonicSetStore.Current.Unknown)
+            val d = applied(PwaSyncCipher.decide(s, cipherBody(v4(phraseA))))
+            assertTrue("missing pointer", d.committed)
+            assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
+        }
+        // c) the identity cleared marker is present
+        run {
+            val s = seeded()
+            File(setDir(), MnemonicSetStore.IDENTITY_CLEARED).writeText("cleared", Charsets.UTF_8)
+            val d = applied(PwaSyncCipher.decide(s, cipherBody(v4(phraseA))))
+            assertTrue("identity cleared marker", d.committed)
+            assertFalse(File(setDir(), MnemonicSetStore.IDENTITY_CLEARED).exists())
+        }
     }
 
-    /** Guard 2: a byte-identical envelope to the current set returns ok and adds no version. */
+    /**
+     * A5: a write that cannot be stored is still an applied decision for the phrase's account, with the key for the in-memory initialisation (step 7),
+     * and its answer is write_failed with the reason. The store is a file, so no set can be written.
+     */
     @Test
-    fun identicalEnvelopeToCurrentIsIdempotent() {
-        val s = store()
-        val env = sealed()
-        assertTrue(PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
-        assertTrue(PwaSyncCipher.run(cipherOf(env), null, null) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
-        assertEquals(listOf("set.$eoa.v3.1.v1"), setFiles())
+    fun a5_aWriteFailureStillHandsTheDecidedKeyToTheInitialisation() {
+        val blocker = File(tmp.root, "blocked-store")
+        blocker.writeText("not a directory", Charsets.UTF_8)
+        val s = MnemonicSetStore(blocker)
+        val plain = applied(PwaSyncCipher.decide(s, plainBody(phraseA)))
+        assertFalse(plain.committed)
+        assertEquals(eoaA, plain.eoa)
+        assertEquals("storage_write", plain.writeReason)
+        assertNull(plain.outcome)
+        assertTrue(plain.key.contentEquals(checkNotNull(MnemonicDerivation.deriveKey(phraseA))))
+        val cipher = applied(PwaSyncCipher.decide(s, cipherBody(v4(phraseA))))
+        assertFalse(cipher.committed)
+        assertEquals(eoaA, cipher.eoa)
+        assertEquals("storage_write", cipher.writeReason)
+        assertTrue(cipher.key.contentEquals(checkNotNull(MnemonicDerivation.deriveKey(phraseA))))
+    }
+
+    /**
+     * A5b: the pointer write fails after the new set file is moved into place (the pointer's temp name is a directory, as in a real failure). The write
+     * is not committed, the current set stays as it was, and the set's temp file is gone. The store numbers a new set after the files on disk, so a
+     * target name cannot be occupied; the pointer is the step that fails.
+     */
+    @Test
+    fun a5b_aFailedCommitKeepsTheCurrentSet() {
+        val s = seeded()
+        val before = currentKey(s)
+        File(setDir(), "current.v1.tmp").mkdirs()
+        val d = applied(PwaSyncCipher.decide(s, cipherBody(v4(phraseA))))
+        assertFalse(d.committed)
+        assertEquals("storage_write", d.writeReason)
+        assertEquals(before, currentKey(s))
+        assertFalse(File(setDir(), "set.$eoaA.v3.1.v1.tmp").exists())
+    }
+
+    /** A6: the sequence is never read: a missing, negative, or out-of-range value does not refuse a valid sync. */
+    @Test
+    fun a6_aSequenceIsNeverReadAndNeverRefuses() {
+        val seqs: List<Any> = listOf(-1L, 9007199254740992L, "x", 1.0, JSONObject.NULL)
+        for (seq in seqs) {
+            val s = storeIn("seq-${seq.hashCode()}")
+            val d = applied(PwaSyncCipher.decide(s, plainBody(phraseA, mapOf("seq" to seq))))
+            assertTrue("seq=$seq", d.committed)
+        }
+        val none = applied(PwaSyncCipher.decide(storeIn("seq-none"), plainBody(phraseA)))
+        assertTrue(none.committed)
+    }
+
+    /**
+     * A7: a nested phrase, a non-string passcode, and a phrase next to a cipher object are bad_request. A cipher without a passcode is unlock_failed.
+     */
+    @Test
+    fun a7_aNestedPhraseOrNonStringPasscodeIsBadRequest() {
+        val s = storeIn()
+        assertEquals("bad_request", refusedCode(PwaSyncCipher.decide(s, plainBody("x").put("phrase", JSONObject().put("phrase", phraseA)))))
+        assertEquals("bad_request", refusedCode(PwaSyncCipher.decide(s, cipherBody(v4(phraseA), pass = 123456))))
+        val nestedInCipher = v4(phraseA).put("phrase", phraseA)
+        assertEquals("bad_request", refusedCode(PwaSyncCipher.decide(s, cipherBody(nestedInCipher))))
+        assertEquals("bad_request", refusedCode(PwaSyncCipher.decide(s, cipherBody(v4(phraseA)).put("phrase", phraseA))))
+        assertEquals("unlock_failed", refusedCode(PwaSyncCipher.decide(s, cipherBody(v4(phraseA), pass = null))))
+        assertEquals(emptyList<String>(), setFiles())
+    }
+
+    /** Ciphertext in, ciphertext out: the envelope stored is the one sent, and the preread's source (the current set) returns the same fields. */
+    @Test
+    fun ciphertextInCiphertextOut() {
+        val s = storeIn()
+        val sent = v4(phraseA)
+        val d = applied(PwaSyncCipher.decide(s, cipherBody(sent)))
+        assertTrue(d.committed)
+        assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
+        val stored = JSONObject((s.current() as MnemonicSetStore.Current.Found).value)
+        val keys = sent.keys().asSequence().toList()
+        assertEquals(keys.size, stored.length())
+        for (k in keys) assertEquals("field $k", sent.get(k).toString(), stored.get(k).toString())
+        assertFalse(stored.has("phrase"))
+    }
+
+    /** V3 is read only: a v3 envelope opens and is stored as sent; its `eoa` rebuilds the AAD and does not name the account. */
+    @Test
+    fun v3IsOpenedAndStoredAsSentAndItsEoaDoesNotNameTheAccount() {
+        val s = storeIn()
+        val other = "0x2222222222222222222222222222222222222222"
+        val sent = v3(other, phraseA)
+        val d = applied(PwaSyncCipher.decide(s, cipherBody(sent)))
+        assertTrue(d.committed)
+        assertEquals(eoaA, d.eoa)
+        assertEquals(eoaA, (s.current() as MnemonicSetStore.Current.Found).eoa)
+        assertEquals(MnemonicSetStore.Kind.V3, (s.current() as MnemonicSetStore.Current.Found).kind)
+        assertEquals(listOf("set.$eoaA.v3.1.v1"), setFiles())
+    }
+
+    /** An identical envelope is idempotent: the second sync adds no version. */
+    @Test
+    fun anIdenticalEnvelopeIsIdempotent() {
+        val s = storeIn()
+        val env = v4(phraseA)
+        assertEquals(NativeWalletVault.SyncOutcome.UPDATED, applied(PwaSyncCipher.decide(s, cipherBody(env))).outcome)
+        assertEquals(NativeWalletVault.SyncOutcome.IDEMPOTENT, applied(PwaSyncCipher.decide(s, cipherBody(env))).outcome)
+        assertEquals(listOf("set.$eoaA.v3.1.v1"), setFiles())
         assertEquals(1, (s.current() as MnemonicSetStore.Current.Found).version)
     }
 
-    /** Guard 3: an envelope for another EOA is a change of account: its own new set, the other account's set is kept and not overwritten. */
+    /** A different account's envelope gets its own set and the older set is kept byte for byte. */
     @Test
     fun anotherAccountGetsItsOwnSetAndKeepsTheOld() {
-        val s = store()
-        val other = "0x1111111111111111111111111111111111111111"
-        PwaSyncCipher.run(cipherOf(sealed()), null, null) { e, c -> s.stageCipher(e, c) }
-        val oldBytes = File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()
-        val otherEnv = MnemonicCipherV3.seal(other, passcode, phrase, MnemonicCipherV3.newSalt(), MnemonicCipherV3.newIv())
-        assertTrue(PwaSyncCipher.run(cipherOf(otherEnv), null, null) { e, c -> s.stageCipher(e, c) } is PwaSyncCipher.Outcome.Ok)
-        assertTrue(oldBytes.contentEquals(File(tmp.root, "${MnemonicSetStore.DIRECTORY}/set.$eoa.v3.1.v1").readBytes()))
+        val s = storeIn()
+        applied(PwaSyncCipher.decide(s, cipherBody(v4(phraseA))))
+        val oldBytes = File(setDir(), "set.$eoaA.v3.1.v1").readBytes()
+        val d = applied(PwaSyncCipher.decide(s, cipherBody(v4(phraseB))))
+        assertTrue(d.committed)
+        assertTrue(oldBytes.contentEquals(File(setDir(), "set.$eoaA.v3.1.v1").readBytes()))
         val c = s.current() as MnemonicSetStore.Current.Found
-        assertEquals(other, c.eoa)
+        assertEquals(derivedOf(phraseB), c.eoa)
         assertEquals(1, c.version)
     }
 
-    /** Step 3: a new phrase is a new staged file (UPDATED); the same phrase again adds nothing (IDEMPOTENT). */
+    /** The fixture's constant account is the one its phrase derives (a check on the fixture, not on the decision). */
     @Test
-    fun aPhraseStageIsNewOnceAndIdempotentAfter() {
-        val s = store()
-        val first = (s.stagePlain(eoa, phrase) as MnemonicSetStore.Stage.Ready).staged
-        assertTrue(first.isNew)
-        assertTrue(first.commit())
-        val again = (s.stagePlain(eoa, phrase) as MnemonicSetStore.Stage.Ready).staged
-        assertFalse(again.isNew)
+    fun theFixtureDerivesItsAccount() {
+        assertEquals(eoaA, derivedOf(phraseA))
     }
 
-    /** Step 3 guard: the bridge's phrase sync writes the store only; the vault sync and the init PGP vault write are not called. */
+    /** The decision reads no `eoa` or `seq` from the request and never logs; the passcode is only passed in memory. */
+    @Test
+    fun theDecisionFileReadsNoRequestAccountOrSequence() {
+        val src = File("src/main/java/network/conet/chat/nativekey/PwaSyncCipher.kt").readText(Charsets.UTF_8)
+        assertFalse(src.contains("Log."))
+        assertFalse(src.contains("println"))
+        assertFalse(src.contains("body.opt(\"seq\")"))
+        assertFalse(src.contains("body.optString(\"eoa\""))
+        assertFalse(src.contains("body.opt(\"eoa\")"))
+        assertTrue(src.contains("MnemonicDerivation.deriveKey"))
+    }
+
+    /** The bridge writes only the store for a phrase sync (unchanged guard, D116 keeps the init PGP write). */
     @Test
     fun theBridgeWritesOnlyTheStoreForAPhraseSync() {
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8)
         assertFalse(module.contains("vault.syncPhrase("))
-        // init PGP keeps writing the native PGP vault (restored: the published store never receives a new account's private armor).
         assertTrue(module.contains("NativeWallet.pgpFor(ctx, eoa).put(eoa, armor, passphrase)"))
-    }
-
-    /** Source guard: the cipher decision never logs; the passcode is only passed in memory. */
-    @Test
-    fun theDecisionFileNeverLogs() {
-        val src = File("src/main/java/network/conet/chat/nativekey/PwaSyncCipher.kt").readText(Charsets.UTF_8)
-        assertFalse(src.contains("Log."))
-        assertFalse(src.contains("println"))
-        assertTrue(src.contains("MnemonicCipherV3.formatOk"))
     }
 }

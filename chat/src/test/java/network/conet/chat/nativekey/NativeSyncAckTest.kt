@@ -94,20 +94,16 @@ class NativeSyncAckTest {
         }
     }
 
-    /** (3)(a) with the optional eoa (spec 59(1)(a)): absent keeps the current behaviour; present must be well formed and equal the derived address. */
+    /**
+     * D116 (J389, 守则第 2 条): the sync account is the one the phrase derives. The ack has no eoa refusal, and the decision reads no request `eoa`
+     * (a request eoa of another account changes nothing; the behaviour is in PwaSyncCipherTest.a1).
+     */
     @Test
-    fun anEoaThatIsPresentMustNameTheDerivedAddress() {
-        val derived = "0x9858effd232b4033e47d90003d41ec34ecaeda94"
-        assertNull("absent eoa changes nothing", NativeSyncAck.eoaRefusal(JSONObject(), derived))
-        assertNull("the derived address, lower case", NativeSyncAck.eoaRefusal(JSONObject().put("eoa", derived), derived))
-        assertEquals("another account", "bad_request",
-            NativeSyncAck.eoaRefusal(JSONObject().put("eoa", "0x39581c72b8c7d0de85ff22cf3ae178ae813957aa"), derived))
-        assertEquals("upper case hex is not the canonical form", "bad_request",
-            NativeSyncAck.eoaRefusal(JSONObject().put("eoa", "0x9858EFFD232B4033E47D90003D41EC34ECAEDA94"), derived))
-        assertEquals("too short", "bad_request", NativeSyncAck.eoaRefusal(JSONObject().put("eoa", "0x9858"), derived))
-        assertEquals("not a string", "bad_request", NativeSyncAck.eoaRefusal(JSONObject().put("eoa", 1), derived))
-        assertEquals("null is present and not a string", "bad_request",
-            NativeSyncAck.eoaRefusal(JSONObject().put("eoa", JSONObject.NULL), derived))
+    fun theAckHasNoEoaRefusalAndTheDecisionReadsNoRequestEoa() {
+        val ack = java.io.File("src/main/java/network/conet/chat/nativekey/NativeSyncAck.kt").readText(Charsets.UTF_8)
+        assertFalse("no eoa refusal in the ack", ack.contains("eoaRefusal"))
+        val decision = java.io.File("src/main/java/network/conet/chat/nativekey/PwaSyncCipher.kt").readText(Charsets.UTF_8)
+        assertFalse("the decision reads no request eoa", decision.contains("body.opt(\"eoa\")") || decision.contains("body.has(\"eoa\")"))
     }
 
     /** r8 (owner decision 9): the sync path has no eoa check; the account is the request's, else the one the phrase derives. */
