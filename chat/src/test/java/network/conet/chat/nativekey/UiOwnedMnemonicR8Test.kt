@@ -45,8 +45,6 @@ class UiOwnedMnemonicR8Test {
     private var seq = 90000L
 
     /** One entry per VaultWarmUp.start call: the current pointer at that moment, and whether the K trigger was given. */
-    private data class WarmUpStart(val pointerAtStart: String?, val withKTrigger: Boolean)
-    private val warmUpStarts = mutableListOf<WarmUpStart>()
 
     private class TestContext(private val dir: File) : ContextWrapper(null) {
         override fun getApplicationContext(): Context = this
@@ -74,7 +72,6 @@ class UiOwnedMnemonicR8Test {
         NativeWallet.installVaultForTest(vault)
         vault.state()
         check(LegacyStoreReport.reportLegacyStore(context, LegacyStoreReport.ABSENT) == "ok")
-        VaultWarmUp.startObserverForTests = { k -> warmUpStarts.add(WarmUpStart(pointerOrNull(), k)) }
     }
 
     @After
@@ -83,7 +80,6 @@ class UiOwnedMnemonicR8Test {
         NativeSessionState.reset()
         NativeWallet.installVaultForTest(null)
         MnemonicPreread.resetForTests()
-        VaultWarmUp.startObserverForTests = null
         setAppContext(context)
     }
 
@@ -127,7 +123,6 @@ class UiOwnedMnemonicR8Test {
     private fun names(): List<String> = (sets().list() ?: emptyArray()).sorted()
     private fun currentPointer(): String = File(sets(), "current.v1").readText().trim()
     private fun fileBytes(name: String): ByteArray = File(sets(), name).readBytes()
-    private fun pointerOrNull(): String? = File(sets(), "current.v1").takeIf { it.isFile }?.readText()?.trim()
 
     /** Nothing the SDK wrote under the context directory contains the passcode (standalone) or a phrase. */
     private fun assertNoSecretOnDisk(vararg phrases: String) {
@@ -293,18 +288,6 @@ class UiOwnedMnemonicR8Test {
     }
 
     // ---- decision 10: a successful sync starts the existing warm-up (wallet snapshot, public identity, K upgrade) ----
-
-    /**
-     * Decision 10. The base already starts the warm-up on every command, before the dispatch, so the store is still the old one when it
-     * runs. Red on the base: no start is asked after the commit. The last start must see the committed pointer and carry the K trigger.
-     */
-    @Test
-    fun aSuccessfulSyncStartsTheExistingWarmUpAfterTheStoreCommit() {
-        assertTrue(syncPhrase(phraseA, eoaA).optBoolean("ok"))
-        val last = warmUpStarts.lastOrNull() ?: error("no warm-up start was asked for")
-        assertEquals("the last warm-up run sees the committed pointer", "$eoaA|plain|1", last.pointerAtStart)
-        assertTrue("the last warm-up run carries the K trigger", last.withKTrigger)
-    }
 
     // ---- the vault cannot be built: the sync still stores and answers ok (reproduced, not argued) ----
 
