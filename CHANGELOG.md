@@ -11,6 +11,7 @@
 - The six passcode-related native commands are no longer supported; each answers `unknown_command`. Three of them were registered bridge commands in 0.2.37 and are removed in this release: `passcodeProvision`, `passcodeUnlock` and `passcodeStatus`. The handlers of `passcodeProvision` and `passcodeUnlock` are deleted. `passcodeChange` and `passcodeDisable` were not registered in 0.2.37 either, and their answer is unchanged. `nativeRepairProvide` was not in the bridge table in 0.2.37 and its behaviour is unchanged: it has had no handler function since it was first listed (0.2.30), and it keeps only a reply-only route that answers once with `unknown_command`. A name that is not in the bridge table is answered with the error `unknown_command`. `pwaWalletSync` is kept.
 - The hello capability list is unchanged from 0.2.37. `sdkVersion` reports 0.2.38.
 - Shared non-offer admission vectors: `chat/src/test/resources/voice-v4/vectors/wire/non-offer-admission-shared.json`, 32 cases, ASCII only.
+- A stored phrase record without a canonical address field is treated as holding no phrase, so the wallet status is no longer reported `unlocked` for it.
 
 ## 0.2.37
 
