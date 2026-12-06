@@ -159,4 +159,37 @@ class WalletCredentialBridgeTest {
         assertFalse(r.has("result"))
         assertFalse(r.toString().contains(phrase))
     }
+
+    /** A reqId that is missing or not valid (the reqId rule of 25.28.3) is bad_request, with a null echo and no vault read. */
+    @Test
+    fun aRequestWithoutAValidReqIdIsBadRequestWithoutReadingTheVault() {
+        val bad = listOf(
+            JSONObject().put("type", "walletCredential"),
+            JSONObject().put("type", "walletCredential").put("reqId", ""),
+            JSONObject().put("type", "walletCredential").put("reqId", "\u0001x"),
+            JSONObject().put("type", "walletCredential").put("reqId", 1.5),
+            JSONObject().put("type", "walletCredential").put("reqId", true),
+        )
+        for (body in bad) {
+            val r = WalletCredentialBridge.answer(declared = true, body = body) {
+                throw AssertionError("the vault must not be read when the reqId is not valid")
+            }
+            assertEquals("bad_request", errorOf(r))
+            assertFalse(r.getBoolean("ok"))
+            assertTrue("echo is null when the reqId is not valid", r.isNull("reqId"))
+        }
+    }
+
+    /** Not declared: a key-named field (and an extra field) is still not_trusted; the field checks come after the declaration. */
+    @Test
+    fun aKeyNamedOrExtraFieldRequestIsNotTrustedWhenNotDeclaredWithoutCheckingFields() {
+        val keyNamed = WalletCredentialBridge.answer(declared = false, body = request(mapOf("eoaPrivateKey" to "0x00"))) {
+            throw AssertionError("the vault must not be read when the capability is not declared")
+        }
+        assertEquals("not_trusted", errorOf(keyNamed))
+        val extra = WalletCredentialBridge.answer(declared = false, body = request(mapOf("note" to "x"))) {
+            throw AssertionError("the vault must not be read when the capability is not declared")
+        }
+        assertEquals("not_trusted", errorOf(extra))
+    }
 }
