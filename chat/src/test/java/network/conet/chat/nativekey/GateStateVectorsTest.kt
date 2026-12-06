@@ -11,10 +11,10 @@ import java.security.MessageDigest
 
 /**
  * T-160, T-161 (spec 25.26.4c), 25.52BK (r3di), 25.52BL (r3dj), 25.52BO.1 and 25.52BP.1 (r3dl, r3dm) against `spec/gate-state-vectors.v2.json`
- * (r3pb: the authoritative file, sha256 34dcaf66…, 146 cases; the v1 file 83ae0be1… is superseded).
+ * (r3pb: the authoritative file, sha256 b2434150…, 144 cases; the v1 file 83ae0be1… is superseded).
  * G0 cases answer `no_key`; G1 cases answer `not_ready`, except `init` (EOA check) and the status queries (table D).
  *
- * The 26 cases with `forbiddenCodes` (25.52BK.2) are shell-layer actions that the gate does not refuse. The SDK does not register them, so an
+ * The 24 cases with `forbiddenCodes` (25.52BK.2) are shell-layer actions that the gate does not refuse. The SDK does not register them, so an
  * SDK name outside the command table is answered `unknown_command` before the gate (25.52AT.1, AT.2). Such a case asserts `gateRefused` false and
  * that the answer is none of `forbiddenCodes`. The other cases are decided by name and gate only.
  */
@@ -31,33 +31,33 @@ class GateStateVectorsTest {
 
     @Test
     fun vectorFileIsTheCanonicalOne() {
-        assertEquals("34dcaf66d4334c8a02e3706fa64f44fed6279657b2774f2f69005efb952fdbaa", sha256Hex(bytes))
+        assertEquals("b2434150f14e584a44bacb9c876746625200695f9b201e60d87ffed62be4af7e", sha256Hex(bytes))
     }
 
     @Test
     fun caseCountsMatchTheVector() {
-        // Canonical spec pack (segment 6): 146 cases (G0 34, G1 109, G2 3); counts.g1Commands 67, g1Init 10, shell-layer not gated 26,
-        // shell rejects 8.
-        assertEquals(146, cases.length())
+        // Canonical spec pack (PWA fixture revision 74c7e8f0, consoleLog removed): 144 cases (G0 33, G1 108, G2 3); counts.g1Commands 67,
+        // g1Init 10, shell-layer not gated 24, shell rejects 8.
+        assertEquals(144, cases.length())
         val counts = v.getJSONObject("counts")
-        assertEquals(146, counts.getInt("cases"))
+        assertEquals(144, counts.getInt("cases"))
         assertEquals(67, counts.getInt("g1Commands"))
         assertEquals(10, counts.getInt("g1Init"))
-        assertEquals(26, counts.getInt("shellNotGatedCases"))
+        assertEquals(24, counts.getInt("shellNotGatedCases"))
         assertEquals(8, counts.getInt("shellRejectCases"))
         var g0 = 0
         var g1 = 0
         for (i in 0 until cases.length()) if (cases.getJSONObject(i).getString("state") == "G0") g0++ else g1++
-        assertEquals(34, g0)
-        assertEquals(112, g1)
+        assertEquals(33, g0)
+        assertEquals(111, g1)
     }
 
     @Test
     fun everyCaseMatchesTheVector() {
-        // The repo copy in ../spec is an older 132-case revision whose G1-INIT-OK predates the nodes rule (Y.29). The per-case loop runs
-        // against the canonical 146-case file (GATE_STATE_VECTORS). Its known baseline gaps are the twelve B-class cases (see
+        // The repo copy in ../spec is the canonical 144-case file (sha256 b2434150…, the same bytes as the PWA fixture at 74c7e8f0). The per-case
+        // loop runs against the canonical file (GATE_STATE_VECTORS). Its known baseline gaps are the twelve B-class cases (see
         // UnknownBridgeNamesTest and the shared notes), which do not pass and are not counted as passing.
-        org.junit.Assume.assumeTrue("set GATE_STATE_VECTORS to the canonical 146-case file", System.getenv("GATE_STATE_VECTORS") != null)
+        org.junit.Assume.assumeTrue("set GATE_STATE_VECTORS to the canonical 144-case file", System.getenv("GATE_STATE_VECTORS") != null)
         val recordEoa = v.getString("recordEoa")
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)

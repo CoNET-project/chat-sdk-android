@@ -10,7 +10,7 @@ import java.io.File
  * Runs every `init` case of the gate-state vector file through the rules the module applies (spec §25.52Y.29,
  * §25.52Y.32, §25.52GJ): the EOA check first (NoKeyGate.initAnswer), then, in G1 only, the nodes verdict (InitNodesGate).
  * The Keychain roster is the case's `keychainNodes` field.
- * It runs only when GATE_STATE_VECTORS names the authoritative file (r3pb: gate-state-vectors.v2.json, 146 cases, sha256 34dcaf66...).
+ * It runs only when GATE_STATE_VECTORS names the authoritative file (r3pb: gate-state-vectors.v2.json, 144 cases, sha256 b2434150...).
  * The v1 file (83ae0be1...) is superseded and is not used here.
  */
 class InitVectorsTest {
@@ -21,7 +21,7 @@ class InitVectorsTest {
 
     @Test
     fun everyInitCaseMatchesTheVector() {
-        assumeTrue("set GATE_STATE_VECTORS to the canonical 146-case file", envFile != null)
+        assumeTrue("set GATE_STATE_VECTORS to the canonical 144-case file", envFile != null)
         val recordEoa = root.getString("recordEoa")
         var ran = 0
         for (i in 0 until cases.length()) {
@@ -44,6 +44,6 @@ class InitVectorsTest {
             assertEquals(id, expected, actual)
             ran++
         }
-        assertEquals("init cases run", 13, ran) // 10 G1-INIT + 3 G2-INIT in the 146-case file
+        assertEquals("init cases run", 13, ran) // 10 G1-INIT + 3 G2-INIT in the 144-case file
     }
 }
