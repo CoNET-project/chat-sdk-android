@@ -4,6 +4,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import androidx.annotation.VisibleForTesting
 
 /**
  * The first identity is on in every build (decision of 2026-12-02, 0.2.34): generation, registration, recovery and rotation run without a switch and
@@ -30,7 +31,7 @@ internal data class RotationPermit(val target: PgpIdentity, val backupDigest: St
  * was read back. The coordinator records the route key id here once the readback matched; the armor is the roster node's public key of that id.
  */
 internal object FirstIdentityRegistered {
-    private val routeOf = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @VisibleForTesting internal val routeOf = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun record(eoa: String, routeKeyId: String) {
         routeOf[eoa.lowercase()] = routeKeyId
@@ -41,8 +42,6 @@ internal object FirstIdentityRegistered {
         val id = routeOf[eoa.lowercase()] ?: return null
         return roster.firstOrNull { it.first.equals(id, ignoreCase = true) }?.second?.takeIf { it.contains("BEGIN PGP PUBLIC KEY BLOCK") }
     }
-
-    internal fun resetForTests() = routeOf.clear()
 }
 
 /** The mailbox node the SDK registers the account on: one that AddressPGP and GuardianNodesInfoV6 both record, none, or a check that failed. */
@@ -599,11 +598,11 @@ internal class FirstIdentityCoordinator(
         /** The reasons that are a silent wait: nothing is sent for them until [SILENT_PENDING_AFTER_MS]. */
         private val SILENT_REASONS = setOf("passcode_not_provided", "not_ready", "busy", "vault_locked")
 
-        private val attempts = ConcurrentHashMap<String, Int>()
-        private val silentSince = ConcurrentHashMap<String, Long>()
+        @VisibleForTesting internal val attempts = ConcurrentHashMap<String, Int>()
+        @VisibleForTesting internal val silentSince = ConcurrentHashMap<String, Long>()
 
         /** Accounts that have had their identity_pending: no retry_later follows until the registration completes (debounce). */
-        private val pendingSent: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        @VisibleForTesting internal val pendingSent: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** Reports a retry that happened outside the coordinator (the recovery path of the module), with the same bounds. */
         internal fun reportRetry(eoa: String, reason: String, nowMs: Long, emit: (FirstIdentityStatus) -> Unit) {
@@ -656,12 +655,6 @@ internal class FirstIdentityCoordinator(
             attempts.remove(account)
             silentSince.remove(account)
             pendingSent.remove(account)
-        }
-
-        internal fun resetAttemptsForTests() {
-            attempts.clear()
-            silentSince.clear()
-            pendingSent.clear()
         }
     }
 }

@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.security.MessageDigest
+import androidx.annotation.VisibleForTesting
 
 /**
  * Hardware layer of the native wallet key (spec r3b 25.17.5, device-key mode only). The key is
@@ -2428,13 +2429,8 @@ class NativeWalletVault(
 
     companion object {
         /** The automatic window resume runs at most once per launch (v3.3.1); a user retry is the only other trigger. */
-        private val windowAutoUsed = java.util.concurrent.atomic.AtomicBoolean(false)
+        @VisibleForTesting internal val windowAutoUsed = java.util.concurrent.atomic.AtomicBoolean(false)
         @Volatile private var windowUserRetry = false
-
-        /** Test hook: a new launch. */
-        internal fun resetLaunchForTests() {
-            windowAutoUsed.set(false)
-        }
 
         const val REC = "wallet.v1.rec"
 

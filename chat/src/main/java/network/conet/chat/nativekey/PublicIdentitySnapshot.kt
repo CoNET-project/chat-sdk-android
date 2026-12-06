@@ -1,6 +1,7 @@
 package network.conet.chat.nativekey
 
 import java.util.concurrent.ConcurrentHashMap
+import androidx.annotation.VisibleForTesting
 
 /**
  * The public part of an account's native PGP identity, kept in memory so `identityPublic` answers without opening the record.
@@ -49,7 +50,7 @@ internal object PublicIdentitySnapshot {
 
     const val UNKNOWN_TTL_MS = 5_000L
 
-    private val map = ConcurrentHashMap<String, Facts>()
+    @VisibleForTesting internal val map = ConcurrentHashMap<String, Facts>()
 
     /** The clock; tests move it. */
     @Volatile
@@ -117,10 +118,5 @@ internal object PublicIdentitySnapshot {
         } catch (_: Exception) {
             Kind.UNKNOWN
         }
-    }
-
-    internal fun resetForTests() {
-        map.clear()
-        nowMs = { System.currentTimeMillis() }
     }
 }

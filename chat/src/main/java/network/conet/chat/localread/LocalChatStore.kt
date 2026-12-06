@@ -8,6 +8,7 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import androidx.annotation.VisibleForTesting
 
 /**
  * Local read store on SQLite (spec r3a 7.1–7.5, 9.1, D-A1 replacement). One store per account.
@@ -24,7 +25,7 @@ class LocalChatStore(
     /** Body parser (spec r2 21.2). Null = the host did not set one: media-like bodies become failed `media_parser_missing`. */
     private val mediaParser: ((ByteArray) -> ParsedBody)? = MediaManifestParser::parse,
 ) {
-    private val lock = Any()
+    @VisibleForTesting internal val lock = Any()
     private val rng = SecureRandom()
     private var db: SqlDb? = db
 
@@ -171,9 +172,6 @@ class LocalChatStore(
         migrationState = openMeta("migrationState") ?: "none"
     }
 
-    /** Test hook (schema and version tests only): writes a sealed meta value. Not used in production. */
-    internal fun setMetaForTest(k: String, v: String) = synchronized(lock) { setMeta(k, v) }
-
     /** Logout (spec D2, 6.5): zero DEK and keys, close the handle. The file stays. */
     fun lock() = synchronized(lock) {
         generation++
@@ -215,7 +213,7 @@ class LocalChatStore(
 
     // ---- meta (sealed values) --------------------------------------------------------
 
-    private fun setMeta(k: String, value: String) {
+    @VisibleForTesting internal fun setMeta(k: String, value: String) {
         val blob = seal(requireKey(), "meta|$k".toByteArray(Charsets.UTF_8), value.toByteArray(Charsets.UTF_8))
         requireDb().execute("INSERT OR REPLACE INTO meta (k, v_enc) VALUES (?, ?)", arrayOf(k, blob))
     }

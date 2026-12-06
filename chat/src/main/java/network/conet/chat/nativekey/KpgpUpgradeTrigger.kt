@@ -2,6 +2,7 @@ package network.conet.chat.nativekey
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import androidx.annotation.VisibleForTesting
 
 /**
  * When the K_pgp upgrade runs: after the account exists and its key can be read (a Ready vault, or a store account of a vault with no record), once
@@ -14,12 +15,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * not), so a restart after an interrupted run starts the same upgrade again and finds what was already written.
  */
 internal object KpgpUpgradeTrigger {
-    private val ran = AtomicBoolean(false)
+    @VisibleForTesting internal val ran = AtomicBoolean(false)
 
-    private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val settled: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val retryAtMs = ConcurrentHashMap<String, Long>()
-    private val attempts = ConcurrentHashMap<String, Int>()
+    @VisibleForTesting internal val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @VisibleForTesting internal val settled: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @VisibleForTesting internal val retryAtMs = ConcurrentHashMap<String, Long>()
+    @VisibleForTesting internal val attempts = ConcurrentHashMap<String, Int>()
 
     /** The delay before a released account may run again: 60 s, doubling, at most 30 minutes. */
     internal fun delayMs(attempt: Int): Long = minOf(60_000L shl (attempt - 1).coerceIn(0, 10), 30L * 60_000L)
@@ -78,13 +79,4 @@ internal object KpgpUpgradeTrigger {
 
     /** True while the upgrade may still be wanted: no account has settled, or an account waits for its retry. Reads no vault state, so it is safe on any thread. */
     fun pending(): Boolean = !ran.get() || retryAtMs.isNotEmpty()
-
-    /** Tests only: forgets every claim, as a restart does. */
-    internal fun resetForTests() {
-        ran.set(false)
-        inFlight.clear()
-        settled.clear()
-        retryAtMs.clear()
-        attempts.clear()
-    }
 }

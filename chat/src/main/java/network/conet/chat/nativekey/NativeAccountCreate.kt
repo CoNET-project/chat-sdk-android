@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+import androidx.annotation.VisibleForTesting
 
 /**
  * The native account-creation page (spec r3w §25.46). `nativeAccountCreateOpen` opens it in G0 only; the decision is
@@ -25,20 +26,20 @@ object NativeAccountCreateHost {
 
     /** The `reqId` of the open page, or `null` when no page is open. Set by [open], cleared by `ok` or by the page closing. */
     @Volatile
-    private var pageReqId: Any? = null
+    @VisibleForTesting internal var pageReqId: Any? = null
 
     /** A native result for this page has arrived, forwarded or dropped. Then a close sends nothing more (§25.50.5, NC-06, NC-16). */
     @Volatile
-    private var resultSeen = false
+    @VisibleForTesting internal var resultSeen = false
 
     /**
      * The `reqId`s that have a final answer (r3kn, r3la, §25.46.2): `ok`, `cancelled` (the page closed with no result), `already_bound`, and
      * `lookup_unavailable`. A later delivery of one of them is `not_available`. The set is not cleared when another page opens (N-42).
      */
-    private val completed = mutableSetOf<String>()
+    @VisibleForTesting internal val completed = mutableSetOf<String>()
 
     /** The `reqId` whose binding lookup is in flight (r3kl, M-1): another `reqId` is refused until it is answered. */
-    private var queryKey: String? = null
+    @VisibleForTesting internal var queryKey: String? = null
 
     /** The admission of one open request (§25.46.2): a lookup may start, the open page is the same request, or the request is refused. */
     enum class Admission { LOOKUP, SAME_PAGE, REFUSED }
@@ -71,15 +72,6 @@ object NativeAccountCreateHost {
     private fun keyOf(reqId: Any): String = when (reqId) {
         is Int, is Long -> "n:$reqId"
         else -> "s:$reqId"
-    }
-
-    /** Tests only: the state of the host is cleared, so each case starts from a fresh host. */
-    @Synchronized
-    internal fun resetForTests() {
-        pageReqId = null
-        resultSeen = false
-        completed.clear()
-        queryKey = null
     }
 
     private val ALLOWED_FIELDS = setOf("type", "reqId", "code", "eoa", "cleanupPending")

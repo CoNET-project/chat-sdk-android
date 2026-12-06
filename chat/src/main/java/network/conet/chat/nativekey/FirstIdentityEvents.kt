@@ -2,6 +2,7 @@ package network.conet.chat.nativekey
 
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import androidx.annotation.VisibleForTesting
 
 /** One status of the first identity: a state, and optionally a reason, an attempt and a retry delay. */
 internal class FirstIdentityStatus(val state: String, val reason: String? = null, val attempt: Int? = null, val retryAfterMs: Long? = null)
@@ -41,9 +42,9 @@ internal object FirstIdentityEvents {
     /** The account of the live page session; null means the page has no account to receive an identity event yet. */
     @Volatile internal var activeAccount: (() -> String?)? = null
 
-    private val terminal: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val pending = LinkedHashMap<String, FirstIdentityStatus>()
-    private val monitor = Any()
+    @VisibleForTesting internal val terminal: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @VisibleForTesting internal val pending = LinkedHashMap<String, FirstIdentityStatus>()
+    @VisibleForTesting internal val monitor = Any()
 
     internal fun installSink(value: (JSONObject) -> Unit) { sink = value }
     internal fun flush() { sink?.let { replay(it) } }
@@ -83,14 +84,6 @@ internal object FirstIdentityEvents {
             } else if (status.state == "registered" || status.state == "failed") {
                 terminal.add(key)
             }
-        }
-    }
-
-    internal fun resetForTests() {
-        synchronized(monitor) {
-            terminal.clear()
-            pending.clear()
-            activeAccount = null
         }
     }
 }

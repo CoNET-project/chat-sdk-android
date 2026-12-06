@@ -1,6 +1,7 @@
 package network.conet.chat.nativekey
 
 import java.util.concurrent.Executors
+import androidx.annotation.VisibleForTesting
 
 /**
  * Start-up pre-read of the saved recovery phrase (r2.4.3 to follow).
@@ -23,12 +24,12 @@ internal object MnemonicPreread {
     /** The shell's legacy report state that alone allows an absent answer (E9.11.33 r2-amend6, §5.5). */
     internal val LEGACY_ABSENT: LegacyReportState = LegacyReportState.ABSENT
 
-    private val lock = Any()
+    @VisibleForTesting internal val lock = Any()
     private val worker = Executors.newSingleThreadExecutor()
 
     /** The newest accepted sync sequence. 0 until the first accepted sync. */
-    private var acceptedSeq: Long = 0L
-    private var cached: Pair<Long, Answer>? = null
+    @VisibleForTesting internal var acceptedSeq: Long = 0L
+    @VisibleForTesting internal var cached: Pair<Long, Answer>? = null
 
     /** The vault's answer for the saved phrase, read once. Unknown on any failure or when not finished. */
     fun readAnswer(read: () -> Answer): Answer = try {
@@ -38,7 +39,7 @@ internal object MnemonicPreread {
     }
 
     /** True while a background pre-read is running (set by [startIfIdle], cleared when its result is published). */
-    private var inFlight = false
+    @VisibleForTesting internal var inFlight = false
 
     /** Diagnostic hook (the module sets it to its logger): receives a line per start and per result, never a phrase. */
     @Volatile var log: (String) -> Unit = {}
@@ -94,7 +95,7 @@ internal object MnemonicPreread {
      * The shared transaction ledger (r2.5.x): `pwaWalletSync` and `pwaEmptySignal` share one sequence. The newest sequence of either command
      * is the bar; an older or equal one is stale for both. A sync also moves the pre-read epoch ([accept]); a signal does not.
      */
-    private var latestSeq: Long = 0L
+    @VisibleForTesting internal var latestSeq: Long = 0L
 
     /**
      * Accepts a transaction of either command with [seq] when it is not older than the newest one (r2.5.6 56(1), SQ-07): an equal sequence is
@@ -265,12 +266,4 @@ internal object MnemonicPreread {
      * shell's report with the two-argument form, so this overload never decides a device's answer.
      */
     fun vaultAnswerOrUnknown(vault: NativeWalletVault): Answer = vaultAnswerOrUnknown(vault) { LEGACY_ABSENT }
-
-    /** Test hook: forget all state. */
-    internal fun resetForTests() = synchronized(lock) {
-        acceptedSeq = 0L
-        latestSeq = 0L
-        cached = null
-        inFlight = false
-    }
 }

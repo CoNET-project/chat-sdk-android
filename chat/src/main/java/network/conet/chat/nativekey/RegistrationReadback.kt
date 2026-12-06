@@ -1,6 +1,7 @@
 package network.conet.chat.nativekey
 
 import network.conet.chat.BeamioOwnRouteCheck
+import androidx.annotation.VisibleForTesting
 
 /** What the chain says about one registration, compared with what this device submitted. */
 internal enum class ChainState {
@@ -124,8 +125,8 @@ internal object ProductionIdentityRead {
  * account is refused (busy), never queued, so one account never has two submissions in flight.
  */
 internal object IdentityRegisterFlight {
-    private data class Owner(val thread: Thread, var depth: Int)
-    private val inFlight = HashMap<String, Owner>()
+    internal data class Owner(val thread: Thread, var depth: Int)
+    @VisibleForTesting internal val inFlight = HashMap<String, Owner>()
 
     @Synchronized fun tryEnter(eoa: String): Boolean {
         val key = eoa.lowercase()
@@ -150,9 +151,5 @@ internal object IdentityRegisterFlight {
         } finally {
             exit(eoa)
         }
-    }
-
-    @Synchronized internal fun resetForTests() {
-        inFlight.clear()
     }
 }

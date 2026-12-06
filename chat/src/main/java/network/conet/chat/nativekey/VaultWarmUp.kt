@@ -3,6 +3,7 @@ package network.conet.chat.nativekey
 import android.content.Context
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import androidx.annotation.VisibleForTesting
 
 /**
  * The warm-up of what the first page commands need. The StrongBox serves one operation at a time and each takes seconds on the S25, so
@@ -129,7 +130,7 @@ internal object VaultWarmUp {
         engineFor(app).start(kTrigger)
     }
 
-    private val identityPending: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @VisibleForTesting internal val identityPending: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /**
      * The public identity of [eoa] was asked for and is not in the snapshot (the session's account differs from the one step 2 found, or the entry
@@ -155,9 +156,5 @@ internal object VaultWarmUp {
                 identityPending.remove(key)
             }
         })
-    }
-
-    internal fun resetForTests() {
-        identityPending.clear()
     }
 }

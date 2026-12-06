@@ -12,6 +12,7 @@ import network.conet.chat.nativekey.NativeTestWrap
 import network.conet.chat.nativekey.NativeWallet
 import network.conet.chat.nativekey.NativeWalletVault
 import network.conet.chat.nativekey.WalletAddress
+import network.conet.chat.nativekey.installVaultForTest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals

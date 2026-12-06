@@ -17,6 +17,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import androidx.annotation.VisibleForTesting
 
 /**
  * AndroidKeyStore AES-256-GCM wrapping key (spec 25.17.5, alias `beamio.wallet.wrap.v1`). StrongBox is
@@ -319,7 +320,7 @@ object NativeWallet {
     private const val DIR = "native_wallet_v1"
 
     @Volatile
-    private var instance: NativeWalletVault? = null
+    @VisibleForTesting internal var instance: NativeWalletVault? = null
 
     /** The directory the vault and the PGP migration store their sealed files in (same wrap key). */
     internal fun migrationFiles(context: Context): VaultFiles =
@@ -334,14 +335,6 @@ object NativeWallet {
 
     /** The single background thread of the startup hook (one per process). */
     private val startupExecutor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
-
-    /**
-     * Test seam (bridge state drive, 2026-11-20): installs [vault] as the process vault, or restores the Keystore-backed factory with null.
-     * The vault is built from the test doubles, so no Keystore is read. Production never calls it.
-     */
-    internal fun installVaultForTest(vault: NativeWalletVault?) {
-        synchronized(this) { instance = vault }
-    }
 
     fun vault(context: Context): NativeWalletVault =
         instance ?: synchronized(this) {

@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import androidx.annotation.VisibleForTesting
 
 /**
  * The native side of `accountCreateRegister`: the page gives the BeamioTag and the user's password; this
@@ -54,12 +55,11 @@ internal object AccountRegisterCommand {
 
     /** One registration payload at a time per account. */
     object Flight {
-        private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        @VisibleForTesting internal val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
         fun tryEnter(eoa: String): Boolean = inFlight.add(eoa.lowercase())
         fun exit(eoa: String) {
             inFlight.remove(eoa.lowercase())
         }
-        internal fun resetForTests() = inFlight.clear()
     }
 
     /**
