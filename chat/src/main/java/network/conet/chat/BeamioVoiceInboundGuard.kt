@@ -39,7 +39,7 @@ object BeamioVoiceInboundGuard {
      */
     const val HARD_CAP = 32
     /** Byte-order mark U+FEFF. Kotlin's trim() does not remove it. */
-    private const val BOM = '﻿'
+    private const val BOM = '\uFEFF'
     private val BASE64 = Regex("^[A-Za-z0-9+/]+={0,2}$")
 
     fun isVoiceName(text: String): Boolean = text.lowercase().startsWith("voice")

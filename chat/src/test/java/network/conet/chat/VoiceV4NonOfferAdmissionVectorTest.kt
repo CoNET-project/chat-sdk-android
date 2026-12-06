@@ -187,7 +187,7 @@ class VoiceV4NonOfferAdmissionVectorTest {
     @Test
     fun bomPrefixedJsonIsWalkedAtStringAndBase64LayersAndKnownSignalStillKept() {
         // A leading byte-order mark (one or several, or mixed with whitespace) does not hide JSON from the walk.
-        val bom = "﻿"
+        val bom = "\uFEFF"
         val unknownJson = """{"type":"voice_probe_unknown_v1"}"""
         val unknownB64 = java.util.Base64.getEncoder().encodeToString((bom + unknownJson).toByteArray(Charsets.UTF_8))
         assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(JSONObject().put("text", unknownB64).toString()))

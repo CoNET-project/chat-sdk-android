@@ -248,7 +248,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
      */
     private fun addBomCases(cases: JSONArray) {
         val present = (0 until cases.length()).map { cases.getJSONObject(it).getString("id") }.toSet()
-        val bom = "﻿"
+        val bom = "\uFEFF"
         val unknownJson = """{"type":"voice_unknown_bom_v1"}"""
         val knownOffer = """{"type":"voice_call_offer_v1","callId":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","sessionId":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}"""
         val unknownBase64 = java.util.Base64.getEncoder().encodeToString((bom + unknownJson).toByteArray(Charsets.UTF_8))
