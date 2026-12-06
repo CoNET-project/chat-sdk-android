@@ -4,10 +4,7 @@ plugins {
 }
 
 group = "network.conet"
-// A QA-only artifact may carry a suffix (-PchatArtifactSuffix=qa-diag): its coordinates and VERSION_NAME then differ from the formal version.
-// Without the property the version is the formal one, unchanged.
-val chatArtifactSuffix: String? = project.findProperty("chatArtifactSuffix")?.toString()?.takeIf { it.isNotBlank() }
-version = if (chatArtifactSuffix == null) "0.2.35" else "0.2.35-$chatArtifactSuffix"
+version = "0.2.35"
 
 android {
     namespace = "network.conet.chat"
@@ -22,14 +19,6 @@ android {
 
     defaultConfig {
         minSdk = 24
-        // QA switch : -PchatDisableHistoryWrites=true builds a candidate whose history writes nothing (no fragment, index or
-        // pointer upload). Without the property the value is true, as before: production behaviour does not change.
-        // Only the value "true" switches writes off: -PchatDisableHistoryWrites=false (or any other value) keeps them on (review).
-        buildConfigField(
-            "boolean",
-            "HISTORY_WRITES",
-            (project.findProperty("chatDisableHistoryWrites")?.toString() != "true").toString(),
-        )
         // QA-only capability (spec 25.52Y.44): the SDK declares wallet.credential.v1 only in a QA candidate built with
         // -PchatWalletCredentialQa=true. Without the property the bit is not declared (production unchanged).
         buildConfigField(

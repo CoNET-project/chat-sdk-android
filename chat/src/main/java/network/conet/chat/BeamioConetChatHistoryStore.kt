@@ -101,9 +101,9 @@ class BeamioConetChatHistoryStore(
     private val sqlDbFactory: (File?) -> SqlDb = { AndroidSqlDb.open(it) },
     /**
      * switch: false means nothing is written. The queue still takes entries locally; no fragment, index or pointer is uploaded or
-     * submitted. Production builds take the build value (true), so their behaviour is unchanged.
+     * submitted. The default is true (writes on). Only the R-3 prewarm store (HistoryWarm) passes false.
      */
-    private val writesEnabled: Boolean = BuildConfig.HISTORY_WRITES,
+    private val writesEnabled: Boolean = true,
     /** Replaces the queue file with its temporary copy. Tests inject a failing replace; production keeps rename. */
     private val replaceFile: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
 ) {
@@ -154,8 +154,8 @@ class BeamioConetChatHistoryStore(
     }
 
     /**
-     * DISABLED: the build switched history writes off (QA switch). Nothing was written; the entries stay in the local queue. It is not
-     * EMPTY, which means there was nothing to write.
+     * DISABLED: the store does not write (writesEnabled = false, the R-3 prewarm store). Nothing was written; the entries stay in the local
+     * queue. It is not EMPTY, which means there was nothing to write.
      */
     enum class FlushResult { OK, EMPTY, CONFLICT, ERROR, NOT_READY, DISABLED }
 

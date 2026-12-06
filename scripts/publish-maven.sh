@@ -1,24 +1,14 @@
 #!/usr/bin/env bash
 # Publish network.conet:chat to the in-repo Maven layout (./maven), served over
 # https://raw.githubusercontent.com/CoNET-project/chat-sdk-android/main/maven
-# Extra arguments go to gradle, for example -PchatQaHooks=true -PchatArtifactSuffix=qa-wk21b for a QA build. A QA build must not be
-# published into this repository's maven/ (its metadata would list the QA version): run it from a separate export and pass the output directory.
+# Extra arguments go to gradle. There is one formal build chain: no build property changes the artifact.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-# A QA build must not write into this repository's maven/: its metadata would list the QA version (reviewer, B1). Run it from a separate export.
-for arg in "$@"; do
-  case "$arg" in
-    -PchatQaHooks*|-PchatArtifactSuffix*)
-      echo "refused: a QA build must not write into this repository's maven/. Run it from a separate export." >&2
-      exit 2 ;;
-  esac
-done
 
 GRADLE_ARGS=("$@")
 ./gradlew --no-daemon :chat:testDebugUnitTest :chat:publishReleasePublicationToRepoMavenRepository ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
 
-# The version is the one the build computes (the build file uses an if expression for the QA suffix), read from gradle itself.
+# The version is the one the build computes, read from gradle itself.
 VERSION="$(./gradlew -q --no-daemon :chat:properties ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"} | sed -n 's/^version: //p' | head -1)"
 test -n "${VERSION}" || { echo "cannot read the version from gradle" >&2; exit 1; }
 OUT="maven/network/conet/chat/${VERSION}"

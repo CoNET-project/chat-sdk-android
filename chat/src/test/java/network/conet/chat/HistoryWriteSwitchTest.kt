@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * the QA switch that stops the history writes. With writesEnabled = false, ten entries and several flushes must make no upload and no
+ * The writesEnabled switch (R-3: only the prewarm store passes false) stops the history writes. With writesEnabled = false, ten entries and several flushes must make no upload and no
  * pointer submit; the entries stay in the local queue. With writesEnabled = true (the control), the same steps do write, which shows that the
  * setup can write and that the switch is what stops it.
  */
@@ -138,9 +138,31 @@ class HistoryWriteSwitchTest {
     }
 
     @Test
-    fun theDefaultBuildKeepsWritesOn() {
-        // Production (and a run without -PchatDisableHistoryWrites) keeps the writes on, so the default is unchanged.
-        assertTrue("BuildConfig.HISTORY_WRITES must be true without the QA property", BuildConfig.HISTORY_WRITES)
+    fun theDefaultStoreKeepsWritesOn() {
+        // A store built without the switch argument writes: the same steps upload and submit (the production default).
+        val net = CountingNet()
+        val s = BeamioConetChatHistoryStore(
+            eoa = eoa,
+            chainId = 224422,
+            conetRpcUrl = "",
+            ipfsBaseUrl = "",
+            ipfsWriteBaseUrl = null,
+            apiBaseUrl = "",
+            registryAddress = "0x1511Caa71081C84d8a591490D1b83879088EED72",
+            log = { _, _ -> },
+            storageDir = Files.createTempDirectory("history-switch-default").toFile(),
+            sqlDbFactory = { JdbcSqlDb.open(it) },
+            net = net,
+            clock = FixedClock,
+            signer = FakeSigner,
+            autoFlush = false,
+            dbRootProvider = { LocalChatIds.rootDbFromPrivateKey(testPrivateKey, eoa, "default") },
+        )
+        prepare(s)
+        for (i in 1..10) append(s, i)
+        repeat(3) { s.flushNowBlocking() }
+        assertTrue("uploads with the default switch", net.uploads.get() > 0)
+        assertTrue("pointer submits with the default switch", net.submits.get() >= 1)
     }
 
     @Test

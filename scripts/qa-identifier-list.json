@@ -1,6 +1,6 @@
 {
   "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-05-p2b1",
+  "list_version": "sdk-android-qa-list/2026-12-05-p2b2",
   "owner_task": "strip-qa-sdk-android-20261205",
   "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
   "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
@@ -36,9 +36,9 @@
     ]
   },
   "exact_notes": {
-    "HISTORY_WRITES": "BuildConfig field from -PchatDisableHistoryWrites (comment: QA switch). Formal value true. Ruling pending: remove the switch, keep the formal value.",
-    "chatDisableHistoryWrites": "Gradle property of the QA switch above.",
-    "chatArtifactSuffix": "Gradle property that gives QA artifacts their suffix. Used only by QA AAR builds. Build-chain line is listed in build_manifest.",
+    "HISTORY_WRITES": "Former BuildConfig field from -PchatDisableHistoryWrites (QA switch). Removed in B2 (2026-12-06); the store default is true. Kept listed so a reintroduction is caught.",
+    "chatDisableHistoryWrites": "Former Gradle property of the QA switch. Removed in B2. Kept listed so a reintroduction is caught.",
+    "chatArtifactSuffix": "Former Gradle property that gave QA artifacts a suffix. Removed in B2 with the publish guard. Kept listed so a reintroduction is caught.",
     "DiagTiming": "Diagnostic timing object (diag2, 2026-11-16), about 60 call sites. Ruling pending: classified as QA instrumentation by the rule's words (诊断插桩).",
     "VaultPerf": "Log-only timing of the vault (test sink seam). Ruling pending.",
     "ConetDiag": "Log tag of DiagTiming.",
@@ -101,19 +101,12 @@
   "build_manifest_note": "Each line below is a build-chain line that carries a QA word or exact name in code or string tokens (comments excluded). The gate accepts only these exact stripped texts. Each entry is a KNOWN item of the current base ee6f929 that must be removed or ruled in phase 2. Any new QA line in the build chain fails the gate.",
   "build_manifest": {
     "chat/build.gradle.kts": [
-      "val chatArtifactSuffix: String? = project.findProperty(\"chatArtifactSuffix\")?.toString()?.takeIf { it.isNotBlank() }",
-      "version = if (chatArtifactSuffix == null) \"0.2.35\" else \"0.2.35-$chatArtifactSuffix\"",
-      "\"HISTORY_WRITES\",",
-      "(project.findProperty(\"chatDisableHistoryWrites\")?.toString() != \"true\").toString(),",
       "\"WALLET_CREDENTIAL_QA\",",
       "(project.findProperty(\"chatWalletCredentialQa\")?.toString() == \"true\").toString(),",
       "\"ACCOUNT_CREATE_REGISTER\",",
       "(project.findProperty(\"chatAccountCreateRegister\")?.toString() != \"false\").toString(),"
     ],
-    "scripts/publish-maven.sh": [
-      "-PchatQaHooks*|-PchatArtifactSuffix*)",
-      "echo \"refused: a QA build must not write into this repository's maven/. Run it from a separate export.\" >&2"
-    ]
+    "scripts/publish-maven.sh": []
   },
   "build_manifest_counts_note": "Derived by --print-build-hits at ee6f929 (tree 9855dcd1). Re-derive after any change to these files.",
   "vendor_pins": [
@@ -135,7 +128,6 @@
   "vendor_pins_note": "Pinned third-party minified bundles. Their token hits are reported as vendor_known and not blocking, only while the file sha256 and the expected hit count both match. Otherwise the file is scanned like any formal source.",
   "formal_buildconfig_expect": {
     "VERSION_NAME": "0.2.35",
-    "HISTORY_WRITES": "true",
     "WALLET_CREDENTIAL_QA": "false",
     "ACCOUNT_CREATE_REGISTER": "true"
   },
