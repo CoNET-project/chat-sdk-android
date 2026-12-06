@@ -83,7 +83,7 @@ class VoiceV4InboundAdmissionTest {
             val sessionId = "%032x".format(i + 1)
             VoiceV4CallStage.retain(callId, sessionId, now + 60_000)
         }
-        assertEquals(1000, VoiceV4CallStage.retainedCountForTest())
+        assertEquals(1000, VoiceV4CallStage.retainedSize())
         assertFalse(VoiceV4CallStage.hasRetained("%032x".format(0), "%032x".format(1), now))
         assertTrue(VoiceV4CallStage.hasRetained("%032x".format(1000), "%032x".format(1001), now))
     }
