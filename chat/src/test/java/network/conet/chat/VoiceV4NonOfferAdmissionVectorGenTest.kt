@@ -101,6 +101,19 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         assertTrue("SHA256SUMS mismatch: $sumsLine vs $digest", sumsLine.startsWith(digest))
     }
 
+    /**
+     * The shared vector file holds only ASCII bytes. Non-ASCII characters are written as unicode escapes by the
+     * generator; a raw byte (0x80 or above) in the file fails this check.
+     */
+    @Test
+    fun sharedVectorFileContainsOnlyAsciiBytes() {
+        val bytes = javaClass.classLoader!!
+            .getResource("voice-v4/vectors/wire/non-offer-admission-shared.json")!!
+            .readBytes()
+        val nonAsciiBytes = bytes.count { (it.toInt() and 0xFF) >= 0x80 }
+        assertEquals("non-ASCII bytes in the shared vector file", 0, nonAsciiBytes)
+    }
+
     @Test
     fun frozenWrongAcceptSigStillFailsWithSignatureCodeOnHostLayer() {
         val shared = JSONObject(
@@ -308,7 +321,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             "Protocol 5A shared inbound admission and layer; frozen accept from voice-v4/vectors/wire/offer-accept.json; " +
                 "sdk_inbound_discard vectors under the depth rule (depth is not a refusal reason; hard cap 32)",
         )
-        val text = shared.toString(2) + "\n"
+        val text = escapeNonAscii(shared.toString(2)) + "\n"
         val bytes = text.toByteArray(Charsets.UTF_8)
         jsonFile.writeBytes(bytes)
         val digest = sha256Hex(bytes)
@@ -335,6 +348,24 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         )
         return candidates.firstOrNull { it.isDirectory }
             ?: error("voice-v4 resources root not found from ${File(".").absolutePath}")
+    }
+
+    /**
+     * Writes every non-ASCII UTF-16 unit as a JSON unicode escape (`u` plus four lower-case hex digits), so the
+     * shared file holds only ASCII bytes. JSON syntax is ASCII; a non-ASCII unit can only sit inside a string value,
+     * so the parsed values do not change. Astral characters come out as surrogate-pair escapes, which JSON allows.
+     */
+    private fun escapeNonAscii(json: String): String {
+        val backslash = 0x5C.toChar()
+        val sb = StringBuilder(json.length + 16)
+        for (ch in json) {
+            if (ch.code < 0x80) {
+                sb.append(ch)
+            } else {
+                sb.append(backslash).append('u').append(String.format("%04x", ch.code))
+            }
+        }
+        return sb.toString()
     }
 
     private fun sha256Hex(bytes: ByteArray): String {
