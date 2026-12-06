@@ -26,7 +26,9 @@ Version 0.2.38 follows 0.2.37 (commit `0297231`). The sections below describe th
 
 ## Bridge commands removed
 
-- Removed: `passcodeProvision`, `passcodeUnlock`, `passcodeStatus`, `passcodeChange` and `passcodeDisable`.
+- The six passcode-related native commands are no longer supported.
+- This release removes the handlers of `passcodeProvision` and `passcodeUnlock`. `passcodeStatus`, `passcodeChange` and `passcodeDisable` now answer `unknown_command`.
+- `nativeRepairProvide` has had no handler function since it was first listed (0.2.30). It keeps only a reply-only route that answers once with `unknown_command`.
 - A name that is not in the bridge table is answered with the error `unknown_command`.
 - `pwaWalletSync` is kept.
 

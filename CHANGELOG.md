@@ -8,7 +8,7 @@
 - Base64 layers are decoded only with the standard alphabet.
 - Inbound call signals (offer, accept, ringing, reject, timeout, end) pass one admission gate. The comparison of the signer with the inner sender is case-insensitive, so EIP-55 checksum addresses are accepted.
 - Control frames (ringing, reject, timeout, end) are accepted inbound, and sent outbound, only for a call the SDK holds as preconnect. An offer is held once it is verified inbound or validly sent outbound. At most 1000 calls are held, and each expires with its offer. After a call becomes active, control frames for it are dropped.
-- Removed the bridge commands `passcodeProvision`, `passcodeUnlock`, `passcodeStatus`, `passcodeChange` and `passcodeDisable`. A name that is not in the bridge table is answered with the error `unknown_command`. `pwaWalletSync` is kept.
+- The six passcode-related native commands are no longer supported. This release removes the handlers of `passcodeProvision` and `passcodeUnlock`; `passcodeStatus`, `passcodeChange` and `passcodeDisable` now answer `unknown_command`. `nativeRepairProvide` has had no handler function since it was first listed (0.2.30); it keeps only a reply-only route that answers once with `unknown_command`. A name that is not in the bridge table is answered with the error `unknown_command`. `pwaWalletSync` is kept.
 - The hello capability list is unchanged from 0.2.37. `sdkVersion` reports 0.2.38.
 - Shared non-offer admission vectors: `chat/src/test/resources/voice-v4/vectors/wire/non-offer-admission-shared.json`, 28 cases, ASCII only.
 
