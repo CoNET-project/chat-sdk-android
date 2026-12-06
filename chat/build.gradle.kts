@@ -19,13 +19,9 @@ android {
 
     defaultConfig {
         minSdk = 24
-        // QA-only capability (spec 25.52Y.44): the SDK declares wallet.credential.v1 only in a QA candidate built with
-        // -PchatWalletCredentialQa=true. Without the property the bit is not declared (production unchanged).
-        buildConfigField(
-            "boolean",
-            "WALLET_CREDENTIAL_QA",
-            (project.findProperty("chatWalletCredentialQa")?.toString() == "true").toString(),
-        )
+        // The formal value is constant false (strip-qa B3b, J155): the SDK does not declare wallet.credential.v1 (spec 25.52Y.44). The
+        // -PchatWalletCredentialQa property is removed; the capability output of the formal build is unchanged.
+        buildConfigField("boolean", "WALLET_CREDENTIAL_QA", "false")
         // The first identity (generation, registration, recovery, rotation and its status events) is on in every build since 0.2.34
         // (FIRST_IDENTITY in FirstIdentityCoordinator.kt). There is no build property and no switch for it.
         // accountCreateRegister is available in every build (0.2.32). It has no build switch (strip-qa B3a, 2026-12-06).

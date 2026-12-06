@@ -1,6 +1,6 @@
 {
   "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-05-p2b9",
+  "list_version": "sdk-android-qa-list/2026-12-05-p2b10",
   "owner_task": "strip-qa-sdk-android-20261205",
   "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
   "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
@@ -101,8 +101,7 @@
   "build_manifest_note": "Each line below is a build-chain line that carries a QA word or exact name in code or string tokens (comments excluded). The gate accepts only these exact stripped texts. Each entry is a KNOWN item of the current base ee6f929 that must be removed or ruled in phase 2. Any new QA line in the build chain fails the gate.",
   "build_manifest": {
     "chat/build.gradle.kts": [
-      "\"WALLET_CREDENTIAL_QA\",",
-      "(project.findProperty(\"chatWalletCredentialQa\")?.toString() == \"true\").toString(),"
+      "buildConfigField(\"boolean\", \"WALLET_CREDENTIAL_QA\", \"false\")"
     ],
     "scripts/publish-maven.sh": []
   },
