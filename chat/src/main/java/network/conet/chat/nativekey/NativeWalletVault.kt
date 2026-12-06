@@ -2461,9 +2461,6 @@ class NativeWalletVault(
         fun intentAad(eoa: String): ByteArray = "beamio-native-wallet-v1|i|$eoa".toByteArray(Charsets.UTF_8)
         fun commitAad(eoa: String): ByteArray = "beamio-native-wallet-v1|c|$eoa".toByteArray(Charsets.UTF_8)
 
-        /** AAD of the shell's blob (spec 25.52Y.38 第 6 项 (b)). */
-        fun blobAad(eoa: String): ByteArray = "beamio-native-wallet-v1|b|$eoa".toByteArray(Charsets.UTF_8)
-
         /** AAD of the sealed recovery phrase (spec §25.52Y.42 第 3 项 (b)). */
         fun mnemAad(eoa: String): ByteArray = "beamio-native-wallet-v1|m|$eoa".toByteArray(Charsets.UTF_8)
 
