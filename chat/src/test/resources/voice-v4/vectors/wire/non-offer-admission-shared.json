@@ -1166,6 +1166,24 @@
       "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"{\\\\\\\"text\\\\\\\":\\\\\\\"\ufeff{\\\\\\\\\\\\\\\"type\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"voice_call_offer_v1\\\\\\\\\\\\\\\",\\\\\\\\\\\\\\\"callId\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\\\\\\\\\\\\\\\",\\\\\\\\\\\\\\\"sessionId\\\\\\\\\\\\\\\":\\\\\\\\\\\\\\\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\\\\\\\\\\\\\\\"}\\\\\\\"}\\\"}\",\"timestamp\":1796256001000}",
       "id": "accept_bom_known_signal_control",
       "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "accept",
+      "discard": false,
+      "note": "Standard base64 with one hyphen inserted is outside the strict alphabet, so the text is not decoded and the line is kept.",
+      "failureCode": null,
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"77u/eyJ0-eXBlIjoidm9pY2VfdW5rbm93bl9iNjRfdjEifQ==\\\"}\",\"timestamp\":1796256001000}",
+      "id": "accept_std_b64_with_hyphen_not_decoded",
+      "layer": "sdk_inbound_discard"
+    },
+    {
+      "expect": "accept",
+      "discard": false,
+      "note": "A byte-order mark in front of standard base64 text is not a base64 character, so the text is not decoded and the line is kept.",
+      "failureCode": null,
+      "plaintext": "{\"signMessage\":\"0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"from\":\"0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\",\"text\":\"{\\\"createdAt\\\":1796256001000,\\\"sendId\\\":\\\"5f3c1a2b-0000-4000-8000-000000000001\\\",\\\"from\\\":\\\"me\\\",\\\"text\\\":\\\"\ufeffeyJ0eXBlIjoidm9pY2VfdW5rbm93bl9iNjRfdjEifQ==\\\"}\",\"timestamp\":1796256001000}",
+      "id": "accept_bom_before_std_b64_text_not_decoded",
+      "layer": "sdk_inbound_discard"
     }
   ],
   "localEoa": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",

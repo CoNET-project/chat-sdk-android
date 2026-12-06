@@ -25,11 +25,15 @@ private val BOM_CASE_IDS = listOf(
     "reject_unknown_voice_bom_string",
     "accept_bom_known_signal_control",
 )
+private val BASE64_CASE_IDS = listOf(
+    "accept_std_b64_with_hyphen_not_decoded",
+    "accept_bom_before_std_b64_text_not_decoded",
+)
 
 /**
  * Freeze checker / optional regenerator for non-offer-admission-shared.json.
  *
- * Default: assert every case has `layer`, case count is 26 (16 admission + 10 discard-layer), the hard cap is 32,
+ * Default: assert every case has `layer`, case count is 28 (16 admission + 12 discard-layer), the hard cap is 32,
  * and SHA256SUMS matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file from its own
  * payload: it derives the checksum-outer case and the depth-rule cases, then rewrites layer annotations and SHA256SUMS.
  */
@@ -61,6 +65,8 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         "reject_unknown_voice_bom_base64" to "sdk_inbound_discard",
         "reject_unknown_voice_bom_string" to "sdk_inbound_discard",
         "accept_bom_known_signal_control" to "sdk_inbound_discard",
+        "accept_std_b64_with_hyphen_not_decoded" to "sdk_inbound_discard",
+        "accept_bom_before_std_b64_text_not_decoded" to "sdk_inbound_discard",
     )
 
     @Test
@@ -73,7 +79,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             .readBytes()
         val shared = JSONObject(String(bytes, Charsets.UTF_8))
         val cases = shared.getJSONArray("cases")
-        assertEquals(26, cases.length())
+        assertEquals(28, cases.length())
         assertEquals(32, BeamioVoiceInboundGuard.HARD_CAP)
         val ids = HashSet<String>()
         for (i in 0 until cases.length()) {
@@ -88,6 +94,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         assertTrue(ids.contains(CHECKSUM_CASE_ID))
         for (id in DEPTH_RULE_CASE_IDS) assertTrue(id, ids.contains(id))
         for (id in BOM_CASE_IDS) assertTrue(id, ids.contains(id))
+        for (id in BASE64_CASE_IDS) assertTrue(id, ids.contains(id))
         // Independent oracle: ethers 6.16.0 getAddress (cross-checked with eth_utils).
         val checksumCase = (0 until cases.length()).map { cases.getJSONObject(it) }.first { it.getString("id") == CHECKSUM_CASE_ID }
         assertEquals("0x1563915e194D8CfBA1943570603F7606A3115508", checksumCase.getString("outerFrom"))
@@ -289,6 +296,37 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         }
     }
 
+    /**
+     * Pins the base64 strictness the guard applies today (Android is the reference). A hyphen inside standard base64 is
+     * outside the strict alphabet, so the text is not decoded. A byte-order mark in front of base64 text is not a base64
+     * character, so the text is not decoded either. Appends the cases that are missing (idempotent).
+     */
+    private fun addBase64Cases(cases: JSONArray) {
+        val present = (0 until cases.length()).map { cases.getJSONObject(it).getString("id") }.toSet()
+        val bom = 0xFEFF.toChar().toString()
+        val unknownJson = """{"type":"voice_unknown_b64_v1"}"""
+        val standard = java.util.Base64.getEncoder().encodeToString((bom + unknownJson).toByteArray(Charsets.UTF_8))
+        val withHyphen = standard.substring(0, 8) + "-" + standard.substring(8)
+        val bomBeforeText = bom + java.util.Base64.getEncoder().encodeToString(unknownJson.toByteArray(Charsets.UTF_8))
+        val added = listOf(
+            depthRuleCase(
+                "accept_std_b64_with_hyphen_not_decoded", "accept", false, null,
+                envelopeAround(withHyphen),
+                "Standard base64 with one hyphen inserted is outside the strict alphabet, so the text is not decoded " +
+                    "and the line is kept.",
+            ),
+            depthRuleCase(
+                "accept_bom_before_std_b64_text_not_decoded", "accept", false, null,
+                envelopeAround(bomBeforeText),
+                "A byte-order mark in front of standard base64 text is not a base64 character, so the text is not " +
+                    "decoded and the line is kept.",
+            ),
+        )
+        for (c in added) {
+            if (c.getString("id") !in present) cases.put(c)
+        }
+    }
+
     /** EIP-55 checksum form of a lower-case 0x address, using the SDK keccak256 (tests compare against ethers literals). */
     private fun eip55(lowerEoa: String): String {
         val hex = lowerEoa.removePrefix("0x").lowercase()
@@ -311,6 +349,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         addChecksumOuterCase(cases)
         updateDepthRuleCases(cases)
         addBomCases(cases)
+        addBase64Cases(cases)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
