@@ -140,6 +140,9 @@ class BridgeKeyAuditTest {
                 "\"wallet\", \"message\", \"signature\", \"timestamp\", \"nonce\", \"encrypKeyArmored\", \"privateKeyHex\", \"pgpPrivateArmorSha256\",",
                 "\"pgpPrivateArmored\", \"pgpPrivateKeyArmored\",",
             ),
+            // walletCredential (spec 25.52Y.38 第 1 项 (a), 第 3 项 (e); r3nv 第 5 项): the single exception for the native-to-page output of the
+            // recovery phrase, which is the phrase's output field and its kind name. It is not a read from a bridge payload. The bridge
+            // does not register the name until the shell trust gate and capability bit are in place.
             // T-50 d class (25.52Y.70 第 1 项, granted for the registration request body only): the eight-key list of the native HTTP body
             // POST /api/regiestChatRoute. Not in any bridge payload, ack, event or result (ChatRouteSubmit.kt, commit).
             "ChatRouteSubmit.kt" to listOf(
@@ -158,6 +161,12 @@ class BridgeKeyAuditTest {
                 "private val CREDENTIAL_PREFIXES: List<String> = listOf(\"privatekey\", \"mnemonic\", \"pgpprivate\", \"pgppassphrase\")",
                 // The pre-read reply of an ok answer carries the mnemonic ( / vectors v2 292b53de); reviewed in the same commit.
                 "is MnemonicPreread.Answer.Valid -> JSONObject().put(\"code\", \"ok\").put(\"mnemonic\", answer.phrase)",
+            ),
+            "WalletCredential.kt" to listOf(
+                "const val KIND_MNEMONIC = \"mnemonic\"",
+                ".put(\"mnemonic\", read.phrase),",
+                ".put(\"mnemonic\", read.phrase).put(\"blob\", blob))",
+                "return ok(echo, JSONObject().put(\"eoa\", eoa).put(\"credentialKind\", WalletCredential.KIND_MNEMONIC).put(\"mnemonic\", phrase))",
             ),
             // accountCreateRegister: the audit lets `password` through for this one command only. The
             // request's key set and the one read of the value; the value goes into a byte array that is zeroed and is never logged, stored or returned.

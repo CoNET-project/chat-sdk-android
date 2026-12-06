@@ -146,6 +146,7 @@ class SignRequestRuleTest {
         assertFalse(names.contains("inbound.generation.v1"))
         assertEquals("the live list is what the vector says", names.toSet(), // identity.first.status.v1 (0.2.34) is declared by every build; the vector copy does not list it yet.
         // shell.chat.local-first.v1 (the V4 contract shell marker) is declared by the SDK hello and is not in the vector copy either.
-        BeamioConetChatProtocol.CAPABILITIES.toSet() - setOf("identity.native-keys.v1", "identity.kpresent.v1", "identity.first.status.v1", "voiceCallV4", "shell.chat.local-first.v1") + names.filter { it in setOf("identity.native-keys.v1", "identity.kpresent.v1") }.toSet())
+        // wallet.credential.v1 (restored 2026-12-06) is declared by every build and is not in the spec copy.
+        BeamioConetChatProtocol.CAPABILITIES.toSet() - setOf("identity.native-keys.v1", "identity.kpresent.v1", "identity.first.status.v1", "voiceCallV4", "shell.chat.local-first.v1", "wallet.credential.v1") + names.filter { it in setOf("identity.native-keys.v1", "identity.kpresent.v1") }.toSet())
     }
 }

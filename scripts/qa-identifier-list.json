@@ -124,7 +124,7 @@
   ],
   "vendor_pins_note": "Pinned third-party minified bundles. Their token hits are reported as vendor_known and not blocking, only while the file sha256 and the expected hit count both match. Otherwise the file is scanned like any formal source.",
   "formal_buildconfig_expect": {
-    "VERSION_NAME": "0.2.35"
+    "VERSION_NAME": "0.2.36"
   },
   "formal_buildconfig_absent": [
     "WALLET_CREDENTIAL_QA"

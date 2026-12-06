@@ -530,7 +530,7 @@ def selftest(repo, cfg, list_path, out):
         base_bc = ("package network.conet.chat;\npublic final class BuildConfig {\n"
                    "  public static final boolean ACCOUNT_CREATE_REGISTER = true;\n"
                    "  public static final boolean HISTORY_WRITES = true;\n"
-                   "  public static final String VERSION_NAME = \"0.2.35\";\n%s}\n")
+                   "  public static final String VERSION_NAME = \"0.2.36\";\n%s}\n")
         with open(bc_ok, "w", encoding="utf-8") as f:
             f.write(base_bc % "")
         with open(bc_bad, "w", encoding="utf-8") as f:

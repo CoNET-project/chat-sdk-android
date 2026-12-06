@@ -36,12 +36,16 @@ class ChatDaemonConformanceTest {
         assertEquals(android.getInt("minProtocolVersion"), result.getInt("minProtocolVersion"))
         assertEquals("android", result.getString("implementation"))
         // The shared vector's Android list is the production declaration (spec 25.52Y.119, 25.52Y.121): 15 names, ending with identity.kpresent.v1
-        // and identity.native-keys.v1. wallet.credential.v1 (spec 25.37.4 第 1 项, 25.52Y.44) is not in the vector and is not declared by the formal build.
+        // and identity.native-keys.v1. wallet.credential.v1 (spec 25.37.4 第 1 项, 25.52Y.44) is not in the spec copy below; every build declares it
+        // from the capability list, so it is added here unconditionally (restored 2026-12-06).
         // identity.first.status.v1 (0.2.34, decision of 2026-12-02) is declared by every build. The shared vector is a copy of the spec and does not list it
         // yet (the copy is never edited here): it is appended, as native-keys was before the vector had it, until the spec and the copy are updated.
-        val expected = strings(android.getJSONArray("capabilities")) + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1")
+        val expected = strings(android.getJSONArray("capabilities")) + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1") +
+            listOf("wallet.credential.v1")
         assertEquals(expected, strings(result.getJSONArray("capabilities")))
         for (cap in BeamioConetChatProtocol.CAPABILITIES) {
+            // The only name outside the spec copy's top-level union is wallet.credential.v1 (declared by every build, not in the spec copy).
+            if (cap == BeamioConetChatProtocol.WALLET_CREDENTIAL_CAPABILITY) continue
             if (cap == "shell.chat.local-first.v1") continue
             if (cap == network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) continue
             if (cap == BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) continue

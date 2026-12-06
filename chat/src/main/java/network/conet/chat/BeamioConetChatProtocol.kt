@@ -18,7 +18,7 @@ object BeamioConetChatProtocol {
 
     /** Version of this library (keep equal to `chat/build.gradle.kts` `version`). */
     /** The artifact version (spec 25.52Y.45); it must equal chat/build.gradle.kts `version` in the same commit (a test checks it). */
-    const val SDK_VERSION = "0.2.35"
+    const val SDK_VERSION = "0.2.36"
 
     /**
      * The inbound-generation capability. Not implemented in this build: the module sends no `inboundGeneration`
@@ -50,14 +50,17 @@ object BeamioConetChatProtocol {
         NATIVE_KEYS_CAPABILITY,
     ) +
         // The delivery-receipt capability: declared only by a build that has the whole receipt implementation (the check runs
-        // the pure rules once). It follows the shared hello vector's Android list.
+        // the pure rules once). It follows the shared hello vector's Android list and comes before the wallet credential name.
         listOfNotNull(SenderReceipt.CAPABILITY.takeIf { SenderReceipt.implementationComplete() }) +
         // The first-identity status event (0.2.34, decision of 2026-12-02): declared by every build, so it follows the receipt name in the production
         // list. The shared hello vector is a copy of the spec and does not list it yet; the conformance test appends it until the spec is updated.
         listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) +
         // V4 is the eighteenth Release name. The host must still gate each call using its
         // installed PackageManager version and its own completed V4 channel implementation.
-        listOf(VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1")
+        listOf(VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1") +
+        // wallet.credential.v1 (restored 2026-12-06, Peter's confirmed outline): declared by every build from this list itself.
+        // No BuildConfig field and no switch decides it; the shell's trust gate and the SDK's own check both read this list.
+        listOf(WALLET_CREDENTIAL_CAPABILITY)
 
     /**
      * The kPresent capability (spec 25.52X.5, 25.52Y.90, 25.52Y.93). Declared in every build: `identityPublic` answers `kPresent` on G0 `no_key`,
@@ -74,6 +77,12 @@ object BeamioConetChatProtocol {
     const val NATIVE_KEYS_CAPABILITY = "identity.native-keys.v1"
 
     const val VOICE_CALL_V4_CAPABILITY = "voiceCallV4"
+
+    /**
+     * The window-channel capability for walletCredential (spec 25.52Y.38 第 2 项 (e), 25.52Y.44). Declared by every build through
+     * [CAPABILITIES]; the SDK checks that declaration before it answers, and the shell's trust gate checks the SDK's declaration too.
+     */
+    const val WALLET_CREDENTIAL_CAPABILITY = "wallet.credential.v1"
 
     /**
      * `hello` answer (`ack.result`). [nativeApp] is the host app's installed native version (v156 §176.2), or null when it could not be read or is
