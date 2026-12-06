@@ -1,0 +1,148 @@
+{
+  "list": "chat-sdk-android QA identifier list (formal freeze gate)",
+  "list_version": "sdk-android-qa-list/2026-12-05-p1r1",
+  "owner_task": "strip-qa-sdk-android-20261205",
+  "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
+  "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
+  "segment_words": [
+    "qa"
+  ],
+  "segment_rule": "An identifier or string token is QA when one of its camel-case, underscore, dot, slash or digit segments equals a segment word (case-insensitive). Examples: qaLog, NativeQaHooks, QA_BROWSER, chatQaHooks, src/qaTest/java.",
+  "exact": {
+    "qa_switch": [
+      "HISTORY_WRITES",
+      "chatDisableHistoryWrites",
+      "chatArtifactSuffix"
+    ],
+    "diagnostic": [
+      "DiagTiming",
+      "VaultPerf",
+      "ConetDiag",
+      "VaultDiagnostic"
+    ],
+    "test_seam": [
+      "receiptSendHook",
+      "commandRejectedCount"
+    ],
+    "candidate_switch": [
+      "ACCOUNT_CREATE_REGISTER",
+      "chatAccountCreateRegister"
+    ],
+    "build_variant": [
+      "flavorDimensions",
+      "productFlavors",
+      "buildFlavors",
+      "buildTypes"
+    ]
+  },
+  "exact_notes": {
+    "HISTORY_WRITES": "BuildConfig field from -PchatDisableHistoryWrites (comment: QA switch). Formal value true. Ruling pending: remove the switch, keep the formal value.",
+    "chatDisableHistoryWrites": "Gradle property of the QA switch above.",
+    "chatArtifactSuffix": "Gradle property that gives QA artifacts their suffix. Used only by QA AAR builds. Build-chain line is listed in build_manifest.",
+    "DiagTiming": "Diagnostic timing object (diag2, 2026-11-16), about 60 call sites. Ruling pending: classified as QA instrumentation by the rule's words (诊断插桩).",
+    "VaultPerf": "Log-only timing of the vault (test sink seam). Ruling pending.",
+    "ConetDiag": "Log tag of DiagTiming.",
+    "VaultDiagnostic": "QA source set class name (src/qa).",
+    "receiptSendHook": "Test seam (QA/JVM) of the receipt send. Ruling pending: test double inside production code.",
+    "commandRejectedCount": "In-process diagnostic counter read by tests. Ruling pending.",
+    "ACCOUNT_CREATE_REGISTER": "BuildConfig field; a candidate built with -PchatAccountCreateRegister=false answers accountCreateRegister not_available. Ruling pending: it changes a command's answer, so it goes to Peter.",
+    "chatAccountCreateRegister": "Gradle property of the switch above.",
+    "buildTypes": "Gradle build variant block. The formal chain keeps one build (release publication). Any buildTypes/flavor block in the formal build chain is a blocking hit under 全局编程守则 去QA第4条 (2026-12-05)."
+  },
+  "formal_source_prefixes": [
+    "chat/src/main/"
+  ],
+  "formal_build_chain_files": [
+    "build.gradle.kts",
+    "settings.gradle.kts",
+    "gradle.properties",
+    "gradle/libs.versions.toml",
+    "gradle/wrapper/gradle-wrapper.properties",
+    "chat/build.gradle.kts",
+    "chat/consumer-rules.pro",
+    "scripts/publish-maven.sh"
+  ],
+  "report_only_prefixes": {
+    "tests": [
+      "chat/src/test/",
+      "chat/src/androidTest/",
+      "chat/src/sharedAcceptance/"
+    ],
+    "qa_source_sets": [
+      "chat/src/qa/",
+      "chat/src/qaTest/"
+    ],
+    "spec": [
+      "spec/"
+    ],
+    "docs": [
+      "docs/",
+      "README.md"
+    ],
+    "maven_released_artifacts": [
+      "maven/"
+    ],
+    "scripts_not_in_chain": [
+      "scripts/"
+    ]
+  },
+  "exempt_paths": [
+    {
+      "path": "scripts/qa-freeze-check.py",
+      "why": "The checker. It carries the identifier list and the segment rule, so it contains QA words by design. It is a tool, not shipped code, and no gate scope contains it.",
+      "scanned": false
+    },
+    {
+      "path": "scripts/qa-identifier-list.json",
+      "why": "This list. Same reason as the checker.",
+      "scanned": false
+    }
+  ],
+  "build_manifest_note": "Each line below is a build-chain line that carries a QA word or exact name in code or string tokens (comments excluded). The gate accepts only these exact stripped texts. Each entry is a KNOWN item of the current base ee6f929 that must be removed or ruled in phase 2. Any new QA line in the build chain fails the gate.",
+  "build_manifest": {
+    "chat/build.gradle.kts": [
+      "val chatArtifactSuffix: String? = project.findProperty(\"chatArtifactSuffix\")?.toString()?.takeIf { it.isNotBlank() }",
+      "version = if (chatArtifactSuffix == null) \"0.2.35\" else \"0.2.35-$chatArtifactSuffix\"",
+      "\"HISTORY_WRITES\",",
+      "(project.findProperty(\"chatDisableHistoryWrites\")?.toString() != \"true\").toString(),",
+      "\"WALLET_CREDENTIAL_QA\",",
+      "(project.findProperty(\"chatWalletCredentialQa\")?.toString() == \"true\").toString(),",
+      "\"ACCOUNT_CREATE_REGISTER\",",
+      "(project.findProperty(\"chatAccountCreateRegister\")?.toString() != \"false\").toString(),",
+      "if (project.hasProperty(\"chatQaHooks\")) {",
+      "getByName(\"main\").kotlin.srcDir(\"src/qa/java\")",
+      "getByName(\"test\").kotlin.srcDir(\"src/qaTest/java\")",
+      "if (project.hasProperty(\"chatQaHooks\")) systemProperty(\"chatQaHooks\", \"true\")"
+    ],
+    "scripts/publish-maven.sh": [
+      "-PchatQaHooks*|-PchatArtifactSuffix*)",
+      "echo \"refused: a QA build must not write into this repository's maven/. Run it from a separate export.\" >&2"
+    ]
+  },
+  "build_manifest_counts_note": "Derived by --print-build-hits at ee6f929 (tree 9855dcd1). Re-derive after any change to these files.",
+  "vendor_pins": [
+    {
+      "path": "chat/src/main/assets/ChatCrypto/openpgp.min.js",
+      "sha256": "46d3e5b6bfe4f0d19b44fd3aa826ac1c67174e95a97be082a3982160b6caae4e",
+      "blob_ee6f929": "2a393a5f890bc0f1e9bc0a7aceb58990f0c7c0bf",
+      "expected_token_hits": 12,
+      "why": "Third-party OpenPGP.js minified bundle (LGPL-3.0, see licenses/). Hits are minifier names (class Qa, variable qa) and base64 fragments, not QA code. Any change to the file fails the gate."
+    },
+    {
+      "path": "chat/src/main/assets/ChatCrypto/ethers.umd.min.js",
+      "sha256": "9a85a5aa81305f85e6546452fd2093a8a68932bed3cec4f6491e4d031a90bc95",
+      "blob_ee6f929": "ed0d3fd00a87b1086ff7825d7f205444585cf89a",
+      "expected_token_hits": 8,
+      "why": "Third-party ethers.js UMD bundle (MIT, see licenses/). Hits are base64 fragments only. Any change to the file fails the gate."
+    }
+  ],
+  "vendor_pins_note": "Pinned third-party minified bundles. Their token hits are reported as vendor_known and not blocking, only while the file sha256 and the expected hit count both match. Otherwise the file is scanned like any formal source.",
+  "formal_buildconfig_expect": {
+    "VERSION_NAME": "0.2.35",
+    "HISTORY_WRITES": "true",
+    "WALLET_CREDENTIAL_QA": "false",
+    "ACCOUNT_CREATE_REGISTER": "true"
+  },
+  "formal_buildconfig_note": "Generated BuildConfig.java of a formal build (no -P properties): the QA switch fields must hold their formal values and VERSION_NAME must carry no QA suffix. Checked with --buildconfig after generateDebugBuildConfig, before packaging.",
+  "build_manifest_target": "Target after the phase-2 move-out: every build_manifest list is EMPTY. The current entries are the transitional known QA lines of ee6f929; each one must be removed from main, not re-listed."
+}
