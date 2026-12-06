@@ -83,11 +83,9 @@ class BridgeCommandTableTest {
     }
 
     @Test
-    fun aKnownCommandsRefusalIsCountedAsCommandRejected() {
-        // 25.52AW.2: command_rejected is an in-process count of a refusal of a known command's kind or shape. It is not an answer.
-        val before = BridgeCommandTable.commandRejectedCount
-        assertEquals("command_rejected", BridgeCommandTable.countCommandRejected())
-        assertEquals(before + 1, BridgeCommandTable.commandRejectedCount)
+    fun aKnownCommandsRefusalReturnsTheCommandRejectedCode() {
+        // 25.52AW.2: command_rejected is the code of a refusal of a known command's kind or shape. It is not an answer.
+        assertEquals("command_rejected", BridgeCommandTable.commandRejectedCode())
     }
 
     @Test
@@ -181,10 +179,10 @@ class BridgeCommandTableTest {
     }
 
     @Test
-    fun theCountOfAnUnknownNameIsNotTakenHere() {
-        // 25.52AW.2: an unknown name is not counted as command_rejected; the module never calls countCommandRejected for it.
+    fun theUnknownNameDoesNotReturnTheRejectionCode() {
+        // 25.52AW.2: an unknown name is not command_rejected; the unknown branch does not call commandRejectedCode.
         val unknownBranch = source.substringAfter("if (!BridgeCommandTable.isRegistered(type)) {").substringBefore("return")
-        assertFalse("the unknown branch does not count", unknownBranch.contains("countCommandRejected"))
+        assertFalse("the unknown branch does not reject as a known command", unknownBranch.contains("commandRejectedCode"))
         assertTrue("the unknown branch answers unknown_command", unknownBranch.contains("BridgeCommandTable.UNKNOWN_COMMAND"))
     }
 }

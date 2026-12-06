@@ -1,6 +1,6 @@
 {
   "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-05-p2b7",
+  "list_version": "sdk-android-qa-list/2026-12-05-p2b8",
   "owner_task": "strip-qa-sdk-android-20261205",
   "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
   "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
@@ -43,8 +43,8 @@
     "VaultPerf": "Former log-only timing of the vault (test sink seam). Removed in B4. Kept listed so a reintroduction is caught.",
     "ConetDiag": "Former log tag of DiagTiming. Removed in B4. Kept listed so a reintroduction is caught.",
     "VaultDiagnostic": "QA source set class name (src/qa).",
-    "receiptSendHook": "Test seam (QA/JVM) of the receipt send. Ruling pending: test double inside production code.",
-    "commandRejectedCount": "In-process diagnostic counter read by tests. Ruling pending.",
+    "receiptSendHook": "Removed in B5 (strip-qa, 2026-12-06): QA/JVM test seam of the receipt send, deleted from main; the QA copy stays on qa/sdk-android-hooks-20261205. Kept listed so a reintroduction is caught.",
+    "commandRejectedCount": "Removed in B5 (strip-qa, 2026-12-06): in-process counter read by tests, deleted from main. Kept listed so a reintroduction is caught.",
     "ACCOUNT_CREATE_REGISTER": "BuildConfig field; a candidate built with -PchatAccountCreateRegister=false answers accountCreateRegister not_available. Ruling pending: it changes a command's answer, so it goes to Peter.",
     "chatAccountCreateRegister": "Gradle property of the switch above.",
     "buildTypes": "Gradle build variant block. The formal chain keeps one build (release publication). Any buildTypes/flavor block in the formal build chain is a blocking hit under 全局编程守则 去QA第4条 (2026-12-05)."

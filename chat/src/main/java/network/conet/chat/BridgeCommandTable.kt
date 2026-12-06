@@ -2,13 +2,12 @@ package network.conet.chat
 
 import network.conet.chat.localread.NativeHistoryDelete
 import network.conet.chat.nativekey.NoKeyGate
-import java.util.concurrent.atomic.AtomicInteger
 import network.conet.chat.nativekey.WalletCredentialBridge
 import network.conet.chat.nativekey.WalletEoaAddressBridge
 
 /**
  * The bridge command table (25.52AS.3, 25.52AT.1 step 3, 25.52AT.2). A name outside it is answered `unknown_command` before the gate, in every
- * state (G0, G1, G2, locked, busy): no output, no state change, no event beyond that ack, and one in-process count. `command_rejected` is not
+ * state (G0, G1, G2, locked, busy): no output, no state change, no event beyond that ack. `command_rejected` is not
  * used for names outside the table: it is for a known command's own kind or field refusal (25.52AS.3).
  *
  * The table lists what [BeamioConetChatModule] answers: the names of its dispatch table, the names decided in `handleCommand` before it, the status
@@ -78,18 +77,9 @@ internal object BridgeCommandTable {
             name in NoKeyGate.RETIRED ||
             name in CHAT_CHANNEL_SHELL_RECORD
 
-    private val commandRejected = AtomicInteger(0)
-
     /**
-     * Counts one `command_rejected` (25.52AW.2, T-53, T-135): a refusal of the kind or the shape of a known command. It is an in-process
-     * diagnostic count. It is not in any answer or event, and it is not persisted. A name outside the table is `unknown_command` and is not counted.
+     * The code of a refusal of the kind or the shape of a known command (25.52AW.2, T-53, T-135). It is not in any answer or event. A name outside
+     * the table is `unknown_command`.
      */
-    fun countCommandRejected(): String {
-        commandRejected.incrementAndGet()
-        return COMMAND_REJECTED
-    }
-
-    /** The in-process count of `command_rejected`. Read by the tests. */
-    val commandRejectedCount: Int
-        get() = commandRejected.get()
+    fun commandRejectedCode(): String = COMMAND_REJECTED
 }

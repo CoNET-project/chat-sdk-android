@@ -2172,7 +2172,6 @@ object BeamioConetChatModule {
         // FX.1, FY.1 (r3hy, 25.52FU.1): the request fields are checked before any signature. The page's deferAck comes from init.
         val pageDeferAck = currentSession()?.deferAck == true
         SignRequestRule.check(kind, body, pageDeferAck)?.let { refusal ->
-            BridgeCommandTable.countCommandRejected()
             ack(reqId, false, error = refusal)
             return
         }
@@ -2188,9 +2187,6 @@ object BeamioConetChatModule {
         if (out.code == "ok") {
             ack(reqId, true, result = JSONObject().put("signature", out.value).put("address", out.address))
         } else {
-            // 25.52AW.2, T-53, T-135: a kind or shape refusal of this known command is counted as command_rejected (in-process only). The gate
-            // answers (no_key, locked) are not refusals of the kind or shape, so they are not counted.
-            if (out.code != "no_key" && out.code != "locked") BridgeCommandTable.countCommandRejected()
             ack(reqId, false, error = out.code)
         }
     }
@@ -4719,16 +4715,8 @@ object BeamioConetChatModule {
         s.receipts.onAcked(plaintext, armorHash, from)
     }
 
-    /** Test seam (QA/JVM): replaces the real receipt send; `done` must be called once. Null in a release. */
-    @Volatile
-    internal var receiptSendHook: ((route: JSONObject, payload: String, done: () -> Unit) -> Unit)? = null
-
     /** Hands one receipt to [handleSend], bound to [s]; [done] frees its slot when the send has ended. */
     private fun receiptSend(s: Session, route: JSONObject, payload: String, done: () -> Unit) {
-        receiptSendHook?.let {
-            it(route, payload, done)
-            return
-        }
         handleSend(
             JSONObject()
                 .put("reqId", -1)
