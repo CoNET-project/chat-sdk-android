@@ -441,11 +441,7 @@ class StoreAccountPgpRecoveryTest {
         val put = Regex("""\.put\(\s*"([A-Za-z0-9_]+)"""")
         val keyLike = CredFields.NAMES.toSet() + setOf("mnemonic", "phrase", "seed", "secret", "privateKey", "private", "passcode", "passphrase", "pin", "armor", "privateKeyArmor")
         val offenders = moduleText.lines().filter { line -> put.findAll(line).any { it.groupValues[1] in keyLike } }.map { it.trim() }
-        // The only key-like names in the module are the status word of the passcode command and an internal value that is never emitted.
-        val expected = listOf(
-            """ack(reqId, true, result = JSONObject().put("passcode", "set").put("eoa", r.eoa).put("verifiedAddress", r.verifiedAddress))""",
-            """val admitFields = JSONObject().put("eoa", eoa).put("passcode", passcode)""",
-        )
-        assertEquals("a key-like field was put in the module: $offenders", expected, offenders)
+        // D91 cont.5: passcode bridge paths removed; the module must not put any key-like field on an ack or event.
+        assertEquals("a key-like field was put in the module: $offenders", emptyList<String>(), offenders)
     }
 }

@@ -59,7 +59,7 @@ object NoKeyGate {
      * LIFECYCLE (r2.4.8 48(1), 48(7) 做法 (b)): `pwaWalletSync` runs on its own route, not on the no-key list. The handler enforces the two
      * conditions (trustedOrigin, and a current transaction sequence); nothing else is checked here.
      */
-    enum class Route { PASS, NO_KEY, NOT_SUPPORTED, UNKNOWN_NAME, WALLET_STATUS, PASSCODE_STATUS, LIFECYCLE }
+    enum class Route { PASS, NO_KEY, NOT_SUPPORTED, UNKNOWN_NAME, WALLET_STATUS, LIFECYCLE }
 
     /**
      * W2 `deriveLocalKeys`, W3 `protocolKeys` and W4 `fragmentKeys` are not bridge names (25.52DP.1, r3fp; the vectors NK-W2 to NK-W4 and G1-NK-W2
@@ -120,14 +120,13 @@ object NoKeyGate {
      * `not_ready` itself (never `no_key`), and it reads the vault directly, not the session.
      */
     private val PASS_THROUGH: Set<String> =
-        setOf("hello", "pause", "resume", "destroy", "voiceEphemeralPrepare", "voiceEphemeralForget", "nativeRecoveryOpen", "nativeAccountCreateOpen", "accountCreateRegister", "nativeMnemonicPreread", "nativeIdentityCheck", "uiLockState", "passcodeProvision", "passcodeUnlock")
+        setOf("hello", "pause", "resume", "destroy", "voiceEphemeralPrepare", "voiceEphemeralForget", "nativeRecoveryOpen", "nativeAccountCreateOpen", "accountCreateRegister", "nativeMnemonicPreread", "nativeIdentityCheck", "uiLockState")
 
     /** Where a name goes before the gate is applied. The name is the only input. */
     fun route(command: String): Route = when {
         command in RETIRED -> Route.NOT_SUPPORTED
         command in NOT_BRIDGE -> Route.UNKNOWN_NAME
         command == "walletStatus" -> Route.WALLET_STATUS
-        command == "passcodeStatus" -> Route.PASSCODE_STATUS
         command == "pwaWalletSync" -> Route.LIFECYCLE
         command == "pwaEmptySignal" -> Route.LIFECYCLE
         command in PASS_THROUGH -> Route.PASS
@@ -193,7 +192,7 @@ object NoKeyGate {
     fun answerFor(command: String, gate: Gate): String = when {
         command in RETIRED -> NOT_SUPPORTED
         route(command) == Route.PASS -> "allowed"
-        route(command) == Route.WALLET_STATUS || route(command) == Route.PASSCODE_STATUS -> "status"
+        route(command) == Route.WALLET_STATUS -> "status"
         gate == Gate.G0 -> NO_KEY
         gate == Gate.G1 -> if (command == "init") "init" else NOT_READY
         else -> "dispatch"
@@ -316,7 +315,6 @@ object NoKeyGate {
             } else {
                 StorageAnswer.WALLET_STATUS_NOT_READY
             }
-            "passcodeStatus" -> if (state == null) StorageAnswer.PASSCODE_UNKNOWN else null
             // clearIdentity keeps its own redo path for a storage-derived lock (25.52PY.4); only an unknown snapshot answers here.
             "clearIdentity" -> if (state == null) StorageAnswer.ACK_NOT_READY else null
             in HISTORY_READS -> StorageAnswer.HISTORY_SOURCE_NOT_READY

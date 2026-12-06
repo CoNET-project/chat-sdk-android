@@ -26,17 +26,17 @@ class NoKeyStorageAnswerTest {
         }
     }
 
-    /** A. passcodeStatus answers its status while the snapshot is unknown (NK-S2 shape), not not_ready. */
+    /** A. D91 cont.5: passcodeStatus is unregistered; storageAnswer no longer has a PASSCODE_UNKNOWN branch for it. */
     @Test
-    fun classA_passcodeStatusAnswersStatusWhenSnapshotIsUnknown() {
-        assertEquals(NoKeyGate.StorageAnswer.PASSCODE_UNKNOWN, NoKeyGate.storageAnswer("passcodeStatus", unknown))
+    fun classA_passcodeStatusIsNoLongerAStorageAnswerBranch() {
+        assertFalse(network.conet.chat.BridgeCommandTable.isRegistered("passcodeStatus"))
+        // Unregistered names never reach storageAnswer in the module; if called, they fall into the generic ACK_NOT_READY bucket.
+        assertEquals(NoKeyGate.StorageAnswer.ACK_NOT_READY, NoKeyGate.storageAnswer("passcodeStatus", unknown))
+        assertEquals(NoKeyGate.StorageAnswer.ACK_NOT_READY, NoKeyGate.storageAnswer("passcodeStatus", locked))
+        // Helpers remain for StoreAccountView / internal callers.
         val r = NoKeyGate.passcodeStatusUnknown()
-        assertFalse("status is not the not_ready ack", r.has("status"))
         assertTrue(r.getBoolean("hasKey"))
         assertEquals("not_ready", r.getString("walletState"))
-        assertEquals(setOf("set", "locked", "hasKey", "walletState"), r.keys().asSequence().toSet())
-        // A storage lock keeps the known-state answer (hasKey true from the gate).
-        assertNull(NoKeyGate.storageAnswer("passcodeStatus", locked))
     }
 
     /** A. walletStatus: not_ready with the unreadable reason, never g1_uninitialized. */

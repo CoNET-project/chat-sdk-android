@@ -73,11 +73,11 @@ class KeyPathGuardTest {
 
     @Test
     fun statusQueriesAnswerFromTheVaultStateInBothCases() {
-        // AND-N4, AND-N5: walletStatus and passcodeStatus answer from the vault state, with or without a record.
+        // AND-N4: walletStatus answers from the vault / store state, with or without a record.
         assertTrue(module.contains("NoKeyGate.walletStatusFor(statusGate, state, vaultForReason) {"))  // r2.5.17 31(3): the status gate, not the raw gate
         assertTrue(module.contains("BeamioShellRecordImport.flagsOf(context.applicationContext).accountAddress()"))
-        // 0.2.28 follow-up (2026-11-20): passcodeStatus goes through the adoption guard, which answers from passcodeStatusFor(gate) once settled.
-        assertTrue(module.contains("NoKeyGate.passcodeStatusWhileAdopting("))
+        // D91 cont.5: passcodeStatus bridge removed; the adoption helper is no longer called from the module.
+        assertFalse("passcodeStatus bridge removed", module.contains("NoKeyGate.passcodeStatusWhileAdopting("))
     }
 
     @Test

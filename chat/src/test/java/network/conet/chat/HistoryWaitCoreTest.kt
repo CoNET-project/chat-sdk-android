@@ -141,8 +141,8 @@ class HistoryWaitCoreTest {
     fun aLockedWaitStaysParkedAcrossAnEventThatDoesNotOpenTheStore() {
         // G4: this drives an event that does not open the store. The locked waits are served again, read again, and parked LOCKED again; they are
         // never answered, and a failed prepare ends only STORE waits, so both stay. The wrong-passcode refusal is in
-        // BeamioConetChatModule.passcodeUnlockAnswer, before any core call; this test does not drive it. It is covered by the source guard
-        // PasscodeAndClearWiringTest.aWrongPasscodeIsRefusedAndDoesNotEndTheLockedWaits.
+        // D91 cont.5: passcodeUnlockAnswer removed; wrong-passcode refusal is covered by PasscodeAndClearWiringTest
+        // (thePasscodeUnlockFinishPathIsRemoved). This test only drives a non-open store event.
         val h = Harness()
         val owner = Owner("a")
         owner.store = FakeStore().apply {

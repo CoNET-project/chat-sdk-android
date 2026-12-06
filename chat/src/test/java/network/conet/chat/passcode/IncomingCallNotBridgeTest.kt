@@ -39,13 +39,6 @@ class IncomingCallNotBridgeTest {
     }
 
     @Test
-    fun theFieldAllowlistOfPasscodeUnlockDoesNotAdmitTheseNames() {
-        for (name in names) {
-            assertFalse("$name must not be an allowed field", name in PasscodeUnlockEntry.ALLOWED_FIELDS)
-        }
-    }
-
-    @Test
     fun noMainSourceRegistersTheNamesAsAString() {
         // A string literal of either name would mean a dispatch, a table or a whitelist entry. Only this kind of literal is checked: the Kotlin
         // functions are named bind and unbind, and no source file may name them as bridge commands.

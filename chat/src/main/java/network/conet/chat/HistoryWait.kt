@@ -255,7 +255,7 @@ internal class HistoryWaitCore<O : Any>(
 
     /**
      * A real storage failure after a verified passcode (F3). The locked waits of [owner] take the store path, and then end as a failed prepare ends the
-     * store waits: with their kind's code. A wrong passcode is a refusal before this point (passcodeUnlockAnswer) and never reaches here, so the locked
+     * store waits: with their kind's code. A wrong unlock attempt is refused before this point and never reaches here, so the locked
      * waits keep waiting for a retry (N5). [owner] is null when no session exists; its locked waits then end the same way.
      */
     fun onStorageOpenFailed(owner: O?) {

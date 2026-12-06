@@ -77,7 +77,7 @@ class WalletStatusNoKeyJudgmentTest {
 
     @Test
     fun walletStatusNoKeyNeedsTheSameConfirmedAbsentJudgment() {
-        val route = module.substringAfter("NoKeyGate.Route.WALLET_STATUS -> {").substringBefore("NoKeyGate.Route.PASSCODE_STATUS -> {")
+        val route = module.substringAfter("NoKeyGate.Route.WALLET_STATUS -> {").substringBefore("var storeView: StoreAccountView.View")
         val judgment = route.indexOf("noWalletConfirmedBy(")
         val answer = route.indexOf("NoKeyGate.walletStatusFor(statusGate, state")
         assertTrue("the shared judgment is applied on the walletStatus route", judgment > 0)

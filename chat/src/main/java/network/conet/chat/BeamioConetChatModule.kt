@@ -323,7 +323,7 @@ object BeamioConetChatModule {
      */
     internal val REPLY_ONLY_COMMANDS: Set<String> = setOf(
         "pwaWalletSync", "nativeMnemonicPreread", "pwaEmptySignal",
-        "passcodeProvision", "passcodeUnlock", "passcodeChange", "passcodeDisable", "nativeRepairProvide", "passcodeStatus",
+        "nativeRepairProvide",
         "shellRecordRead", "shellRecordWrite", "voiceEphemeralPrepare", "voiceEphemeralForget",
     )
 
@@ -640,30 +640,6 @@ object BeamioConetChatModule {
                     })
                     return
                 }
-                NoKeyGate.Route.PASSCODE_STATUS -> {
-                    // Store-primary rule (2026-11-22): the account the store names decides before the vault does. nativeLocked stays a boolean.
-                    StoreAccountView.passcodeStatus(StoreAccountView.of(storeCurrentOf(context), NativeSessionState.readyEoa()), NativeSessionState.readyEoa())?.let { answer ->
-                        ack(reqId, true, result = answer)
-                        return
-                    }
-                    // 0.2.28 follow-up (2026-11-20): while the legacy adoption is unsettled or in flight, G0 answers the unknown
-                    // passcodeStatus (walletState not_ready, hasKey true), never hasKey:false. Once settled, G0 answers hasKey:false.
-                    val adopting = gate == NoKeyGate.Gate.G0 &&
-                        (!NativeWallet.isLegacyWalletAdoptionSettled() || NativeWallet.isLegacyWalletAdoptionInFlight())
-                    if (adopting) {
-                        Log.i(TAG, "not_ready reason=adoption_in_progress cmd=passcodeStatus")
-                        scheduleSnapshotRefresh(context)
-                    }
-                    // v43 §47.1: `nativeLocked` is the one field the page reads for "native unlocked". It is false only when the native session is unlocked;
-                    // anything else (including a read failure) is locked (fail closed).
-                    val status = NoKeyGate.passcodeStatusWhileAdopting(
-                        gate,
-                        adoptionSettled = NativeWallet.isLegacyWalletAdoptionSettled(),
-                        adoptionInFlight = NativeWallet.isLegacyWalletAdoptionInFlight(),
-                    )
-                    ack(reqId, true, result = status.put("nativeLocked", !NativeSessionState.isReady()))
-                    return
-                }
                 else -> Unit
             }
             // Store-primary rule (2026-11-22): with no vault record the store may still hold the account the page synced, so the command gate asks it.
@@ -727,7 +703,7 @@ object BeamioConetChatModule {
         when (answer) {
             NoKeyGate.StorageAnswer.ACK_NOT_READY -> ack(reqId, false, error = NoKeyGate.NOT_READY)
             NoKeyGate.StorageAnswer.WALLET_STATUS_NOT_READY -> ack(reqId, true, result = NoKeyGate.walletStatusUnreadable())
-            NoKeyGate.StorageAnswer.PASSCODE_UNKNOWN -> ack(reqId, true, result = NoKeyGate.passcodeStatusUnknown().put("nativeLocked", true))
+            NoKeyGate.StorageAnswer.PASSCODE_UNKNOWN -> ack(reqId, false, error = BridgeCommandTable.UNKNOWN_COMMAND)
             NoKeyGate.StorageAnswer.HISTORY_SOURCE_NOT_READY -> ack(reqId, true, result = NoKeyGate.historySourceNotReady())
         }
     }
@@ -787,8 +763,6 @@ object BeamioConetChatModule {
             "walletAddress" -> walletAddressCommand(body)
             "nativeIdentityCheck" -> nativeIdentityCheckCommand(body)
             "uiLockState" -> uiLockStateCommand(body)
-            "passcodeProvision" -> passcodeProvisionCommand(body)
-            "passcodeUnlock" -> passcodeUnlockCommand(body)
             "gossipSign" -> gossipSignCommand(body)
             "nativeRecoveryOpen" -> nativeRecoveryOpenCommand(body)
             "pwaWalletSync" -> pwaWalletSyncCommand(body)
@@ -3435,111 +3409,6 @@ object BeamioConetChatModule {
         }
     }
 
-    /** The passcode records of this device (protocol §7): one directory under the no-backup files, one file per account. */
-    private fun passcodeStoreFor(ctx: Context): Pair<network.conet.chat.passcode.PasscodeRecordStore, network.conet.chat.nativekey.VaultFiles> {
-        val files = network.conet.chat.nativekey.AndroidVaultFiles(network.conet.chat.passcode.PasscodeRecordStore.directoryUnder(ctx.noBackupFilesDir))
-        return network.conet.chat.passcode.PasscodeRecordStore(files) to files
-    }
-
-    /**
-     * The gate of the passcode commands (protocol §12): G0, G2 and locked are reachable; G1 answers not_ready. A missing snapshot is not ready
-     * (no keystore read on this thread).
-     */
-    private fun passcodeGateOpen(ctx: Context): Boolean {
-        val snap = NativeWallet.vault(ctx).snapshotWithKeyOnly() ?: return false
-        return NoKeyGate.gateOf(snap.state, NativeSessionState.isReady(), keyOnly = snap.keyOnly) != NoKeyGate.Gate.G1
-    }
-
-    /**
-     * `passcodeProvision` (protocol §3.1): the phrase and the passcode, the account, and the passcode record. The native side checks the derivation,
-     * writes and reads back the record, and reports the address it read back. Nothing else is returned.
-     */
-    private fun passcodeProvisionCommand(body: JSONObject) {
-        val reqId = echoId(body)
-        if (body.keys().asSequence().any { it !in setOf("type", "reqId", "eoa", "phrase", "passcode") }) return ack(reqId, false, error = "bad_request")
-        val ctx = appContext ?: return ack(reqId, false, error = NoKeyGate.NOT_READY)
-        if (!passcodeGateOpen(ctx)) return ack(reqId, false, error = NoKeyGate.NOT_READY)
-        val pointer = try {
-            network.conet.chat.nativekey.DeviceFlagFiles(network.conet.chat.nativekey.AndroidVaultFiles(File(ctx.noBackupFilesDir, "page_record_v1")))
-                .accountAddressStrict()
-        } catch (_: Exception) {
-            return ack(reqId, false, error = NoKeyGate.NOT_READY)
-        }
-        val (store, files) = passcodeStoreFor(ctx)
-        when (val r = network.conet.chat.passcode.PasscodeCommandFlow.provision(
-            phrase = body.optString("phrase", ""),
-            passcode = body.optString("passcode", ""),
-            eoa = body.optString("eoa", ""),
-            store = store,
-            pointerEoa = pointer,
-            files = files,
-        )) {
-            is network.conet.chat.passcode.PasscodeCommandFlow.Provision.Set ->
-                ack(reqId, true, result = JSONObject().put("passcode", "set").put("eoa", r.eoa).put("verifiedAddress", r.verifiedAddress))
-            is network.conet.chat.passcode.PasscodeCommandFlow.Provision.Fail -> ack(reqId, false, error = r.code)
-        }
-    }
-
-    /**
-     * `passcodeUnlock` (protocol §3.2). The callId admission runs first (PasscodeUnlockEntry: account, then callId, before any passcode check). Then the
-     * passcode is checked against the record. A success sets the UI-unlock reading (and credits the call when one was named); when the native session is
-     * locked, it loads the phrase's key. A wrong passcode is answered and never counted, and it never clears the native session.
-     */
-    private fun passcodeUnlockCommand(body: JSONObject) {
-        val reqId = echoId(body)
-        if (body.keys().asSequence().any { it !in setOf("type", "reqId", "eoa", "passcode", "callId") }) return ack(reqId, false, error = "bad_request")
-        val ctx = appContext ?: return ack(reqId, false, error = NoKeyGate.NOT_READY)
-        val a = passcodeUnlockAnswer(ctx, body.optString("eoa", ""), body.optString("passcode", ""), if (body.has("callId")) body.opt("callId") else null)
-        ack(reqId, a.ok, result = a.result, error = a.error)
-    }
-
-    /** The answer of passcodeUnlock: [ok] with [result], or a refusal [error] code. Shared by the bridge command and the native call. */
-    internal class UnlockAnswer(val ok: Boolean, val result: JSONObject?, val error: String?)
-
-    /**
-     * The passcodeUnlock rules (protocol 3.2): the gate, the account against the native session, the callId admission before any passcode check, then the
-     * passcode against the record. A wrong passcode is answered and never counted; it never clears the native session.
-     */
-    private fun passcodeUnlockAnswer(ctx: Context, eoaIn: String, passcode: String, callId: Any?): UnlockAnswer {
-        fun refuse(code: String) = UnlockAnswer(false, null, code)
-        if (!passcodeGateOpen(ctx)) return refuse(NoKeyGate.NOT_READY)
-        val eoa = eoaIn.lowercase()
-        val nativeEoa = NativeSessionState.readyEoa()
-        if (nativeEoa != null && nativeEoa != eoa) return refuse("eoa_mismatch")
-        val admitFields = JSONObject().put("eoa", eoa).put("passcode", passcode)
-        if (callId != null) admitFields.put("callId", callId)
-        val pass = when (val a = network.conet.chat.passcode.PasscodeUnlockEntry.admit(admitFields, nativeEoa ?: eoa, network.conet.chat.passcode.IncomingCalls.registry)) {
-            is network.conet.chat.passcode.PasscodeUnlockEntry.Admission.Refused -> return refuse(a.code)
-            is network.conet.chat.passcode.PasscodeUnlockEntry.Admission.Pass -> a
-        }
-        val (store, _) = passcodeStoreFor(ctx)
-        return when (val u = network.conet.chat.passcode.PasscodeCommandFlow.unlock(eoa, passcode, store)) {
-            is network.conet.chat.passcode.PasscodeCommandFlow.Unlock.Fail -> refuse(u.code)
-            is network.conet.chat.passcode.PasscodeCommandFlow.Unlock.Unlocked -> finishUnlock(eoa, u.phrase, pass.callId)
-        }
-    }
-
-    /**
-     * After a verified passcode unlock: the native session must be ready for [eoa] before the UI gate is set. When the phrase does
-     * not derive to [eoa], or the key cannot be derived, the answer is not_ready and the gate stays unset. The phrase is zeroed on every path.
-     */
-    internal fun finishUnlock(eoa: String, phrase: ByteArray, callId: String?): UnlockAnswer {
-        // An exception from the load is a failed load (not_ready), never an escaping error: the gate stays unset.
-        val ready = try {
-            NativeSessionState.isReadyFor(eoa) || runCatching { loadNativeSession(phrase, eoa) }.getOrDefault(false)
-        } finally {
-            phrase.fill(0)
-        }
-        if (!ready) {
-            // F3: a wrong passcode never gets here (passcodeUnlockAnswer refuses it first). A failure here is a real storage failure after a verified
-            // passcode: the locked waits take the store path and end with their kind's code (N5).
-            main.post { historyCore.onStorageOpenFailed(currentSession()) }
-            return UnlockAnswer(false, null, NoKeyGate.NOT_READY)
-        }
-        main.post { drainParkedHistory() }
-        return UnlockAnswer(true, JSONObject().put("unlocked", true).put("eoa", eoa), null)
-    }
-
     /**
      * Shell call API (not a bridge command, 2026-11-21): forgets the temporary channel key of [sid] when a call ends. The shell calls it once for
      * each channel sid it holds when its ActiveCall ends. Idempotent; a sid with no key is a no-op. Long-term keys are not touched.
@@ -3590,14 +3459,8 @@ object BeamioConetChatModule {
 
     // ---- native calls. nativeIdentityCheck and uiLockState are also bridge commands (table-T v3, v42 §46, v43 §47). The bridge handler of
     // nativeIdentityCheck answers through NativeIdentityCheck.answer, as the public function does; the bridge handler also refuses extra fields.
-    // uiLockState's bridge handler calls the public uiLockState(locked). passcodeUnlockForCall shares passcodeUnlockAnswer with the bridge command passcodeUnlock. The registration
+    // uiLockState's bridge handler calls the public uiLockState(locked). The registration
     // functions (incomingCallBind, incomingCallUnbind, incomingCallAuthorizeAnswer) are not bridge commands. ----
-
-    /** Native call, shared with the bridge command passcodeUnlock: the unlock with an optional [callId]. Returns `{ok:true, result}` or `{ok:false, error}`. */
-    fun passcodeUnlockForCall(context: Context, eoa: String, passcode: String, callId: String?): JSONObject {
-        val a = passcodeUnlockAnswer(context.applicationContext, eoa, passcode, callId)
-        return JSONObject().put("ok", a.ok).apply { if (a.ok) put("result", a.result) else put("error", a.error) }
-    }
 
     /**
      * Answers through NativeIdentityCheck.answer, as the bridge command nativeIdentityCheck does (v45 §50): does [eoa] equal the unlocked native account? `{ok:true, match}` on success;
@@ -3626,19 +3489,6 @@ object BeamioConetChatModule {
     fun incomingCallAuthorizeAnswer(callId: String, currentAccount: String): String =
         network.conet.chat.passcode.IncomingCalls.registry.incomingCallAuthorizeAnswer(callId, currentAccount)
 
-    /** Loads the key of the unlocked phrase for [eoa] into the signer and marks the native session ready, only when the phrase derives to [eoa]. */
-    private fun loadNativeSession(phrase: ByteArray, eoa: String): Boolean {
-        val key = network.conet.chat.nativekey.MnemonicDerivation.deriveKey(String(phrase, Charsets.UTF_8)) ?: return false
-        try {
-            val derived = network.conet.chat.nativekey.WalletAddress.fromPrivateKey(key)?.lowercase()
-            if (derived != eoa) return false
-            BeamioConetChatSignBroker.setNativeSigner(key)
-            NativeSessionState.markReady(eoa)
-            return true
-        } finally {
-            key.fill(0)
-        }
-    }
 
     // ---- call layer entry (no page involved) ----------------------------------------------
 

@@ -11,8 +11,8 @@ import network.conet.chat.nativekey.WalletEoaAddressBridge
  * used for names outside the table: it is for a known command's own kind or field refusal (25.52AS.3).
  *
  * The table lists what [BeamioConetChatModule] answers: the names of its dispatch table, the names decided in `handleCommand` before it, the status
- * names the gate answers (`walletStatus`, `passcodeStatus`), and the retired X-21 names (`not_supported`, 25.24). `shellRecord*` is a prefix (25.52AA.3):
- * on the chat channel those names get no reply, by the shared rule.
+ * names the gate answers (`walletStatus`), and the retired X-21 names (`not_supported`, 25.24). `shellRecord*` is a prefix (25.52AA.3):
+ * on the chat channel those names get no reply, by the shared rule. Passcode bridge commands were removed (D91 cont.5).
  *
  * [BridgeCommandTableTest] reads the dispatch table in the source and compares it with [DISPATCH], name by name, in both directions.
  * A name added to dispatch must be added here, and the reverse.
@@ -31,7 +31,7 @@ internal object BridgeCommandTable {
         "nativeRecoveryOpen", "nodesResponse", "nativeMnemonicPreread", "pwaEmptySignal", "pwaWalletSync", "ownMailboxCommand", "pause", "pgpIdentityCreate", "pgpRestore",
         "accountCleanupOld", "pgpRestoreEvaluate", "pgpUpgradeRetry", "provisionIdentity", "queryNativeWake", "queryPresence", "resume", "send", "chatRouteRegister",
         "sendGroup", "setNodes", "setRoutes", "voiceEphemeralPrepare", "voiceEphemeralForget", "voiceFrame", "voiceListen", "voiceUnlisten", "walletAddress",
-        "nativeIdentityCheck", "uiLockState", "passcodeProvision", "passcodeUnlock",
+        "nativeIdentityCheck", "uiLockState",
     )
 
     /**
@@ -46,7 +46,7 @@ internal object BridgeCommandTable {
     )
 
     /** Answered by the gate (`NoKeyGate.route`) without dispatch (table D). */
-    val GATE_STATUS: Set<String> = setOf("walletStatus", "passcodeStatus")
+    val GATE_STATUS: Set<String> = setOf("walletStatus")
 
     /**
      * The page-record commands (25.52AA.2, AY.1). On the chat channel they are answered `not_supported`, once. Other `shellRecord*` names are

@@ -230,7 +230,12 @@ class HistoryWarmWiringTest {
         assertTrue(module.contains("main.post { historyCore.onStartFromStoreFailed() }"))
         assertTrue(module.contains("main.post { historyCore.onOwnerReplaced(existing) }"))
         assertTrue(module.contains("historyCore.onTeardown()"))
-        assertTrue(fn("finishUnlock").contains("main.post { historyCore.onStorageOpenFailed(currentSession()) }"))
+        // D91 cont.5: finishUnlock / passcodeUnlock removed; onStorageOpenFailed remains on HistoryWait.
+        assertFalse("finishUnlock removed with passcodeUnlock", module.contains("fun finishUnlock"))
+        assertTrue(
+            "HistoryWait still exposes onStorageOpenFailed",
+            java.io.File("src/main/java/network/conet/chat/HistoryWait.kt").readText(Charsets.UTF_8).contains("fun onStorageOpenFailed"),
+        )
         assertTrue(module.contains("NativeSessionState.onReadyChanged = { MainPoster.post { drainParkedHistory() } }"))
         assertTrue(module.contains("NativeWallet.onLegacyAdoptionFinished = { MainPoster.post { drainParkedHistory() } }"))
         assertTrue(module.contains("VaultSnapshotRefresh.onSnapshotReady = { MainPoster.post { drainParkedHistory() } }"))

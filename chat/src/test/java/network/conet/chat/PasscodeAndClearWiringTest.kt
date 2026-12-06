@@ -16,23 +16,12 @@ class PasscodeAndClearWiringTest {
     private val module = code("src/main/java/network/conet/chat/BeamioConetChatModule.kt")
     private val waits = code("src/main/java/network/conet/chat/HistoryWait.kt")
 
+    /** D91 cont.5: passcodeUnlock / finishUnlock bridge paths are removed. Storage failures still end locked waits via HistoryWait. */
     @Test
-    fun aWrongPasscodeIsRefusedAndDoesNotEndTheLockedWaits() {
-        // N5(1), J58: a lock is not an error. The Fail branch of the passcode unlock refuses; only the failed finish of a verified unlock ends them.
-        val answer = module.substringAfter("private fun passcodeUnlockAnswer(").substringBefore("internal fun finishUnlock(")
-        val fail = answer.substringAfter("is network.conet.chat.passcode.PasscodeCommandFlow.Unlock.Fail ->").substringBefore("\n")
-        assertTrue(fail.contains("refuse(u.code)"))
-        assertFalse(answer.contains("onStorageOpenFailed"))
-        assertFalse(answer.contains("onUnlockFailed"))
-        assertEquals("the locked waits end only on the storage path of a verified unlock", 1, Regex("historyCore\\.onStorageOpenFailed").findAll(module).count())
-    }
-
-    @Test
-    fun aStorageFailureAfterAVerifiedPasscodeTakesTheStorePathNotTheLockedTermination() {
-        // F3: a failed finish of a verified unlock is a storage failure: the locked waits take the store path, never a direct LOCKED end.
-        val finish = module.substringAfter("internal fun finishUnlock(").substringBefore("main.post { drainParkedHistory() }")
-        assertTrue(finish.contains("main.post { historyCore.onStorageOpenFailed(currentSession()) }"))
-        assertFalse(finish.contains("onUnlockFailed"))
+    fun thePasscodeUnlockFinishPathIsRemoved() {
+        assertFalse(module.contains("private fun passcodeUnlockAnswer("))
+        assertFalse(module.contains("internal fun finishUnlock("))
+        assertFalse(module.contains("PasscodeCommandFlow.Unlock"))
         val storage = waits.substringAfter("    fun onStorageOpenFailed(").substringBefore("    /**")
         assertTrue(storage.contains("registry.rewaitWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.LOCKED }, HistoryParkRegistry.Wait.STORE)"))
         assertTrue(storage.contains("registry.failWhere({ it.owner === owner && it.wait == HistoryParkRegistry.Wait.STORE }, { it.kind.failCode })"))

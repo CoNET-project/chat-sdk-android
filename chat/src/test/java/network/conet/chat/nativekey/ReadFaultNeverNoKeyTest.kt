@@ -45,7 +45,7 @@ class ReadFaultNeverNoKeyTest {
     @Test
     fun theWalletStatusRouteAnswersTheStorageAnswerBeforeAnyGate() {
         // (b): with an empty snapshot the route returns the storage answer first; walletStatusFor (G0 no_key) is never reached.
-        val route = module.substringAfter("NoKeyGate.Route.WALLET_STATUS -> {").substringBefore("NoKeyGate.Route.PASSCODE_STATUS -> {")
+        val route = module.substringAfter("NoKeyGate.Route.WALLET_STATUS -> {").substringBefore("var storeView: StoreAccountView.View")
         val storage = module.indexOf("NoKeyGate.storageAnswer(type, snap)")
         val walletStatusFor = route.indexOf("NoKeyGate.walletStatusFor(statusGate, state")
         assertTrue("the storage answer exists before the module's routes", storage > 0)

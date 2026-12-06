@@ -10,7 +10,7 @@
  "testEoa12": "0x9858effd232b4033e47d90003d41ec34ecaeda94",
  "revision": "spec（允许项新增 nativeAccountCreateOpen，AL-7，§25.46.10）；spec（第二十八批：三端分派名映射、清单补遗 8 条）； 的哈希作废 r3sj（2026-11-25）：放行名单加入 accountCreateRegister（与 nativeAccountCreateOpen 同类，G0/G1/G2 进入处理器，G0 不返回 no_key，原生无账户由处理器答 not_ready）。手工追加，生成器未更新。",
  "state": "no_key（原生无钱包记录）",
- "defaultDeny": "未列入允许清单的名称一律返回 no_key（含未知名称与 history* 前缀）；不在 T 中的桥接名（NOT_BRIDGE_NAMES）先于门控返回 unknown_command（DX.3）",
+ "defaultDeny": "D91 cont.5: names outside BridgeCommandTable.isRegistered answer unknown_command before the gate (including unknown names, history* prefixes not on the table, and removed passcode bridge names). Registered names without a key still answer no_key via NoKeyGate.",
  "allowedUnderNoKey": [
   "accountCreateRegister",
   "destroy",
@@ -18,7 +18,6 @@
   "nativeAccountCreateOpen",
   "nativeMnemonicPreread",
   "nativeRecoveryOpen",
-  "passcodeStatus",
   "pause",
   "resume",
   "walletStatus"
@@ -195,7 +194,7 @@
    "id": "NK-N1",
    "command": "walletSignTypedData",
    "layer": "wallet",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "N1"
@@ -204,7 +203,7 @@
    "id": "NK-N2",
    "command": "walletSignMessage",
    "layer": "wallet",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "N2"
@@ -213,7 +212,7 @@
    "id": "NK-N3",
    "command": "walletSendTransaction",
    "layer": "wallet",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "N3"
@@ -222,7 +221,7 @@
    "id": "NK-N3b",
    "command": "walletTransfer",
    "layer": "wallet",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "N3b"
@@ -231,7 +230,7 @@
    "id": "NK-N4",
    "command": "walletSignUserOp",
    "layer": "wallet",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "N4"
@@ -241,7 +240,7 @@
    "command": "passcodeRun",
    "mode": "enable",
    "layer": "passcode",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "口令依附于原生记录"
@@ -251,7 +250,7 @@
    "command": "passcodeRun",
    "mode": "change",
    "layer": "passcode",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "口令依附于原生记录"
@@ -261,7 +260,7 @@
    "command": "passcodeRun",
    "mode": "disable",
    "layer": "passcode",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "口令依附于原生记录"
@@ -271,7 +270,7 @@
    "command": "passcodeRun",
    "mode": "unlock",
    "layer": "passcode",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "signed": false,
    "note": "口令依附于原生记录"
@@ -448,7 +447,7 @@
    "command": "historyListConversations",
    "specName": null,
    "layer": "chat",
-   "expectCode": "no_key",
+   "expectCode": "unknown_command",
    "dataReturned": false,
    "events": [],
    "mailboxRequest": false,
@@ -655,13 +654,8 @@
   {
    "id": "NK-S2",
    "command": "passcodeStatus",
-   "expect": {
-    "set": false,
-    "locked": false,
-    "hasKey": false,
-    "walletState": "absent"
-   },
-   "note": "状态查询，允许（：键集合含 walletState，GX.2、GX.5）"
+   "expectCode": "unknown_command",
+   "note": "D91 cont.5: passcodeStatus bridge removed; unregistered → unknown_command before the gate"
   }
  ],
  "secretPayloadControls": [
@@ -713,8 +707,7 @@
     "walletTransferSwitched"
    ],
    "gateAnswer": [
-    "walletStatus",
-    "passcodeStatus"
+    "walletStatus"
    ]
   },
   "pwa": {
@@ -1394,9 +1387,9 @@
    "mode": null,
    "kind": null,
    "ios": "passcodeStatus",
-   "android": "gate",
+   "android": "unknown_command",
    "pwa": null,
-   "expect": "status {set:false,locked:false,hasKey:false}"
+   "expect": "unknown_command (D91 cont.5: passcode bridge removed)"
   },
   {
    "id": "AL-1",

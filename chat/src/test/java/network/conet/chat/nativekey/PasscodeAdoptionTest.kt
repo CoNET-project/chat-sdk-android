@@ -48,11 +48,11 @@ class PasscodeAdoptionTest {
         }
     }
 
+    /** D91 cont.5: passcodeStatus bridge removed; helper behaviour above still holds for StoreAccountView callers. */
     @Test
-    fun theModuleAnswersPasscodeStatusThroughTheGuard() {
-        val route = module.substringAfter("NoKeyGate.Route.PASSCODE_STATUS -> {").substringBefore("when (NoKeyGate.answerFor(type, commandGate))")
-        assertTrue("the guard function is the answer", route.contains("NoKeyGate.passcodeStatusWhileAdopting("))
-        assertTrue("the adoption flags are read", route.contains("isLegacyWalletAdoptionSettled()") && route.contains("isLegacyWalletAdoptionInFlight()"))
-        assertFalse("no direct hasKey:false answer on this route", route.contains("NoKeyGate.passcodeStatusFor(gate)"))
+    fun thePasscodeStatusBridgeRouteIsRemoved() {
+        assertFalse(module.contains("NoKeyGate.Route.PASSCODE_STATUS"))
+        assertFalse(module.contains("NoKeyGate.passcodeStatusWhileAdopting("))
+        assertFalse(network.conet.chat.BridgeCommandTable.isRegistered("passcodeStatus"))
     }
 }

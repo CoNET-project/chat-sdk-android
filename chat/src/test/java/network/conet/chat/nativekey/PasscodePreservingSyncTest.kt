@@ -110,7 +110,17 @@ class PasscodePreservingSyncTest {
     private fun sign(): JSONObject = ack(cmd("gossipSign", "kind" to "envelope", "message" to "synthetic signing text"))
     private fun signedBy(eoa: String): Boolean = sign().let { it.optBoolean("ok") && it.getJSONObject("result").getString("address").lowercase() == eoa }
     private fun walletStatus() = ack(cmd("walletStatus")).getJSONObject("result")
-    private fun passcodeStatus() = ack(cmd("passcodeStatus", "eoa" to eoaA)).getJSONObject("result")
+    /** D91 cont.5: passcodeStatus bridge removed; status is read from the store view helpers. */
+    private fun passcodeStatus(): JSONObject {
+        val current = MnemonicSetStore(sets()).current()
+        val ready = NativeSessionState.readyEoa()
+        StoreAccountView.passcodeStatus(StoreAccountView.of(current, ready), ready)?.let { return it }
+        return if (!NativeWallet.isLegacyWalletAdoptionSettled() || NativeWallet.isLegacyWalletAdoptionInFlight()) {
+            NoKeyGate.passcodeStatusUnknown().put("nativeLocked", true)
+        } else {
+            NoKeyGate.passcodeStatusNoKey().put("nativeLocked", true)
+        }
+    }
     private fun walletEoaAddress(): JSONObject = BeamioShellRecordImport.answerFromPage(context, BeamioShellRecordImport.ALLOWED_ORIGIN, true, cmd("walletEoaAddress"), 64)!!
     private fun preread(): JSONObject = ack(cmd("nativeMnemonicPreread", "trustedOrigin" to true, "seq" to seq++))
 

@@ -9,9 +9,10 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * T-155 and spec §25.26.4 against `spec/no-key-reject-vectors.v1.pub9.json` (r3sj, sha256 a6e32eaa…; accountCreateRegister joins the allowed list; NK-W6b pgpDecrypt removed, 25.52CK.1).
+ * T-155 and spec §25.26.4 against `spec/no-key-reject-vectors.v1.pub9.json` (D91 cont.5: passcodeStatus removed from allowedUnderNoKey;
+ * NK-W6b pgpDecrypt removed, 25.52CK.1).
  *
- * The routing decision is [NoKeyGate.route], which is what the module calls before any dispatch. The vectors list
+ * The routing decision is [NoKeyGate.route] after [BridgeCommandTable.isRegistered], matching the module. The vectors list
  * 25 wallet names and 29 chat names that must answer `no_key` (54 entries; pgpSign is not in the table, 25.52BP.1), and 3 retired X-21 names that must answer
  * `not_supported` (57 entries in all). Each entry is checked by its name only: the gate never reads a payload.
  */
@@ -22,19 +23,22 @@ class NoKeyRejectVectorsTest {
     private fun sha256Hex(b: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
-    /** The code the gate's route implies for a command the vectors send without a key. */
-    private fun codeFor(command: String): String = when (NoKeyGate.route(command)) {
-        NoKeyGate.Route.NO_KEY -> "no_key"
-        NoKeyGate.Route.NOT_SUPPORTED -> "not_supported"
-        NoKeyGate.Route.UNKNOWN_NAME -> "unknown_command"
-        else -> "not-a-rejection"
+    /** The code the module answers for a command without a key (table check first, then the gate). */
+    private fun codeFor(command: String): String {
+        if (command in NoKeyGate.RETIRED) return "not_supported"
+        if (!network.conet.chat.BridgeCommandTable.isRegistered(command)) return "unknown_command"
+        return when (NoKeyGate.route(command)) {
+            NoKeyGate.Route.NO_KEY -> "no_key"
+            NoKeyGate.Route.NOT_SUPPORTED -> "not_supported"
+            NoKeyGate.Route.UNKNOWN_NAME -> "unknown_command"
+            else -> "not-a-rejection"
+        }
     }
 
     @Test
     fun vectorFileIsTheCanonicalOne() {
-        // r3x (spec §25.46.10, AL-7): nativeAccountCreateOpen joins the allowed list. The r3h file (b3bda74a…8a597) is withdrawn.
-        // r2.5.1 re-pin (nine names with nativeMnemonicPreread); r3sj re-pin (0.2.32): the pub9 file adds accountCreateRegister (ten names). The earlier file (bff98eba…) is withdrawn.
-        assertEquals("a6e32eaaf4526985", sha256Hex(bytes).substring(0, 16))
+        // D91 cont.5: passcodeStatus removed; unregistered names (incl. passcodeRun / walletSign*) → unknown_command.
+        assertEquals("304c0e57b1223962", sha256Hex(bytes).substring(0, 16))
     }
 
     @Test
@@ -72,7 +76,8 @@ class NoKeyRejectVectorsTest {
             }
         }
         assertEquals(54, n)
-        assertEquals(10, unknown)
+        // W2–W4 + W5a–g (10) + N1–N4/N3b (5) + PC1–4 passcodeRun (4) + K16 historyListConversations (1) = 20
+        assertEquals(20, unknown)
     }
 
     @Test
@@ -107,7 +112,8 @@ class NoKeyRejectVectorsTest {
             assertTrue(kind.isNotEmpty())
         }
         for (mode in listOf("enable", "change", "disable", "unlock")) {
-            assertEquals("passcodeRun mode=$mode", "no_key", codeFor("passcodeRun"))
+            // D91 cont.5: passcodeRun is not a bridge name; unregistered → unknown_command.
+            assertEquals("passcodeRun mode=$mode", "unknown_command", codeFor("passcodeRun"))
         }
     }
 
@@ -131,13 +137,12 @@ class NoKeyRejectVectorsTest {
         assertEquals("no_key", status.getString("status"))
         assertFalse(status.has("accountKey"))
 
+        // D91 cont.5: passcodeStatus is no longer a status query; NK-S2 expects unknown_command.
         val passcode = v.getJSONArray("specialStatus").getJSONObject(1)
         assertEquals("passcodeStatus", passcode.getString("command"))
-        assertEquals(NoKeyGate.Route.PASSCODE_STATUS, NoKeyGate.route("passcodeStatus"))
-        val ps = NoKeyGate.passcodeStatusNoKey()
-        assertEquals(false, ps.getBoolean("set"))
-        assertEquals(false, ps.getBoolean("locked"))
-        assertEquals(false, ps.getBoolean("hasKey"))
+        assertEquals("unknown_command", passcode.getString("expectCode"))
+        assertFalse(network.conet.chat.BridgeCommandTable.isRegistered("passcodeStatus"))
+        assertEquals("unknown_command", codeFor("passcodeStatus"))
     }
 
     @Test
@@ -156,23 +161,21 @@ class NoKeyRejectVectorsTest {
     fun pwaWalletSyncIsNotOnTheNoKeyListAndHasItsOwnRoute() {
         val list = v.getJSONArray("allowedUnderNoKey")
         val manifest = (0 until list.length()).map { list.getString(it) }.toSet()
-        assertEquals("the no-key list has ten names", 10, manifest.size)
+        assertEquals("the no-key list has nine names", 9, manifest.size)
         assertFalse("pwaWalletSync is not on the no-key list", "pwaWalletSync" in manifest)
         assertFalse("pwaWalletSync is not a pass-through name", NoKeyGate.route("pwaWalletSync") == NoKeyGate.Route.PASS)
         assertEquals(NoKeyGate.Route.LIFECYCLE, NoKeyGate.route("pwaWalletSync"))
-        // AL-03 counts the ten names of the list; each one is allowed (PASS, or a status answer), none is refused as no_key.
-        assertEquals(10, manifest.count { NoKeyGate.route(it) != NoKeyGate.Route.NO_KEY })
+        // AL-03: each allowed name is PASS or a status answer, none is refused as no_key.
+        assertEquals(9, manifest.count { NoKeyGate.route(it) != NoKeyGate.Route.NO_KEY })
     }
 
     @Test
     fun theAllowedListIsTheManifestList() {
-        // allowedUnderNoKey (r3x, r3sj): the lifecycle names, the page-open names, accountCreateRegister and the two status queries.
+        // D91 cont.5: passcodeStatus removed; nine allowed names remain (lifecycle, page-open, accountCreateRegister, walletStatus).
         val list = v.getJSONArray("allowedUnderNoKey")
-        // r2.4.6 46(4) applied to the manifest of r3x: nativeImportOpen is removed, nativeMnemonicPreread is added. The vector file still
-        // lists the old set until the interface owner re-pins it; the expected set below is the r2.4.6 set.
         val names = (0 until list.length()).map { list.getString(it) }.toSet()
         assertEquals(
-            setOf("accountCreateRegister", "destroy", "hello", "nativeAccountCreateOpen", "nativeMnemonicPreread", "nativeRecoveryOpen", "passcodeStatus", "pause", "resume", "walletStatus"),
+            setOf("accountCreateRegister", "destroy", "hello", "nativeAccountCreateOpen", "nativeMnemonicPreread", "nativeRecoveryOpen", "pause", "resume", "walletStatus"),
             names,
         )
         val pass = names.filter { NoKeyGate.route(it) == NoKeyGate.Route.PASS }.toSet()
@@ -193,8 +196,9 @@ class NoKeyRejectVectorsTest {
 
     @Test
     fun namesOutsideTheManifestAreDeniedByDefault() {
+        // D91 cont.5: table check before the gate → unknown_command (not no_key).
         for (name in listOf("historyListConversations", "historyNewThing", "somethingUnknown", "identity.provision")) {
-            assertEquals(name, "no_key", codeFor(name))
+            assertEquals(name, "unknown_command", codeFor(name))
         }
     }
 }

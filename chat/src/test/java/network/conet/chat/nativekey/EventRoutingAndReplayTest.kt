@@ -207,10 +207,9 @@ class EventRoutingAndReplayTest {
     fun theReplyOnlySetCoversTheShellsPageSyncCommands() {
         val names = Regex("""REPLY_ONLY_COMMANDS: Set<String> = setOf\(([^)]*)\)""").find(module)!!.groupValues[1]
             .split(",").map { it.trim().trim('"') }.filter { it.isNotEmpty() }.toSet()
-        // the shell's PageSyncRoute.COMMANDS: pwaWalletSync, nativeMnemonicPreread, pwaEmptySignal and the six passcode commands
+        // D91 cont.5: passcode bridge commands removed from REPLY_ONLY; shell page-sync names that remain.
         val shell = setOf(
-            "pwaWalletSync", "nativeMnemonicPreread", "pwaEmptySignal",
-            "passcodeProvision", "passcodeUnlock", "passcodeChange", "passcodeDisable", "nativeRepairProvide", "passcodeStatus",
+            "pwaWalletSync", "nativeMnemonicPreread", "pwaEmptySignal", "nativeRepairProvide",
         )
         assertTrue("missing: ${shell - names}", names.containsAll(shell))
         assertTrue(names.containsAll(setOf("shellRecordRead", "shellRecordWrite")))
@@ -349,7 +348,8 @@ class EventRoutingAndReplayTest {
 
     @Test
     fun everyReplyOnlyCommandThatThrowsAnswersNotReadyOnItsOwnEmitAndTheChatEmitGetsNothing() {
-        assertEquals("the thirteen page sync commands", 13, replyOnlyNames.size)
+        // D91 cont.5: six passcode reply-only names removed; eight remain.
+        assertEquals("the eight page sync commands", 8, replyOnlyNames.size)
         for ((i, name) in replyOnlyNames.withIndex()) {
             val r = EventRouter()
             val chat = Sink(); val own = Sink()

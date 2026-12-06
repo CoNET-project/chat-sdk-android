@@ -88,7 +88,17 @@ class StoreStatusCommandsTest {
     }
 
     private fun walletStatus() = ack(cmd("walletStatus")).also { assertTrue(it.toString(), it.optBoolean("ok")) }.getJSONObject("result")
-    private fun passcodeStatus() = ack(cmd("passcodeStatus", "eoa" to eoaA)).also { assertTrue(it.toString(), it.optBoolean("ok")) }.getJSONObject("result")
+    /** D91 cont.5: passcodeStatus bridge removed; status is read from the store view helpers. */
+    private fun passcodeStatus(): JSONObject {
+        val current = MnemonicSetStore(File(dir, MnemonicSetStore.DIRECTORY)).current()
+        val ready = NativeSessionState.readyEoa()
+        StoreAccountView.passcodeStatus(StoreAccountView.of(current, ready), ready)?.let { return it }
+        return if (!NativeWallet.isLegacyWalletAdoptionSettled() || NativeWallet.isLegacyWalletAdoptionInFlight()) {
+            NoKeyGate.passcodeStatusUnknown().put("nativeLocked", true)
+        } else {
+            NoKeyGate.passcodeStatusNoKey().put("nativeLocked", true)
+        }
+    }
     private fun walletEoaAddress(): JSONObject = BeamioShellRecordImport.answerFromPage(
         context, BeamioShellRecordImport.ALLOWED_ORIGIN, true, cmd("walletEoaAddress"), 64,
     )!!

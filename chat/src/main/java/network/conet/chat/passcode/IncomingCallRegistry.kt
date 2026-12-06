@@ -39,7 +39,7 @@ internal class IncomingCallRegistry(
     /** Registers [callId] for [eoa] and captures the generation of that account. Returns false when either value is malformed. */
     @Synchronized
     fun incomingCallBind(callId: String, eoa: String): Boolean {
-        if (!PasscodeUnlockEntry.isCallId(callId) || !PasscodeUnlockEntry.isEoa(eoa)) return false
+        if (!CallIdFormat.isCallId(callId) || !CallIdFormat.isEoa(eoa)) return false
         val account = eoa.lowercase()
         current = Entry(callId, account, generation.current(account))
         return true

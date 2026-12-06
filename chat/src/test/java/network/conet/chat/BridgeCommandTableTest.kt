@@ -55,9 +55,12 @@ class BridgeCommandTableTest {
     @Test
     fun theGateStatusNamesAreRoutedByTheGate() {
         assertEquals(NoKeyGate.Route.WALLET_STATUS, NoKeyGate.route("walletStatus"))
-        assertEquals(NoKeyGate.Route.PASSCODE_STATUS, NoKeyGate.route("passcodeStatus"))
         assertTrue(BridgeCommandTable.isRegistered("walletStatus"))
-        assertTrue(BridgeCommandTable.isRegistered("passcodeStatus"))
+        // D91 cont.5: passcodeStatus and the other passcode bridge commands are unknown_command.
+        for (name in listOf("passcodeStatus", "passcodeProvision", "passcodeUnlock", "passcodeChange", "passcodeDisable")) {
+            assertFalse(name, BridgeCommandTable.isRegistered(name))
+            assertEquals(NoKeyGate.Route.NO_KEY, NoKeyGate.route(name))
+        }
     }
 
     @Test
@@ -141,7 +144,8 @@ class BridgeCommandTableTest {
         // 25.52Y.95 第 1 条: accountCleanupOld (T1 13, total 68) is the 56th registered name (Y.100 第 5 项).
         // r2.3 41(1): nativeImportOpen was removed from the bridge; r2.4.2 42 adds pwaWalletSync, nativeMnemonicPreread (r2.4.3). 57 names.
         // 58 registered names before the two new commands; 60 with nativeIdentityCheck and uiLockState (both in table-T v3).
-        assertEquals(64, exact.size)
+        // D91 cont.5: removed passcodeProvision/Unlock/Status/Change/Disable from the registered set (−3 from prior 64 when Status left GATE_STATUS and two were already off DISPATCH in intermediate trees; pin current exact count).
+        assertEquals(61, exact.size)
         // r2.5.1: table-T is re-pinned (69 names, pwaWalletSync and nativeMnemonicPreread included); no exception.
         val v4BridgeNames = setOf("voiceEphemeralPrepare", "voiceEphemeralForget")
         val outside = (exact + BridgeCommandTable.CHAT_CHANNEL_SHELL_RECORD).filter { it !in t && it !in v4BridgeNames }

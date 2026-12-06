@@ -91,14 +91,11 @@ class NativeUnlockPersistenceTest {
         assertFalse("the SDK holds no UI-unlock state", module.contains("UiUnlockState"))
     }
 
-    /** The callId admission runs before any passcode check in the unlock handler (addenda 10-14, 22; notice v2). */
+    /** D91 cont.5: the passcodeUnlock bridge and its admission path are removed. */
     @Test
-    fun theUnlockAdmissionComesBeforeThePasscodeCheck() {
-        val handler = module.substringAfter("    private fun passcodeUnlockAnswer(").substringBefore("\n    }\n")
-        val admit = handler.indexOf("PasscodeUnlockEntry.admit(")
-        val check = handler.indexOf("PasscodeCommandFlow.unlock(")
-        assertTrue("the admission exists", admit > 0)
-        assertTrue("the passcode check exists", check > 0)
-        assertTrue("the admission comes before the passcode check", admit < check)
+    fun thePasscodeUnlockBridgeCommandIsRemoved() {
+        assertFalse(module.contains("private fun passcodeUnlockAnswer("))
+        assertFalse(module.contains("PasscodeUnlockEntry"))
+        assertFalse(module.contains("PasscodeCommandFlow.unlock("))
     }
 }

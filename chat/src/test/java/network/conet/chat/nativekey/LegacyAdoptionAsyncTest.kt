@@ -65,7 +65,7 @@ class LegacyAdoptionAsyncTest {
     fun walletStatusAnswersNotReadyWhileTheAdoptionIsUnsettledOrInFlight() {
         // The walletStatus route answers before the generic NO_KEY branch, so the adoption check must sit inside the route itself:
         // G0 during adoption -> status not_ready (reason unreadable) with a snapshot refresh; no no_key; the check comes before walletStatusFor.
-        val route = body(module, "NoKeyGate.Route.WALLET_STATUS -> {", "NoKeyGate.Route.PASSCODE_STATUS -> {")
+        val route = body(module, "NoKeyGate.Route.WALLET_STATUS -> {", "var storeView: StoreAccountView.View")
         val check = route.indexOf("statusGate == NoKeyGate.Gate.G0")
         val unsettled = route.indexOf("!NativeWallet.isLegacyWalletAdoptionSettled()")
         val inFlight = route.indexOf("NativeWallet.isLegacyWalletAdoptionInFlight()")
@@ -106,7 +106,7 @@ class LegacyAdoptionAsyncTest {
     @Test
     fun walletStatusAnswersNoKeyOnlyAfterTheAdoptionIsSettled() {
         // The settled path keeps the answer of the spec: G0 with a settled adoption is walletStatusFor(G0) = no_key.
-        val route = body(module, "NoKeyGate.Route.WALLET_STATUS -> {", "NoKeyGate.Route.PASSCODE_STATUS -> {")
+        val route = body(module, "NoKeyGate.Route.WALLET_STATUS -> {", "var storeView: StoreAccountView.View")
         val guard = route.substringBefore("val vaultForReason")
         assertTrue("the adoption guard is the only branch that changes the G0 answer", guard.contains("statusGate == NoKeyGate.Gate.G0"))
         assertTrue("the G0 status of the spec is still walletStatusFor", route.contains("NoKeyGate.walletStatusFor(statusGate, state"))

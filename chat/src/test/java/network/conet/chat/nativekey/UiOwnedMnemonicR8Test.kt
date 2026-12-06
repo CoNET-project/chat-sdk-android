@@ -5,12 +5,8 @@ import android.content.ContextWrapper
 import java.io.File
 import network.conet.chat.BeamioConetChatModule
 import network.conet.chat.MainPoster
-import network.conet.chat.passcode.PasscodeCodes
-import network.conet.chat.passcode.PasscodeCommandFlow
-import network.conet.chat.passcode.PasscodeRecordStore
 import org.json.JSONObject
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -310,38 +306,19 @@ class UiOwnedMnemonicR8Test {
         }
     }
 
-    // ---- passcodeChange / passcodeDisable and passcodeProvision (verified in r8) ----
+    // ---- D91 cont.5: six passcode bridge commands answer unknown_command ----
 
     /**
-     * CHARACTERIZATION (verified): passcodeChange and passcodeDisable are named in the module's command list but are not in
-     * BridgeCommandTable.DISPATCH and have no branch in the module dispatch; they answer unknown_command and write nothing.
+     * D91 cont.5: passcodeProvision/Unlock/Status/Change/Disable are not registered; they answer unknown_command and write nothing.
      */
     @Test
-    fun passcodeChangeAndDisableAnswerUnknownCommandAndWriteNothing() {
-        for (name in listOf("passcodeChange", "passcodeDisable")) {
+    fun sixPasscodeBridgeCommandsAnswerUnknownCommandAndWriteNothing() {
+        for (name in listOf("passcodeProvision", "passcodeUnlock", "passcodeStatus", "passcodeChange", "passcodeDisable")) {
             val r = ack(cmd(name, "eoa" to eoaA, "passcode" to passcode))
             assertFalse(r.toString(), r.optBoolean("ok"))
             assertEquals(name, "unknown_command", r.optString("error"))
         }
         assertTrue("nothing is written", names().isEmpty())
-    }
-
-    /**
-     * CHARACTERIZATION (verified): a second passcodeProvision for an account that already has a record answers already_set and leaves the
-     * record bytes unchanged. Passes on the base (PasscodeDecisions refuses when hasOwnRecord).
-     */
-    @Test
-    fun passcodeProvisionNeverOverwritesAnExistingAccountRecord() {
-        val files = NativeTestFiles()
-        val store = PasscodeRecordStore(files)
-        val first = PasscodeCommandFlow.provision(phraseA, "51738642", eoaA, store, pointerEoa = null, files = files)
-        assertTrue(first.toString(), first is PasscodeCommandFlow.Provision.Set)
-        val before = store.read(eoaA) as PasscodeRecordStore.Read.Record
-        val second = PasscodeCommandFlow.provision(phraseA, "73916254", eoaA, store, pointerEoa = null, files = files)
-        assertEquals(PasscodeCodes.ALREADY_SET, (second as PasscodeCommandFlow.Provision.Fail).code)
-        val after = store.read(eoaA) as PasscodeRecordStore.Read.Record
-        assertArrayEquals("the salt is unchanged", before.salt, after.salt)
-        assertArrayEquals("the record is unchanged", before.blob, after.blob)
     }
 
     // ---- decision 3 for the empty signal: its stale check stays (it discards private material; see the r8 report) ----
