@@ -28,13 +28,7 @@ android {
         )
         // The first identity (generation, registration, recovery, rotation and its status events) is on in every build since 0.2.34
         // (FIRST_IDENTITY in FirstIdentityCoordinator.kt). There is no build property and no switch for it.
-        // accountCreateRegister is available in every build (0.2.32). Only -PchatAccountCreateRegister=false builds a candidate that answers it
-        // not_available.
-        buildConfigField(
-            "boolean",
-            "ACCOUNT_CREATE_REGISTER",
-            (project.findProperty("chatAccountCreateRegister")?.toString() != "false").toString(),
-        )
+        // accountCreateRegister is available in every build (0.2.32). It has no build switch (strip-qa B3a, 2026-12-06).
         // identity.native-keys.v1 is declared by every build (2026-11-16). It has no BuildConfig switch: the former
         // QA-only property chatNativeKeysQa no longer changes hello.
         // The artifact version as a build constant (spec 25.52Y.45): the SDK reports it as hello.sdkVersion; a test compares them.

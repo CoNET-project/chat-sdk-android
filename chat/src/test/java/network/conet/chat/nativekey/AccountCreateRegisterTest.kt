@@ -254,27 +254,25 @@ class AccountCreateRegisterTest {
     // ---- availability and wiring -------------------------------------------------------------------------------------------------------------
 
     @Test
-    fun theCommandIsRegisteredAndEnabledInEveryBuildWithItsOwnSwitch() {
+    fun theCommandIsRegisteredAndEnabledInEveryBuildWithoutASwitch() {
         assertTrue(network.conet.chat.BridgeCommandTable.isRegistered("accountCreateRegister"))
         assertFalse("not in the pinned table-T dispatch set", network.conet.chat.BridgeCommandTable.DISPATCH.contains("accountCreateRegister"))
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText()
         val handler = module.substringAfter("private fun accountCreateRegisterCommand(").substringBefore("/** The read-only chain check")
-        // Its gate is its own switch, ahead of any work, and it no longer reads the first-identity QA flag.
-        assertTrue(handler.indexOf("if (!BuildConfig.ACCOUNT_CREATE_REGISTER) return fail(\"not_available\")") in 0 until handler.indexOf("io.execute"))
+        // It has no build switch, and it no longer reads the first-identity QA flag.
+        assertFalse("the command has no build switch", handler.contains("BuildConfig.ACCOUNT_CREATE_REGISTER"))
         assertFalse("the command does not depend on the first-identity QA flag", handler.contains("IDENTITY_STATE_EVENTS_QA"))
-        // A production build: this command is on, and the first-identity features are on too (0.2.34: no switch, FIRST_IDENTITY).
-        assertEquals("a production build enables the command", true, network.conet.chat.BuildConfig.ACCOUNT_CREATE_REGISTER)
+        // A production build: the first-identity features are on too (0.2.34: no switch, FIRST_IDENTITY). The command is registered above.
         assertEquals("a production build has the first identity on", true, FIRST_IDENTITY)
         assertTrue(handler.contains("password.fill(0)"))
         assertFalse("the native layer never POSTs addUser", handler.contains("addUser") || handler.contains("HttpURLConnection") || handler.contains("httpPost"))
     }
 
     @Test
-    fun theSwitchDefaultsOnAndOnlyTheValueFalseTurnsItOff() {
+    fun theCommandHasNoBuildSwitch() {
         val gradle = File("build.gradle.kts").readText()
-        val block = gradle.substringAfter("\"ACCOUNT_CREATE_REGISTER\",").substringBefore("),")
-        assertTrue(block.contains("project.findProperty(\"chatAccountCreateRegister\")?.toString() != \"false\""))
-        assertFalse("the QA property is not the switch", block.contains("chatIdentityStateEventsQa"))
+        assertFalse("no build property controls the command", gradle.contains("ACCOUNT_CREATE_REGISTER") || gradle.contains("chatAccountCreateRegister"))
+        assertFalse("the QA property is not the switch", gradle.contains("chatIdentityStateEventsQa"))
     }
 }
 

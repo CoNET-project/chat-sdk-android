@@ -103,9 +103,9 @@ class FirstIdentityGateTest {
         // Nothing else constructs the coordinator.
         val users = File("src/main/java/network/conet/chat").walkTopDown().filter { it.extension == "kt" && it.readText().contains("FirstIdentityCoordinator(") }.map { it.name }.toSet()
         assertEquals(setOf("FirstIdentityCoordinator.kt", "KpgpUpgrade.kt"), users)
-        // The account-create command keeps its own switch and does not read the first-identity flag.
+        // The account-create command has no build switch and does not read the first-identity flag.
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText()
-        assertTrue(module.contains("if (!BuildConfig.ACCOUNT_CREATE_REGISTER) return fail(\"not_available\")"))
+        assertFalse(module.contains("BuildConfig.ACCOUNT_CREATE_REGISTER"))
         assertFalse(module.contains("IDENTITY_STATE_EVENTS_QA"))
         val gradle = File("build.gradle.kts").readText()
         assertFalse(gradle.contains("IDENTITY_STATE_EVENTS_QA"))

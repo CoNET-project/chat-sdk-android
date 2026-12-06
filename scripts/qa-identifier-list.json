@@ -1,6 +1,6 @@
 {
   "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-05-p2b8",
+  "list_version": "sdk-android-qa-list/2026-12-05-p2b9",
   "owner_task": "strip-qa-sdk-android-20261205",
   "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
   "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
@@ -45,8 +45,8 @@
     "VaultDiagnostic": "QA source set class name (src/qa).",
     "receiptSendHook": "Removed in B5 (strip-qa, 2026-12-06): QA/JVM test seam of the receipt send, deleted from main; the QA copy stays on qa/sdk-android-hooks-20261205. Kept listed so a reintroduction is caught.",
     "commandRejectedCount": "Removed in B5 (strip-qa, 2026-12-06): in-process counter read by tests, deleted from main. Kept listed so a reintroduction is caught.",
-    "ACCOUNT_CREATE_REGISTER": "BuildConfig field; a candidate built with -PchatAccountCreateRegister=false answers accountCreateRegister not_available. Ruling pending: it changes a command's answer, so it goes to Peter.",
-    "chatAccountCreateRegister": "Gradle property of the switch above.",
+    "ACCOUNT_CREATE_REGISTER": "Removed in B3a (strip-qa, 2026-12-06): the build switch is gone and the command is available in every build (the formal value was true). The command stays. Kept listed so a reintroduction is caught.",
+    "chatAccountCreateRegister": "Removed in B3a with the switch above. Kept listed so a reintroduction is caught.",
     "buildTypes": "Gradle build variant block. The formal chain keeps one build (release publication). Any buildTypes/flavor block in the formal build chain is a blocking hit under 全局编程守则 去QA第4条 (2026-12-05)."
   },
   "formal_source_prefixes": [
@@ -102,9 +102,7 @@
   "build_manifest": {
     "chat/build.gradle.kts": [
       "\"WALLET_CREDENTIAL_QA\",",
-      "(project.findProperty(\"chatWalletCredentialQa\")?.toString() == \"true\").toString(),",
-      "\"ACCOUNT_CREATE_REGISTER\",",
-      "(project.findProperty(\"chatAccountCreateRegister\")?.toString() != \"false\").toString(),"
+      "(project.findProperty(\"chatWalletCredentialQa\")?.toString() == \"true\").toString(),"
     ],
     "scripts/publish-maven.sh": []
   },
@@ -128,8 +126,7 @@
   "vendor_pins_note": "Pinned third-party minified bundles. Their token hits are reported as vendor_known and not blocking, only while the file sha256 and the expected hit count both match. Otherwise the file is scanned like any formal source.",
   "formal_buildconfig_expect": {
     "VERSION_NAME": "0.2.35",
-    "WALLET_CREDENTIAL_QA": "false",
-    "ACCOUNT_CREATE_REGISTER": "true"
+    "WALLET_CREDENTIAL_QA": "false"
   },
   "formal_buildconfig_note": "Generated BuildConfig.java of a formal build (no -P properties): the QA switch fields must hold their formal values and VERSION_NAME must carry no QA suffix. Checked with --buildconfig after generateDebugBuildConfig, before packaging.",
   "build_manifest_target": "Target after the phase-2 move-out: every build_manifest list is EMPTY. The current entries are the transitional known QA lines of ee6f929; each one must be removed from main, not re-listed."
