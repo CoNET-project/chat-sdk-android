@@ -51,7 +51,7 @@ class ChatDaemonConformanceTest {
             if (cap == BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) continue
             assertTrue("$cap is not a spec capability", cap in all)
         }
-        // spec 25.52Y.45: hello.sdkVersion is this build's artifact version, not a vector literal. A suffixed QA artifact (-PchatArtifactSuffix)
+        // spec 25.52Y.45: hello.sdkVersion is this build's artifact version, not a vector literal. A suffixed artifact (the QA suffix property was removed in strip-qa B2)
         // has VERSION_NAME with the suffix while SDK_VERSION stays the formal 0.2.24 (known): the equality is asserted for the
         // formal version only. The diagnostic artifact is identified by its AAR sha256 and the logcat line, not by hello.sdkVersion.
         if (!BuildConfig.VERSION_NAME.contains("-")) {

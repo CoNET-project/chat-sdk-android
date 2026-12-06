@@ -20,10 +20,9 @@ import java.io.File
  * T-50 (source guard): no handler may read a forbidden key name from a bridge payload. The forbidden names are the union of the credential and
  * key fields of 25.41.3, `privateKeyArmor` and `encrypKeyArmored` (25.37.4 r3al), and `forbiddenKeysCaseInsensitive` in
  * identity-native-keys-vectors.v1.json (12 names). The scan finds a quoted literal of any of them, in any letter case, anywhere on a line of
- * chat/src/main/java, and of chat/src/qa/java in a QA build. Every occurrence is listed with its reason, and counted: a new occurrence of an
+ * chat/src/main/java. Every occurrence is listed with its reason, and counted: a new occurrence of an
  * already-listed line fails the test. Two groups are listed:
- *  - `allowed`: reads or checks that do not take a value from a bridge payload (stored-record reads, refusal and removal lists, schema lists,
- *    the QA-only redaction).
+ *  - `allowed`: reads or checks that do not take a value from a bridge payload (stored-record reads, refusal and removal lists, schema lists).
  *  - `pendingRuling`: writes or checks of W-class values from a bridge payload, which the interface owner has not placed in T-50 (/).
  *    These are listed so that new ones fail, but they are NOT counted as T-50 passing.
  * Known limit: a name built by concatenation (for example `"priv" + "ateKeyArmor"`) is not matched by the literal scan.
@@ -127,8 +126,6 @@ class BridgeKeyAuditTest {
 
     @Test
     fun t50NoHandlerReadsAForbiddenKeyFromTheBridgeExceptAsListed() {
-        val qaBuild = System.getProperty("chatQaHooks") != null
-
         // Listed reads that take no value from a bridge payload. Each line is the trimmed source line; repeats are counted.
         val allowed: Map<String, List<String>> = mapOf(
             // chatRouteRegister (spec 25.28.3): the refusal list of the request fields the page may not send. Membership only;
@@ -325,18 +322,8 @@ class BridgeKeyAuditTest {
             ),
         )
 
-        // The QA-only redaction in the QA source set (chat/src/qa), listed in a QA build only. It removes the EOA key from the QA record copy.
-        val qaOnly: Map<String, List<String>> = mapOf(
-            "NativeQaHooks.kt" to listOf(
-                "if (profile.optString(\"keyID\", \"\").equals(account, ignoreCase = true)) profile.remove(\"privateKeyArmor\")",
-            ),
-        )
-
         val pattern = Regex("(?i)\"(" + forbiddenNames.joinToString("|") + ")\"")
-        val roots = listOfNotNull(
-            File("src/main/java"),
-            File("src/qa/java").takeIf { qaBuild && it.isDirectory },
-        )
+        val roots = listOf(File("src/main/java"))
         assertTrue("run from the chat module directory", File("src/main/java").isDirectory)
         val found = mutableListOf<String>()
         for (root in roots) {
@@ -346,7 +333,7 @@ class BridgeKeyAuditTest {
                 }
             }
         }
-        val listed = (allowed.asSequence() + pageRecordW.asSequence() + pendingRuling.asSequence() + (if (qaBuild) qaOnly.asSequence() else emptySequence()))
+        val listed = (allowed.asSequence() + pageRecordW.asSequence() + pendingRuling.asSequence())
             .flatMap { (file, lines) -> lines.map { "$file|$it" } }
             .toList()
         val foundCounts = found.groupingBy { it }.eachCount()
