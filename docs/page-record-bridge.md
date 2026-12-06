@@ -263,16 +263,6 @@ it is `too_large`, checked before the schema-specific answers.
   store) is open (§25.52AC.7). The DL vectors place `chats` at the root, while the whitelist places it under `profiles[*].chats`
   (§25.52Q.3); the DL-10 tests use the whitelist place.
 
-## QA hook: the state without the EOA key (§25.52AA.5, HK-01 to HK-03)
-
-- `NativeQaHooks.dropEoaKeyOfAccount` removes `privateKeyArmor` from the account's profile and keeps the rest of the record, its revision,
-  the pointer, the marker, L and K. A read then answers `needs_native_recovery` (AK-20).
-- It exists only in a QA build: `./gradlew :chat:assembleRelease -PchatQaHooks=true`. The sources are `src/qa/java` (hook) and
-  `src/qaTest/java` (behaviour test), added to the build only with the property. The production AAR has no such symbol.
-- It is reachable from no bridge: no page message, no `window.BeamioShellRecord`, no chat-module command. Only the native test target calls it.
-- Release gate: `scripts/check-qa-hook-absent.sh <aar>` exits 1 when `NativeQaHooks` or `dropEoaKey` is in the AAR. Run it on the production
-  AAR before release and keep its output with the release receipt. It exits 1 on the QA AAR, as it should.
-
 ## Tests
 
 `GateExceptionTest` runs GX-01 to GX-10b (r3bz). `NativeHistoryDeleteTest` runs DL-01 to DL-09 against the real store (JVM SQLite), and
@@ -280,7 +270,7 @@ it is `too_large`, checked before the schema-specific answers.
 a restart reach the original account, also when two copies exist.
 
 `ShellRecordAckVectorsTest` runs AK-01 to AK-28 (the ack group, §25.52T.8, §25.52U.9, §25.52W.7, §25.52AA.7). `ShellRecordTransportTest`
-runs TP and SA; `ShellRecordReplyTest` runs RP-01 to RP-08b; `ShellRecordBoundaryTest` runs OR-01 to OR-03; `QaHookPresenceTest` runs HK-01 to HK-03 (the QA configuration adds `NativeQaHooksTest`). `ShellRecordR439Test` covers the r3bq rules
+runs TP and SA; `ShellRecordReplyTest` runs RP-01 to RP-08b; `ShellRecordBoundaryTest` runs OR-01 to OR-03; `ShellRecordR439Test` covers the r3bq rules
 that the vectors do not fix (the first-write guard, the marker and pointer repair, the case-insensitive keyID).
 
 `./gradlew :chat:testDebugUnitTest --offline` runs the vectors (`ShellRecordVectorsTest`, `PgpMigrationVectorsTest`), the file-format tests
