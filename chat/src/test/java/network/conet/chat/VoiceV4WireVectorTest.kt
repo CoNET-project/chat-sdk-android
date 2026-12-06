@@ -1,6 +1,7 @@
 package network.conet.chat
 
 import network.conet.chat.nativekey.Eip191Signer
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +12,9 @@ class VoiceV4WireVectorTest {
     }
     private val canonical: JSONObject by lazy {
         JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/crypto/canonical.json")!!.readText())
+    }
+    private val sharedAdmission: JSONObject by lazy {
+        JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-admission-shared.json")!!.readText())
     }
     private val now = 1796256001000L
 
@@ -63,5 +67,35 @@ class VoiceV4WireVectorTest {
             VoiceV4Wire.acceptCanonical(offer, badAccept).toByteArray(Charsets.UTF_8)))
         assertEquals(badAccept.getString("from"), VoiceV4Wire.recover(VoiceV4Wire.acceptCanonical(offer, badAccept), badAccept.getString("sig")))
         assertNotNull(VoiceV4Wire.verifyAccept(offer, badAccept, offer.getString("from"), now))
+    }
+
+    @Test fun sharedOfferAdmissionVectorsMatchExpectedAcceptOrNamedReject() {
+        val cases: JSONArray = sharedAdmission.getJSONArray("cases")
+        val localEoa = sharedAdmission.getString("localEoa")
+        val nowMs = sharedAdmission.getLong("nowMs")
+        assertEquals(6, cases.length())
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val offer = JSONObject(case.getJSONObject("offer").toString())
+            val err = VoiceV4Wire.verifyOffer(offer, localEoa, nowMs)
+            when (case.getString("expect")) {
+                "accept" -> assertNull(case.getString("id"), err)
+                "reject" -> {
+                    assertNotNull(case.getString("id"), err)
+                    assertEquals(case.getString("id"), case.getString("failureCode"), err)
+                }
+                else -> fail("unknown expect in ${case.getString("id")}")
+            }
+        }
+    }
+
+    @Test fun codecLineBreakRejectsWithNamedCodecCode() {
+        val offer = JSONObject(fixture.getJSONObject("offer").toString())
+        offer.put("codec", "opus\n")
+        assertEquals("codec", VoiceV4Wire.verifyOffer(offer, offer.getString("to"), now))
+        offer.put("codec", "opus\r")
+        assertEquals("codec", VoiceV4Wire.verifyOffer(offer, offer.getString("to"), now))
+        offer.put("codec", "opus")
+        assertNull(VoiceV4Wire.verifyOffer(offer, offer.getString("to"), now))
     }
 }

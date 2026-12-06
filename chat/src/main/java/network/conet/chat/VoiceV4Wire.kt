@@ -166,7 +166,10 @@ object VoiceV4Wire {
         val to = string(offer, "to") ?: return "to"
         if (!sid.matches(callId) || !sid.matches(sessionId) || callId == sessionId || !eoa.matches(from) || !eoa.matches(to)) return "identity"
         if (to != localEoa || !eoa.matches(localEoa)) return "recipient"
-        if (string(offer, "codec").isNullOrEmpty()) return "codec"
+        val codec = string(offer, "codec")
+        // Reject empty codec and any codec that embeds a line break (\n or \r), matching iOS
+        // BeamioVoiceV4.verifyOffer (newline) and the shared three-SDK strictness (D78 / J228).
+        if (codec.isNullOrEmpty() || codec.contains('\n') || codec.contains('\r')) return "codec"
         val created = number(offer, "createdAt") ?: return "time"
         val expires = number(offer, "expiresAt") ?: return "time"
         if (number(offer, "timestamp") != created || created > nowMs + FUTURE_OFFER_MS || nowMs > expires || expires < created) return "time"
