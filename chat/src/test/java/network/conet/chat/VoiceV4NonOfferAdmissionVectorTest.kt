@@ -183,4 +183,19 @@ class VoiceV4NonOfferAdmissionVectorTest {
         for (i in 0 until 20) o = JSONObject().put("n", o)
         assertFalse(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(o.toString()))
     }
+
+    @Test
+    fun bomPrefixedJsonIsWalkedAtStringAndBase64LayersAndKnownSignalStillKept() {
+        // A leading byte-order mark (one or several, or mixed with whitespace) does not hide JSON from the walk.
+        val bom = "﻿"
+        val unknownJson = """{"type":"voice_probe_unknown_v1"}"""
+        val unknownB64 = java.util.Base64.getEncoder().encodeToString((bom + unknownJson).toByteArray(Charsets.UTF_8))
+        assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(JSONObject().put("text", unknownB64).toString()))
+        assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(JSONObject().put("text", bom + unknownJson).toString()))
+        assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(JSONObject().put("text", bom + bom + unknownJson).toString()))
+        assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(JSONObject().put("text", bom + " " + unknownJson).toString()))
+        // A BOM in front of a known call signal is kept: the allowed name still decides.
+        val knownOffer = """{"type":"voice_call_offer_v1","callId":"aa","sessionId":"bb"}"""
+        assertFalse(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(JSONObject().put("text", bom + knownOffer).toString()))
+    }
 }

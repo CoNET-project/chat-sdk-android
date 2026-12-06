@@ -7,8 +7,8 @@ import org.json.JSONObject
  * Inbound chat guard for unknown `voice*` wire types.
  *
  * The whole decrypted plaintext (the signed envelope string) is layer 0. The walk visits every nested layer:
- * JSON objects, arrays, JSON strings that parse to an object or an array, and standard base64 strings (strict form)
- * that decode to UTF-8 JSON. A `type` or `command` value that starts with `voice` (any case) and is neither in
+ * JSON objects, arrays, JSON strings that parse to an object or an array (a leading U+FEFF byte-order mark is
+ * skipped), and standard base64 strings (strict form) that decode to UTF-8 JSON. A `type` or `command` value that starts with `voice` (any case) and is neither in
  * [ALLOWED_CHAT_TYPES] nor [VOICE_MESSAGE_TYPE] refuses the whole line, at any layer.
  *
  * Depth is not a refusal reason. [HARD_CAP] only bounds the walk against stack overflow; a line whose walk reaches
@@ -38,6 +38,8 @@ object BeamioVoiceInboundGuard {
      * refuses the whole line. Below it, depth never refuses by itself.
      */
     const val HARD_CAP = 32
+    /** Byte-order mark U+FEFF. Kotlin's trim() does not remove it. */
+    private const val BOM = '﻿'
     private val BASE64 = Regex("^[A-Za-z0-9+/]+={0,2}$")
 
     fun isVoiceName(text: String): Boolean = text.lowercase().startsWith("voice")
@@ -93,7 +95,9 @@ object BeamioVoiceInboundGuard {
     }
 
     private fun parseJson(text: String): Any? {
-        val t = text.trim()
+        // Leading byte-order marks (any number, mixed with whitespace) are skipped before the first-character check, so
+        // BOM-prefixed JSON is walked like any other. This only adds walks, so it can only add refusals.
+        val t = text.trimStart { it == BOM || it.isWhitespace() }.trim()
         if (t.startsWith("{")) return runCatching { JSONObject(t) }.getOrNull()
         if (t.startsWith("[")) return runCatching { JSONArray(t) }.getOrNull()
         return null
