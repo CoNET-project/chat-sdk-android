@@ -1,5 +1,6 @@
 package network.conet.chat
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -8,17 +9,21 @@ import org.junit.Test
 import java.io.File
 import java.security.MessageDigest
 
+private const val CHECKSUM_CASE_ID = "positive_reject_preconnect_checksum_outer"
+private const val CHECKSUM_SOURCE_ID = "positive_reject_preconnect"
+
 /**
  * Freeze checker / optional regenerator for non-offer-admission-shared.json (D91 cont.3).
  *
- * Default: assert every case has `layer`, case count is 17 (15 admission + 2 J253 depth),
- * and SHA256SUMS matches on-disk bytes. Set `-Dvoice.v4.regen=true` to rewrite
- * layer annotations + SHA256SUMS from the existing payload (Kotlin-only path).
+ * Default: assert every case has `layer`, case count is 18 (16 admission + 2 depth discard),
+ * and SHA256SUMS matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file
+ * from its own payload: it derives the checksum-outer case, then rewrites layer annotations and SHA256SUMS.
  */
 class VoiceV4NonOfferAdmissionVectorGenTest {
     private val layers = mapOf(
         "positive_accept_in_window" to "sdk_inbound",
         "positive_reject_preconnect" to "sdk_inbound",
+        "positive_reject_preconnect_checksum_outer" to "sdk_inbound",
         "positive_ringing_preconnect" to "sdk_inbound",
         "positive_timeout_preconnect" to "sdk_inbound",
         "positive_end_preconnect" to "sdk_inbound",
@@ -46,7 +51,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             .readBytes()
         val shared = JSONObject(String(bytes, Charsets.UTF_8))
         val cases = shared.getJSONArray("cases")
-        assertEquals(17, cases.length())
+        assertEquals(18, cases.length())
         val ids = HashSet<String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
@@ -57,6 +62,11 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         assertTrue(ids.contains("reject_control_never_retained"))
         assertTrue(ids.contains("reject_unknown_voice_nested_depth_9"))
         assertTrue(ids.contains("accept_nested_text_within_depth_8"))
+        assertTrue(ids.contains(CHECKSUM_CASE_ID))
+        // Independent oracle: ethers 6.16.0 getAddress (cross-checked with eth_utils).
+        val checksumCase = (0 until cases.length()).map { cases.getJSONObject(it) }.first { it.getString("id") == CHECKSUM_CASE_ID }
+        assertEquals("0x1563915e194D8CfBA1943570603F7606A3115508", checksumCase.getString("outerFrom"))
+        assertEquals("accept", checksumCase.getString("expect"))
         val digest = sha256Hex(bytes)
         val sumsLine = javaClass.classLoader!!
             .getResource("voice-v4/SHA256SUMS")!!
@@ -103,6 +113,39 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         assertEquals(true, found)
     }
 
+    /**
+     * Derives the checksum-outer case from [CHECKSUM_SOURCE_ID]: the same frame and signatures, with
+     * `outerFrom` written in EIP-55 checksum form (what ethers `verifyMessage` returns). Idempotent.
+     */
+    private fun addChecksumOuterCase(cases: JSONArray) {
+        for (i in 0 until cases.length()) {
+            if (cases.getJSONObject(i).getString("id") == CHECKSUM_CASE_ID) return
+        }
+        val source = (0 until cases.length()).map { cases.getJSONObject(it) }
+            .first { it.getString("id") == CHECKSUM_SOURCE_ID }
+        val derived = JSONObject(source.toString())
+        derived.put("id", CHECKSUM_CASE_ID)
+        derived.put("outerFrom", eip55(source.getString("outerFrom")))
+        derived.put(
+            "note",
+            "Recovered signer in EIP-55 checksum form (as ethers verifyMessage returns); inner from stays lower-case. " +
+                "Derived from $CHECKSUM_SOURCE_ID by addChecksumOuterCase.",
+        )
+        cases.put(derived)
+    }
+
+    /** EIP-55 checksum form of a lower-case 0x address, using the SDK keccak256 (tests compare against ethers literals). */
+    private fun eip55(lowerEoa: String): String {
+        val hex = lowerEoa.removePrefix("0x").lowercase()
+        val hash = ConetChatCryptoUtil.toHex(ConetChatCryptoUtil.keccak256(hex.toByteArray(Charsets.US_ASCII)))
+        val sb = StringBuilder("0x")
+        for (i in hex.indices) {
+            val c = hex[i]
+            sb.append(if (c in 'a'..'f' && hash[i] in '8'..'f') c.uppercaseChar() else c)
+        }
+        return sb.toString()
+    }
+
     private fun regenerateLayerAnnotationsAndSha256Sums() {
         val resourceRel = "vectors/wire/non-offer-admission-shared.json"
         val root = findVoiceV4ResourcesRoot()
@@ -110,6 +153,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         assertTrue("missing $jsonFile", jsonFile.isFile)
         val shared = JSONObject(jsonFile.readText())
         val cases = shared.getJSONArray("cases")
+        addChecksumOuterCase(cases)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
