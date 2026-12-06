@@ -7,11 +7,11 @@ import java.io.File
 
 /**
  * Busy seam (r3eb CB.1, r3ed CD.1 condition 2): `PgpRestoreBridge.chainRpc` is an internal var whose default is the production HTTP
- * transport, and no production source (main or qa) assigns it. A source audit: it fails if a production source assigns the seam, or if the
+ * transport, and no production source assigns it. A source audit: it fails if a production source assigns the seam, or if the
  * declaration changes. Test sources may assign it: the busy test does, in the test target.
  */
 class ChainRpcSeamTest {
-    private val roots = listOf(File("src/main/java"), File("src/qa/java"))
+    private val roots = listOf(File("src/main/java"))
     private val assignment = Regex("""\bchainRpc\s*=(?!=)""")
 
     private fun productionFiles(): List<File> =

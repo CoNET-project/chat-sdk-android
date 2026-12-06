@@ -1,6 +1,6 @@
 {
   "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-05-p1r1",
+  "list_version": "sdk-android-qa-list/2026-12-05-p2b1",
   "owner_task": "strip-qa-sdk-android-20261205",
   "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
   "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
@@ -108,11 +108,7 @@
       "\"WALLET_CREDENTIAL_QA\",",
       "(project.findProperty(\"chatWalletCredentialQa\")?.toString() == \"true\").toString(),",
       "\"ACCOUNT_CREATE_REGISTER\",",
-      "(project.findProperty(\"chatAccountCreateRegister\")?.toString() != \"false\").toString(),",
-      "if (project.hasProperty(\"chatQaHooks\")) {",
-      "getByName(\"main\").kotlin.srcDir(\"src/qa/java\")",
-      "getByName(\"test\").kotlin.srcDir(\"src/qaTest/java\")",
-      "if (project.hasProperty(\"chatQaHooks\")) systemProperty(\"chatQaHooks\", \"true\")"
+      "(project.findProperty(\"chatAccountCreateRegister\")?.toString() != \"false\").toString(),"
     ],
     "scripts/publish-maven.sh": [
       "-PchatQaHooks*|-PchatArtifactSuffix*)",
