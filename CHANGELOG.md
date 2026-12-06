@@ -2,13 +2,15 @@
 
 ## 0.2.38
 
-- Discard inbound chat lines whose `type`/`command` is a `voice*` name outside the six call-signal types (aligned with iOS `BeamioVoiceMailboxGuard`). Keep `voice_message_v1`.
-- Shared product gate `VoiceV4InboundAdmission.admit` used by inbound handle path and three-SDK vectors (protocol 5A). Control frames require a retained preconnect callId/sessionId; never-retained ids are dropped. Accept inbound remains shape-only; host `verifyAccept` stays outside SDK inbound.
-- Retained-call registry in `VoiceV4CallStage` (cap 1000, expiry from offer `expiresAt`) filled on verified outbound/inbound offers.
-- Shared vectors `non-offer-admission-shared.json`: 5 positive / 10 negative cases with per-case `layer` (`sdk_inbound` | `host_accept`).
-- Hello remains 19 capabilities; no passcode capability.
-- D91 cont.5: remove bridge commands `passcodeProvision` / `passcodeUnlock` / `passcodeStatus` / `passcodeChange` / `passcodeDisable` and `UnlockForCall`. Unregistered names answer `unknown_command` before the no-key gate. Keep `pwaWalletSync`, IncomingCalls, PasscodeRecordStore cleanup, hello 19, and `voiceV4Mark*`.
-- J253: `BeamioVoiceInboundGuard` refuses at nested depth ≥ 8 (take-strict, aligned with iOS). Shared wire vectors add depth-9 unknown `voice*` reject (`max_depth`) and within-depth text accept.
+- Inbound chat lines are discarded whole when any nested layer has a `type` or `command` that starts with `voice` and is not one of the six call-signal types. `voice_message_v1` is allowed as a `type`. A discarded line is not stored, not acknowledged and raises no event.
+- Nesting depth is not a reason to discard a line. The walk is bounded at 32 layers; a line that reaches that layer is discarded.
+- A leading byte-order mark before JSON is skipped, so JSON behind it is read like any other.
+- Base64 layers are decoded only with the standard alphabet.
+- Inbound call signals (offer, accept, ringing, reject, timeout, end) pass one admission gate. The comparison of the signer with the inner sender is case-insensitive, so EIP-55 checksum addresses are accepted.
+- Control frames (ringing, reject, timeout, end) are accepted inbound, and sent outbound, only for a call the SDK holds as preconnect. An offer is held once it is verified inbound or validly sent outbound. At most 1000 calls are held, and each expires with its offer. After a call becomes active, control frames for it are dropped.
+- Removed the bridge commands `passcodeProvision`, `passcodeUnlock`, `passcodeStatus`, `passcodeChange` and `passcodeDisable`. A name that is not in the bridge table is answered with the error `unknown_command`. `pwaWalletSync` is kept.
+- The hello capability list is unchanged from 0.2.37. `sdkVersion` reports 0.2.38.
+- Shared non-offer admission vectors: `chat/src/test/resources/voice-v4/vectors/wire/non-offer-admission-shared.json`, 28 cases, ASCII only.
 
 ## 0.2.37
 
