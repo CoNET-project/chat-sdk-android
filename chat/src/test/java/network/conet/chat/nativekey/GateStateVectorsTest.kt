@@ -26,6 +26,23 @@ class GateStateVectorsTest {
     private val innerUnknown: Set<String> =
         v.getJSONObject("innerUnknown").getJSONArray("names").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
 
+    companion object {
+        /**
+         * 已知陈旧向量清单。键为用例 id，值为原因与待办编号。每条都是向量本身与现行规范不一致，不是 SDK 缺口，也不是回归。
+         * 断言规则：逐例运行后，失败集必须恰好等于本清单。清单外的失败即红（须修复，不得加入清单）；清单内的用例意外通过也即红（提示从清单移除）。
+         * 不得用 skip、exclude 或改名来绕过。
+         */
+        val KNOWN_STALE_VECTORS: Map<String, KnownStale> = mapOf(
+            "G1-AL-5" to KnownStale(
+                reason = "向量期望 nativeImportOpen=allowed；该命令已按 spec r2.3 §41 在 SDK（f4b10cb／chat 0.2.28）与 PWA（74c7e8f0）两端退役，" +
+                    "NativeOpenVectorsTest（r2.5.19 59(5)）与 BridgeCommandTableTest:142 已固定此事实。SDK 不恢复该命令；向量待下版修正。",
+                backlog = "下一版修正待办 A 组（补五百六十一）",
+            ),
+        )
+
+        data class KnownStale(val reason: String, val backlog: String)
+    }
+
     private fun sha256Hex(b: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
@@ -54,81 +71,102 @@ class GateStateVectorsTest {
 
     @Test
     fun everyCaseMatchesTheVector() {
-        // The repo copy in ../spec is the canonical 144-case file (sha256 b2434150…, the same bytes as the PWA fixture at 74c7e8f0). The per-case
-        // loop runs against the canonical file (GATE_STATE_VECTORS). Its known baseline gaps are the twelve B-class cases (see
-        // UnknownBridgeNamesTest and the shared notes), which do not pass and are not counted as passing.
-        org.junit.Assume.assumeTrue("set GATE_STATE_VECTORS to the canonical 144-case file", System.getenv("GATE_STATE_VECTORS") != null)
+        // 默认运行，读取仓库内副本 ../spec/gate-state-vectors.v2.json（sha 由 vectorFileIsTheCanonicalOne 钉死；GATE_STATE_VECTORS 仅作覆盖路径）。
+        // 逐例收集失败，不在首个失败处中止；全部跑完后与 KNOWN_STALE_VECTORS 精确比对。
         val recordEoa = v.getString("recordEoa")
+        val failures = LinkedHashMap<String, String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
-            val command = c.getString("command")
-            val expect = c.getJSONObject("expect")
-            if (expect.has("forbiddenCodes")) {
-                shellNotGatedCase(id, command, expect)
-                continue
-            }
-            // G0 has no record; G1 has the record and no session (sessionReady false).
-            val state: NativeWalletVault.State =
-                if (c.getString("state") == "G0") NativeWalletVault.State.NoKey else NativeWalletVault.State.Ready(recordEoa)
-            // The case's own state: G2 cases (an initialised session) are ready; G0 and G1 are not.
-            val gate = NoKeyGate.gateOf(state, sessionReady = c.getString("state") == "G2")
-            val payload = c.optJSONObject("payload") ?: JSONObject()
-            val payloadEoa = payload.optJSONObject("identity")?.optString("eoaAddress", "")?.ifEmpty { null }
-
-            when {
-                command == "walletStatus" -> assertEquals(
-                    id,
-                    expect.getString("status"),
-                    NoKeyGate.walletStatusFor(gate, state).getString("status"),
-                )
-                command == "passcodeStatus" -> assertEquals(
-                    id,
-                    expect.getBoolean("hasKey"),
-                    NoKeyGate.passcodeStatusFor(gate).getBoolean("hasKey"),
-                )
-                else -> {
-                    // 25.52CK.3 (r3ek): the inner layer answers unknown_command for these names, before the gate, in every state. A shell row's
-                    // expect is the outer layer's (no_key, not_ready), so for those rows only the inner answer is checked.
-                    // W2 to W4 and the W5 signMessage name are not bridge names (25.52DP.1, 25.52AR.3): unknown_command before the gate.
-                    val code = if (command == "clearIdentity" && gate != NoKeyGate.Gate.G2 && c.optBoolean("clearPending")) {
-                        // 25.26.4c 第 3a 項, G0 plan B (item 3): `ok` here is the gate's pass, not the final answer. With clear_pending set the gate does
-                        // not answer no_key / not_ready; the command goes on to the handler layer, which decides (G0 + Owned X answers clear_incomplete, see
-                        // G0PlanBVectorsTest). The check runs the production gate step for each marker the case can stand for.
-                        val g0 = c.getString("state") == "G0"
-                        val current: String? = if (g0) null else recordEoa
-                        val markers = if (g0) listOf(PendingOwner.NoAccount, PendingOwner.Owned(recordEoa)) else listOf(PendingOwner.Owned(recordEoa))
-                        if (markers.all { clearGateStep(g2 = false, g0 = g0, owner = it, currentEoa = current) != ClearGateStep.GATE }) "ok"
-                        else NoKeyGate.answerFor(command, gate)
-                    } else if (command in innerUnknown || NoKeyGate.route(command) == NoKeyGate.Route.UNKNOWN_NAME) {
-                        assertFalse("$id: $command is not a bridge name", BridgeCommandTable.isRegistered(command))
-                        BridgeCommandTable.UNKNOWN_COMMAND
-                    } else if (gate == NoKeyGate.Gate.G1 && command == "init") {
-                        // Y.32 第 4 项, Y.29: the EOA check runs first; in G1 only, the nodes rule (InitNodesGate) decides on the payload and
-                        // the Keychain roster (the case's keychainNodes). A refusal is the rule's code; otherwise the init succeeds.
-                        val eoaAnswer = NoKeyGate.initAnswer(recordEoa, payloadEoa)
-                        if (eoaAnswer != "ok") {
-                            eoaAnswer
-                        } else {
-                            InitNodesGate.errorOf(InitNodesGate.verdict(payload) { if (c.optBoolean("keychainNodes", false)) 1 else 0 }) ?: "ok"
-                        }
-                    } else if (gate == NoKeyGate.Gate.G2 && command == "init") {
-                        // §25.52GJ: G2 init is the EOA check alone; the nodes rule (Y.29, G1 only) does not apply.
-                        NoKeyGate.initAnswer(recordEoa, payloadEoa)
-                    } else {
-                        NoKeyGate.answerFor(command, gate)
-                    }
-                    // The vector's `ok` is the G1 init success; `allowed` is the allowed-list answer.
-                    val expected = expect.getString("code")
-                    if (c.optBoolean("shell") && command in innerUnknown) {
-                        assertEquals(id, BridgeCommandTable.UNKNOWN_COMMAND, code)
-                    } else {
-                        assertEquals(id, expected, if (code == "init") "ok" else code)
-                    }
-                    assertEquals(id, command == "init", expect.getBoolean("payloadRead"))
-                }
+            try {
+                checkCase(c, recordEoa)
+            } catch (e: Throwable) {
+                failures[id] = e.message ?: e.toString()
             }
         }
+        assertFailuresAreTheKnownStale(failures)
+    }
+
+    private fun checkCase(c: JSONObject, recordEoa: String) {
+        val id = c.getString("id")
+        val command = c.getString("command")
+        val expect = c.getJSONObject("expect")
+        if (expect.has("forbiddenCodes")) {
+            shellNotGatedCase(id, command, expect)
+            return
+        }
+        // G0 has no record; G1 has the record and no session (sessionReady false).
+        val state: NativeWalletVault.State =
+            if (c.getString("state") == "G0") NativeWalletVault.State.NoKey else NativeWalletVault.State.Ready(recordEoa)
+        // The case's own state: G2 cases (an initialised session) are ready; G0 and G1 are not.
+        val gate = NoKeyGate.gateOf(state, sessionReady = c.getString("state") == "G2")
+        val payload = c.optJSONObject("payload") ?: JSONObject()
+        val payloadEoa = payload.optJSONObject("identity")?.optString("eoaAddress", "")?.ifEmpty { null }
+
+        when {
+            command == "walletStatus" -> assertEquals(
+                id,
+                expect.getString("status"),
+                NoKeyGate.walletStatusFor(gate, state).getString("status"),
+            )
+            command == "passcodeStatus" -> assertEquals(
+                id,
+                expect.getBoolean("hasKey"),
+                NoKeyGate.passcodeStatusFor(gate).getBoolean("hasKey"),
+            )
+            else -> {
+                // 25.52CK.3 (r3ek): the inner layer answers unknown_command for these names, before the gate, in every state. A shell row's
+                // expect is the outer layer's (no_key, not_ready), so for those rows only the inner answer is checked.
+                // W2 to W4 and the W5 signMessage name are not bridge names (25.52DP.1, 25.52AR.3): unknown_command before the gate.
+                val code = if (command == "clearIdentity" && gate != NoKeyGate.Gate.G2 && c.optBoolean("clearPending")) {
+                    // 25.26.4c 第 3a 項, G0 plan B (item 3): `ok` here is the gate's pass, not the final answer. With clear_pending set the gate does
+                    // not answer no_key / not_ready; the command goes on to the handler layer, which decides (G0 + Owned X answers clear_incomplete, see
+                    // G0PlanBVectorsTest). The check runs the production gate step for each marker the case can stand for.
+                    val g0 = c.getString("state") == "G0"
+                    val current: String? = if (g0) null else recordEoa
+                    val markers = if (g0) listOf(PendingOwner.NoAccount, PendingOwner.Owned(recordEoa)) else listOf(PendingOwner.Owned(recordEoa))
+                    if (markers.all { clearGateStep(g2 = false, g0 = g0, owner = it, currentEoa = current) != ClearGateStep.GATE }) "ok"
+                    else NoKeyGate.answerFor(command, gate)
+                } else if (command in innerUnknown || NoKeyGate.route(command) == NoKeyGate.Route.UNKNOWN_NAME) {
+                    assertFalse("$id: $command is not a bridge name", BridgeCommandTable.isRegistered(command))
+                    BridgeCommandTable.UNKNOWN_COMMAND
+                } else if (gate == NoKeyGate.Gate.G1 && command == "init") {
+                    // Y.32 第 4 项, Y.29: the EOA check runs first; in G1 only, the nodes rule (InitNodesGate) decides on the payload and
+                    // the Keychain roster (the case's keychainNodes). A refusal is the rule's code; otherwise the init succeeds.
+                    val eoaAnswer = NoKeyGate.initAnswer(recordEoa, payloadEoa)
+                    if (eoaAnswer != "ok") {
+                        eoaAnswer
+                    } else {
+                        InitNodesGate.errorOf(InitNodesGate.verdict(payload) { if (c.optBoolean("keychainNodes", false)) 1 else 0 }) ?: "ok"
+                    }
+                } else if (gate == NoKeyGate.Gate.G2 && command == "init") {
+                    // §25.52GJ: G2 init is the EOA check alone; the nodes rule (Y.29, G1 only) does not apply.
+                    NoKeyGate.initAnswer(recordEoa, payloadEoa)
+                } else {
+                    NoKeyGate.answerFor(command, gate)
+                }
+                // The vector's `ok` is the G1 init success; `allowed` is the allowed-list answer.
+                val expected = expect.getString("code")
+                if (c.optBoolean("shell") && command in innerUnknown) {
+                    assertEquals(id, BridgeCommandTable.UNKNOWN_COMMAND, code)
+                } else {
+                    assertEquals(id, expected, if (code == "init") "ok" else code)
+                }
+                assertEquals(id, command == "init", expect.getBoolean("payloadRead"))
+            }
+        }
+    }
+
+    /** 失败集必须恰好等于 KNOWN_STALE_VECTORS：清单外失败即红；清单内用例意外通过也红。 */
+    private fun assertFailuresAreTheKnownStale(failures: Map<String, String>) {
+        val stray = failures.keys - KNOWN_STALE_VECTORS.keys
+        val healed = KNOWN_STALE_VECTORS.keys - failures.keys
+        assertTrue(
+            "清单外用例失败（须修复，不得加入清单）：" + stray.joinToString("; ") { "$it: ${failures[it]}" },
+            stray.isEmpty(),
+        )
+        assertTrue("清单内用例意外通过，请从 KNOWN_STALE_VECTORS 移除：$healed", healed.isEmpty())
+        assertEquals(KNOWN_STALE_VECTORS.keys.sorted(), failures.keys.sorted())
     }
 
     /**
