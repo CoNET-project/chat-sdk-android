@@ -4,19 +4,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Inbound chat guard for unknown `voice*` wire types (D91 / J243).
+ * Inbound chat guard for unknown `voice*` wire types.
  *
- * Aligns with iOS `BeamioVoiceMailboxGuard` at chat-sdk-ios `6f1abea`
- * (`Sources/ConetChatSDK/BeamioVoiceMailboxGuard.swift`):
- * - [isVoiceName]: lowercased `hasPrefix("voice")` (Swift L31)
- * - [ALLOWED_CHAT_TYPES]: the six call-signal types (Swift L16–18)
- * - [VOICE_MESSAGE_TYPE]: chat voice bar; not a call signal — do not discard by name
- *   (Swift L20–22, L88–90; inbound display path keeps the line — D90 RECEIPT-r2)
- * - Nesting: JSON / standard base64 text, arrays, objects; depth 8 (Swift L29, L43–60)
- * - Case: allowed names are case-sensitive; `Voice_call_offer_v1` is refused
+ * The whole decrypted plaintext (the signed envelope string) is layer 0. The walk visits every nested layer:
+ * JSON objects, arrays, JSON strings that parse to an object or an array, and standard base64 strings (strict form)
+ * that decode to UTF-8 JSON. A `type` or `command` value that starts with `voice` (any case) and is neither in
+ * [ALLOWED_CHAT_TYPES] nor [VOICE_MESSAGE_TYPE] refuses the whole line, at any layer.
  *
- * Media-field refusal and voice_message manifest checks are out of this ticket's
- * scope (only unknown `voice*` type discard before [BeamioConetChatCallSignal.classify]).
+ * Depth is not a refusal reason. [HARD_CAP] only bounds the walk against stack overflow; a line whose walk reaches
+ * that layer is refused whole.
+ *
+ * - [isVoiceName]: lowercased prefix `voice`.
+ * - [ALLOWED_CHAT_TYPES]: the six call-signal types, matched case-sensitively (`Voice_call_offer_v1` is refused).
+ * - [VOICE_MESSAGE_TYPE]: chat voice bar; allowed as a `type` value.
+ *
+ * Media-field refusal and voice_message manifest checks are outside this guard. Only the unknown `voice*` discard
+ * runs before [BeamioConetChatCallSignal.classify].
  */
 object BeamioVoiceInboundGuard {
     val ALLOWED_CHAT_TYPES: Set<String> = setOf(
@@ -30,23 +33,27 @@ object BeamioVoiceInboundGuard {
 
     const val VOICE_MESSAGE_TYPE = "voice_message_v1"
 
-    private const val MAX_DEPTH = 8
+    /**
+     * Bounds the walk only (stack safety); it is not a protocol depth rule. A walk that reaches this layer
+     * refuses the whole line. Below it, depth never refuses by itself.
+     */
+    const val HARD_CAP = 32
     private val BASE64 = Regex("^[A-Za-z0-9+/]+={0,2}$")
 
     fun isVoiceName(text: String): Boolean = text.lowercase().startsWith("voice")
 
     /**
-     * True when a decrypted chat line must be dropped entirely: a `type` or `command`
-     * starts with `voice` (any case) and is not one of [ALLOWED_CHAT_TYPES], and is not
-     * [VOICE_MESSAGE_TYPE]. No store, no ACK, no event.
+     * True when a decrypted chat line must be dropped entirely: some layer has a `type` or `command`
+     * that starts with `voice` (any case) and is not one of [ALLOWED_CHAT_TYPES]; a `type` equal to
+     * [VOICE_MESSAGE_TYPE] is not dropped. A walk that reaches [HARD_CAP] is dropped too.
+     * No store, no ACK, no event.
      */
     fun shouldDiscardUnknownVoiceType(plaintext: String): Boolean = refuses(plaintext, 0)
 
     private fun refuses(value: Any?, depth: Int): Boolean {
-        // Align iOS BeamioVoiceMailboxGuard: depth >= maxDepth → refuse (take the
-        // stricter path). null is still a non-refusal; keep that branch separate.
+        // A null value is a non-refusal. Reaching HARD_CAP refuses the whole line; below it, depth alone never refuses.
         if (value == null) return false
-        if (depth >= MAX_DEPTH) return true
+        if (depth >= HARD_CAP) return true
         when (value) {
             is String -> {
                 val trimmed = value.trim()

@@ -138,4 +138,25 @@ class VoiceV4NonOfferAdmissionVectorTest {
             ),
         )
     }
+
+    @Test
+    fun typeAndCommandKeysAreBothJudgedAtAnyLayerWithoutDepthRefusal() {
+        // A `command` unknown voice* name, nested under plain objects (depth 3), is dropped.
+        val commandNested = JSONObject().put("n", JSONObject().put("c", JSONObject().put("command", "voice_nested_unknown_v1")))
+        assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(commandNested.toString()))
+        // A `type` unknown voice* name inside a JSON string layer is dropped.
+        val typeInText = JSONObject().put("text", JSONObject().put("type", "voice_nested_unknown_v1").toString())
+        assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(typeInText.toString()))
+        // The same unknown name inside strict standard base64 of JSON is dropped too.
+        val b64 = java.util.Base64.getEncoder().encodeToString("""{"type":"voice_nested_unknown_v1"}""".toByteArray(Charsets.UTF_8))
+        assertTrue(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(JSONObject().put("text", b64).toString()))
+        // Allowed signal names under `command` are kept; a non-voice command is kept.
+        assertFalse(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType("""{"command":"voice_call_offer_v1"}"""))
+        assertFalse(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType("""{"command":"gossip_delivery_ack"}"""))
+        // A deep user-text chain with no voice* name is kept (depth below HARD_CAP is not a reason).
+        val deepPlain = JSONObject().put("v", "x")
+        var o: JSONObject = deepPlain
+        for (i in 0 until 20) o = JSONObject().put("n", o)
+        assertFalse(BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(o.toString()))
+    }
 }
