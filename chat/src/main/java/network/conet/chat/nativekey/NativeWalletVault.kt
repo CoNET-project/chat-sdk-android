@@ -562,7 +562,10 @@ class NativeWalletVault(
         ) return State.Locked("unreadable")
         // The same read that decides the state records whether a phrase record is present (31(3)); state() takes the flag from here.
         // A deterministically invalid phrase at the fixed position is no phrase (2026-11-17: a key without a valid phrase is not an account).
-        observedNoPhrase = mnem == null || phraseItemOnce(mnem) == PhraseItem.Invalid
+        // A record that names no canonical account and reads as unreadable holds no phrase either (the note of NativeMnemonicStoreTest: a readable
+        // record without a canonical EOA is a missing phrase). A canonical account that cannot be opened stays unknown (above, and below).
+        val item = mnem?.let { phraseItemOnce(it) }
+        observedNoPhrase = mnem == null || item == PhraseItem.Invalid || (item == PhraseItem.Unreadable && !hasCanonicalEoaField(mnem))
         val commit = files.read(COMMIT)
         if (rec == null) {
             //  (2026-11-16, urgent): no key record and a readable phrase is has (the original account continues by recovery).
