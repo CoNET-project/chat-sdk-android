@@ -9,6 +9,7 @@ import network.conet.chat.InboundPipelineFixtures.SESSION_A
 import network.conet.chat.InboundPipelineFixtures.SESSION_B
 import network.conet.chat.InboundPipelineFixtures.b64
 import network.conet.chat.InboundPipelineFixtures.envelope
+import network.conet.chat.InboundPipelineFixtures.keyChain
 import network.conet.chat.InboundPipelineFixtures.nested
 import network.conet.chat.InboundPipelineFixtures.signal
 import org.json.JSONArray
@@ -188,6 +189,30 @@ class InboundCallControlTest {
         retain()
         val array = JSONArray().put(signal("voice_end_v1")).put(signal("voice_call_reject_v1", CALL_B, SESSION_B))
         assertDeliver(decide(envelope(array.toString()).toString()), "voice_end_v1", CALL_A, SESSION_A)
+    }
+
+    /** The walk-depth boundary of the shared vectors: a signal object at walk depth 7 from the signed text is found, at depth 8 it is not. */
+    @Test
+    fun aSignalAtWalkDepthSevenIsFoundAndAtWalkDepthEightIsNot() {
+        val leaf = signal("voice_end_v1")
+        assertNotNull(BeamioConetChatCallSignal.classify(keyChain(7, leaf)))
+        assertNull(BeamioConetChatCallSignal.classify(keyChain(8, leaf)))
+    }
+
+    /**
+     * A valid offer inside the signed text is admitted and retains its call, and it is not delivered as call control: the gate takes only the
+     * control kinds, and an offer belongs to the offer path. The offer is the frozen test-only offer of the wire vectors, signed with the test-only key.
+     */
+    @Test
+    fun aValidOfferInsideTheSignedTextIsRetainedAndNotDelivered() {
+        val offer = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText()).getJSONObject("offer")
+        val caller = offer.getString("from")
+        val recipient = offer.getString("to")
+        val nowMs = 1796256001000L
+        val plaintext = envelope(offer.toString(), caller).toString()
+        val o = InboundCallControl.decide(plaintext, caller, "armor-valid-offer", CallControlGate.ReplayGuard(), recipient, nowMs)
+        assertOrdinary(o, "not_control_kind")
+        assertTrue("the offer retains its call", VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), nowMs))
     }
 
     // ---- one classification per frame ----

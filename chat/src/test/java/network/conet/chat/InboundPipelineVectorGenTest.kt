@@ -11,6 +11,7 @@ import network.conet.chat.InboundPipelineFixtures.SESSION_A
 import network.conet.chat.InboundPipelineFixtures.SESSION_B
 import network.conet.chat.InboundPipelineFixtures.b64
 import network.conet.chat.InboundPipelineFixtures.envelope
+import network.conet.chat.InboundPipelineFixtures.keyChain
 import network.conet.chat.InboundPipelineFixtures.nested
 import network.conet.chat.InboundPipelineFixtures.signal
 import org.json.JSONArray
@@ -79,6 +80,16 @@ class InboundPipelineVectorGenTest {
             envelope("hello, not a control signal").put("extra", signal("voice_end_v1", CALL_B, SESSION_B)).toString(),
             retained(CALL_B, SESSION_B), expect(true, null, "not_control")))
         arr.put(case("ordinary_plain_text_line", "a signed ordinary text line", envelope("hello").toString(), null, expect(true, null, "not_control")))
+        // Walk-depth boundary cases (depth counted by BeamioConetChatCallSignal walk from the signed text, depth 0). The leaf is reached through
+        // seven or six keys other than `text`; see the walk-depth note of InboundPipelineFixtures.
+        arr.put(case("deliver_walk_depth7_signed_end_retained",
+            "a signed end at walk depth 7 of BeamioConetChatCallSignal (depth 0 is the signed text; six object keys other than text lead to it); the call is retained, so it is delivered",
+            envelope(keyChain(7, signal("voice_end_v1"))).toString(), retained(CALL_A, SESSION_A),
+            expect(true, deliver("voice_end_v1", CALL_A, SESSION_A), "deliver")))
+        arr.put(case("ordinary_walk_depth8_signed_end_beyond_limit",
+            "a signed end at walk depth 8 (seven object keys other than text); the walk stops at depth 8 (MAX_DEPTH), so no control is found and the line is ordinary, though the call is retained",
+            envelope(keyChain(8, signal("voice_end_v1"))).toString(), retained(CALL_A, SESSION_A),
+            expect(true, null, "not_control")))
         return arr
     }
 
@@ -118,6 +129,6 @@ class InboundPipelineVectorGenTest {
         val bytes = file.readBytes()
         val sumsLine = File(root, "SHA256SUMS").readLines(Charsets.UTF_8).first { it.endsWith("vectors/wire/inbound-pipeline-shared.json") }
         assertTrue("SHA256SUMS line matches the file", sumsLine.startsWith(sha256Hex(bytes)))
-        assertEquals(16, JSONObject(String(bytes, Charsets.UTF_8)).getJSONArray("cases").length())
+        assertEquals(18, JSONObject(String(bytes, Charsets.UTF_8)).getJSONArray("cases").length())
     }
 }

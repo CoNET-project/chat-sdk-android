@@ -26,7 +26,7 @@ class InboundPipelineVectorTest {
         val bytes = javaClass.classLoader!!.getResource("voice-v4/vectors/wire/inbound-pipeline-shared.json")!!.readBytes()
         assertTrue("the vector file is ASCII only", bytes.all { it >= 0 })
         val cases = shared.getJSONArray("cases")
-        assertEquals(16, cases.length())
+        assertEquals(18, cases.length())
         val mismatches = mutableListOf<String>()
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)

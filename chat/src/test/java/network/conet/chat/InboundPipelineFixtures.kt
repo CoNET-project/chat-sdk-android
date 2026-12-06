@@ -5,9 +5,12 @@ import org.json.JSONObject
 /**
  * Builders for the inbound control pipeline tests and for the shared inbound-pipeline vectors. Synthetic values only.
  *
- * Layer arithmetic (classify walks from the string it is given): a string that parses to an object costs one depth step, and each `text`
- * field holding the next layer as a string costs two. [nested] with `layers` layers puts the leaf at depth 2 * layers + 1 from the signed text
- * (found below the limit 8 for `layers` up to 3) and at depth 2 * layers + 3 from the envelope's plaintext (never found for `layers` of 3 or more).
+ * Walk-depth arithmetic (BeamioConetChatCallSignal.walk, MAX_DEPTH 8; the signed `text` string is depth 0). A string that parses to an object
+ * costs one depth step. A `text` field holding the next layer as a string costs two more, so a "layer" of [nested] adds two depths and puts the
+ * signal object at walk depth 2 * layers + 1 from the signed text (found for `layers` up to 3, that is depth 7). Object nesting through keys
+ * other than `text` adds one depth per object, so [keyChain] reaches every depth, including the even ones (depth 8 is not reachable by
+ * [nested]). From the envelope's plaintext the same leaf is two depths deeper, so a signal that is found in the signed text can be missed by a
+ * walk of the whole plaintext.
  */
 internal object InboundPipelineFixtures {
     const val LOCAL = "0x1111111111111111111111111111111111111111"
@@ -33,6 +36,16 @@ internal object InboundPipelineFixtures {
 
     /** [leaf] (a JSON string) wrapped in [layers] objects whose `text` holds the next layer as a string. */
     fun nested(layers: Int, leaf: String): String = if (layers == 0) leaf else JSONObject().put("text", nested(layers - 1, leaf)).toString()
+
+    /**
+     * [leaf] (an object) at walk depth [depth] from the signed text (depth 0 is the signed text string). The signed text parses to an object at
+     * depth 1; each object level below it, reached through a non-`text` key, adds one depth. So the chain has `depth - 1` keys named `k`.
+     */
+    fun keyChain(depth: Int, leaf: JSONObject): String {
+        var node: JSONObject = leaf
+        repeat(depth - 1) { node = JSONObject().put("k", node) }
+        return node.toString()
+    }
 
     /** Standard base64 with padding of [text] (UTF-8). */
     fun b64(text: String): String = java.util.Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
