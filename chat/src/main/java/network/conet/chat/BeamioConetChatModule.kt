@@ -4435,35 +4435,17 @@ object BeamioConetChatModule {
                 )
                 return@verifyEnvelope
             }
-            val voiceSignal = BeamioConetChatCallSignal.classify(plaintext)
-            if (voiceSignal != null) {
-                val parsed = voiceSignal.signalJson?.let { runCatching { JSONObject(it) }.getOrNull() }
-                    ?: return@verifyEnvelope
-                // Shared product gate (protocol 5A): same function as three-SDK vectors.
-                // The recovered EIP-191 signer may be EIP-55 checksum case; lower-case it before the protocol 5A gate.
-                if (VoiceV4InboundAdmission.admit(parsed, from.lowercase(), s.eoa, System.currentTimeMillis()) != null) {
-                    return@verifyEnvelope
-                }
-            }
-            // Call control reaches the shell only through the gate: envelope signer == envelope from == inner from, a control kind, not a replay.
-            when (val v = CallControlGate.admit(plaintext, from, armorHash, controlReplays)) {
-                is CallControlGate.Verdict.Deliver -> {
-                    val signal = BeamioConetChatCallSignal.classify(plaintext)
-                    // An accept requires the retained offer and four pay signatures; the page/host
-                    // verifies it with VoiceV4Wire.verifyAccept before changing call state.
-                    val approved = v.type != "voice_call_accept_v1" && signal?.signalJson?.let {
-                        runCatching { VoiceV4PreconnectGuard.valid(JSONObject(it), v.from, s.eoa, System.currentTimeMillis()) }
-                            .getOrDefault(false)
-                    } == true
-                    if (approved) main.post {
-                        try {
-                            callControlObserver?.invoke(v.type, v.callId, v.sessionId, v.from)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "call control observer failed: ${e.message}")
-                        }
+            // Call control: one signal per frame, from the signed text (InboundCallControl). An admission refusal drops the whole frame.
+            when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays, s.eoa, System.currentTimeMillis())) {
+                is InboundCallControl.Outcome.Refused -> return@verifyEnvelope
+                is InboundCallControl.Outcome.Deliver -> main.post {
+                    try {
+                        callControlObserver?.invoke(d.type, d.callId, d.sessionId, d.from)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "call control observer failed: ${e.message}")
                     }
                 }
-                is CallControlGate.Verdict.Drop -> Log.i(TAG, "call control not delivered: ${v.reason}")
+                is InboundCallControl.Outcome.Ordinary -> Log.i(TAG, "call control not delivered: ${d.reason}")
             }
             if (s.deferAck && armorHash.isNotEmpty()) {
                 prunePendingAcks(s)

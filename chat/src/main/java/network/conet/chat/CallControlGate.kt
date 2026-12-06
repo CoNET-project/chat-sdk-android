@@ -20,9 +20,26 @@ internal object CallControlGate {
     private val EOA_RE = Regex("^0x[0-9a-f]{40}$")
 
     sealed class Verdict {
-        /** [type] is the raw wire type, [from] the verified envelope sender (lower case). */
-        class Deliver(val type: String, val callId: String, val sessionId: String, val from: String) : Verdict()
+        /**
+         * [type] is the raw wire type, [from] the verified envelope sender (lower case). [signalJson] is the signal object that was delivered,
+         * exactly as the signed text holds it: the caller reads the delivered fields from the same object that was admitted.
+         */
+        class Deliver(val type: String, val callId: String, val sessionId: String, val from: String, val signalJson: String? = null) : Verdict()
         class Drop(val reason: String) : Verdict()
+    }
+
+    /**
+     * The one control signal of a frame: classified from the envelope's `text` only, the field the outer signature covers (verifyEnvelope takes
+     * the same field). Null when the envelope is not a JSON object, or its `text` is not a string, or no control signal is in the text.
+     * [classify] is the classifier; the production caller passes the default.
+     */
+    fun signedSignal(
+        plaintext: String,
+        classify: (String) -> BeamioConetChatCallSignal.Signal? = BeamioConetChatCallSignal::classify,
+    ): BeamioConetChatCallSignal.Signal? {
+        val outer = runCatching { JSONObject(plaintext) }.getOrNull() ?: return null
+        val text = outer.opt("text") as? String ?: return null
+        return classify(text)
     }
 
     /** Remembers the armor hashes already delivered: a bounded set in insertion order. */
@@ -43,18 +60,26 @@ internal object CallControlGate {
      * [recoveredSigner] is the EIP-191 signer recovered from the outer signature over the envelope text, or null when unverified. [armorHash]
      * identifies the copy (empty when unknown: then the replay check cannot apply, and the message is refused).
      */
-    fun admit(plaintext: String, recoveredSigner: String?, armorHash: String, replays: ReplayGuard): Verdict {
+    /**
+     * [signal] is the frame's one control signal, from [signedSignal] over the same [plaintext]. The default computes it; the caller passes the
+     * value it already admitted, so the delivered object is the admitted object. A `text` that is not a string is refused, as the signature then
+     * covers another field.
+     */
+    fun admit(
+        plaintext: String,
+        recoveredSigner: String?,
+        armorHash: String,
+        replays: ReplayGuard,
+        signal: BeamioConetChatCallSignal.Signal? = signedSignal(plaintext),
+    ): Verdict {
         val outer = runCatching { JSONObject(plaintext) }.getOrNull() ?: return Verdict.Drop("not_envelope")
-        if (!outer.has("signMessage") || !outer.has("text")) return Verdict.Drop("not_envelope")
+        if (!outer.has("signMessage") || outer.opt("text") !is String) return Verdict.Drop("not_envelope")
         val outerFrom = outer.optString("from", "").trim().lowercase()
         if (!EOA_RE.matches(outerFrom)) return Verdict.Drop("no_envelope_from")
         val signer = recoveredSigner?.trim()?.lowercase()
         if (signer.isNullOrEmpty()) return Verdict.Drop("unverified")
         if (signer != outerFrom) return Verdict.Drop("signer_mismatch")
-        // Only the signed text is read for the signal. classify also walks the envelope's other object fields, which the outer signature does not cover:
-        // a control object placed there must never be taken as the signal.
-        val signedText = outer.optString("text", "")
-        val sig = BeamioConetChatCallSignal.classify(signedText) ?: return Verdict.Drop("not_control")
+        val sig = signal ?: return Verdict.Drop("not_control")
         if (sig.kind !in KINDS) return Verdict.Drop("not_control_kind")
         val inner = runCatching { JSONObject(sig.signalJson ?: "") }.getOrNull() ?: return Verdict.Drop("no_inner_signal")
         val innerFrom = inner.optString("from", "").trim().lowercase()
@@ -62,6 +87,6 @@ internal object CallControlGate {
         if (innerFrom != outerFrom) return Verdict.Drop("inner_from_mismatch")
         if (armorHash.isEmpty()) return Verdict.Drop("no_copy_identity")
         if (!replays.admit(armorHash)) return Verdict.Drop("replay")
-        return Verdict.Deliver(sig.type, sig.callId, sig.sessionId, outerFrom)
+        return Verdict.Deliver(sig.type, sig.callId, sig.sessionId, outerFrom, sig.signalJson)
     }
 }

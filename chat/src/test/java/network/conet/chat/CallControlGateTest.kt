@@ -136,6 +136,15 @@ class CallControlGateTest {
         assertEquals("call-signed-0001", v.callId)
     }
 
+    /** A `text` object is not the signed field: the signature covers `message`, so no control is taken from the object. */
+    @Test
+    fun anObjectTextIsDroppedAsNotAnEnvelope() {
+        val plain = JSONObject().put("timestamp", 1763600000000L).put("text", JSONObject(inner("voice_end_v1", a)))
+            .put("message", "a message the signature covers").put("signMessage", "0xsig").put("from", a)
+        val v = CallControlGate.admit(plain.toString(), a, "hash-object-text", guard)
+        assertEquals("not_envelope", (v as CallControlGate.Verdict.Drop).reason)
+    }
+
     @Test
     fun theReplayGuardIsBoundedAndForgetsTheOldest() {
         val small = CallControlGate.ReplayGuard(capacity = 2)
