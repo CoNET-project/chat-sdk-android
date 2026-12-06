@@ -179,6 +179,45 @@ class VaultLockPerfTest {
         assertEquals("keystore operations of one cold state (they were four)", 3, f.wrap.ops.get() - before)
     }
 
+    // ---- derivation count, as a source guard: the runtime count was a QA seam (VaultPerf), removed in strip-qa B4. The guards read the
+    // function bodies of the vault source with comments stripped, like PendingStartGuardTest, and count the MnemonicDerivation.deriveKey( calls.
+
+    private val vaultSource: String = File("src/main/java/network/conet/chat/nativekey/NativeWalletVault.kt").readText(Charsets.UTF_8)
+        .replace(Regex("/\\*[\\s\\S]*?\\*/"), "").lines().joinToString("\n") { it.replace(Regex("//.*$"), "") }
+
+    /** The text of the member [name], from its declaration to the next member at the same indentation (as in PendingStartGuardTest.fn). */
+    private fun memberOf(name: String): String {
+        val start = Regex("\\n    (?:private |internal )?fun $name\\(").find(vaultSource)?.range?.first ?: error("$name is not declared")
+        val next = Regex("\\n    [A-Za-z@/}]").find(vaultSource, start + 1)?.range?.first ?: vaultSource.length
+        return vaultSource.substring(start, next)
+    }
+
+    private fun derivationCalls(body: String): Int = Regex("MnemonicDerivation\\.deriveKey\\(").findAll(body).count()
+
+    @Test
+    fun theColdStatePathDerivesThePhraseOnce() {
+        // Restores the protection of "one derivation (it was two)": the only derivation of the cold path is in phraseItemOf, and the state
+        // functions on that path have none of their own. A second derivation on the path fails here.
+        assertEquals("one derivation site in phraseItemOf", 1, derivationCalls(memberOf("phraseItemOf")))
+        for (name in listOf("state", "stateLocked", "computeState", "phraseItemQuiet")) {
+            assertEquals("no derivation of its own in $name", 0, derivationCalls(memberOf(name)))
+        }
+        assertTrue("state reaches computeState", memberOf("stateLocked").contains("computeState()"))
+        assertTrue("computeState reaches phraseItemOf through phraseItemQuiet", memberOf("computeState").contains("phraseItemOnce(mnem)") &&
+            memberOf("phraseItemQuiet").contains("phraseItemOf("))
+    }
+
+    @Test
+    fun theIdempotentSyncDerivesTheInputOnceOutsideTheLockAndTheStoredPhraseOnce() {
+        // Restores the protection of "derived once, outside the lock, and the stored phrase once more" (it was two): the input is derived in
+        // syncPhrase (outside the monitor), the stored phrase once in mnemonicOf (reached from samePhrase inside the lock), and nothing else.
+        assertEquals("the input derivation, outside the lock", 1, derivationCalls(memberOf("syncPhrase")))
+        assertEquals("the stored-phrase derivation", 1, derivationCalls(memberOf("mnemonicOf")))
+        assertEquals("no derivation inside syncPhraseLocked itself", 0, derivationCalls(memberOf("syncPhraseLocked")))
+        assertTrue("the idempotent comparison goes through samePhrase", memberOf("syncPhraseLocked").contains("samePhrase(bytes)"))
+        assertTrue("samePhrase reads the stored phrase through mnemonicOf", memberOf("samePhrase").contains("mnemonicOf()"))
+    }
+
     @Test
     fun theStateAnswersAreTheSameAsBefore() {
         val ready = fixWith(phraseA, keyA, eoaA)
