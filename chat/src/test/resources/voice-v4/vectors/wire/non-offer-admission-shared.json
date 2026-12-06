@@ -1,6 +1,6 @@
 {
   "warning": "TEST ONLY. Shared three-SDK Voice V4 non-offer admission vectors (D91). Deterministic keys below are disposable; never use for accounts or production.",
-  "source": "D91 / D90 RECEIPT-r2; Beamio Chat voice non-offer admission; frozen accept from voice-v4/vectors/wire/offer-accept.json",
+  "source": "D91 cont.3; protocol 5A shared inbound admission + layer; frozen accept from voice-v4/vectors/wire/offer-accept.json",
   "nowMs": 1796256001000,
   "localEoa": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
   "testOnlyKeys": {
@@ -123,7 +123,8 @@
           "sig": "0x0e499b5763db617a114988093159e22e398748319dea35fd9168b8cc3cb209fb0083fd3fbaaa55832672b8e0f2f0012d2ca8b0186e9c43d9848ad64d3c0a15821c"
         },
         "sig": "0xf9f952adea39e49b1456fc4238a4e550dd5f1cdad8ca6888e35743ca54a9f33f33cd751b2e499bd0b50b7d139bddca783e2d856635ef0b7dfadef0c0a884ef6a1b"
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "positive_reject_preconnect",
@@ -180,7 +181,8 @@
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000,
         "reason": "declined"
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "positive_ringing_preconnect",
@@ -236,7 +238,8 @@
         "createdAt": 1796256001000,
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "positive_timeout_preconnect",
@@ -293,7 +296,8 @@
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000,
         "reason": "timeout"
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "positive_end_preconnect",
@@ -349,7 +353,8 @@
         "createdAt": 1796256001000,
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "reject_unknown_voice_type",
@@ -366,7 +371,8 @@
         "createdAt": 1796256001000,
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "reject_accept_signer_not_callee",
@@ -480,7 +486,8 @@
           "sig": "0x0e499b5763db617a114988093159e22e398748319dea35fd9168b8cc3cb209fb0083fd3fbaaa55832672b8e0f2f0012d2ca8b0186e9c43d9848ad64d3c0a15821c"
         },
         "sig": "0x29f3f8f41e411a9cd884555df1ce160cd3ca3018ea7fa28e39b5ee5e94ce3cf9717114cc14167a88fb92190d14c46d2f4bcf2af1e8ba5b1087f657a7e6876e7c1b"
-      }
+      },
+      "layer": "host_accept"
     },
     {
       "id": "reject_accept_to_not_local",
@@ -594,7 +601,8 @@
           "sig": "0x0e499b5763db617a114988093159e22e398748319dea35fd9168b8cc3cb209fb0083fd3fbaaa55832672b8e0f2f0012d2ca8b0186e9c43d9848ad64d3c0a15821c"
         },
         "sig": "0xf9f952adea39e49b1456fc4238a4e550dd5f1cdad8ca6888e35743ca54a9f33f33cd751b2e499bd0b50b7d139bddca783e2d856635ef0b7dfadef0c0a884ef6a1b"
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "reject_accept_expired",
@@ -708,7 +716,8 @@
           "sig": "0x0e499b5763db617a114988093159e22e398748319dea35fd9168b8cc3cb209fb0083fd3fbaaa55832672b8e0f2f0012d2ca8b0186e9c43d9848ad64d3c0a15821c"
         },
         "sig": "0xf9f952adea39e49b1456fc4238a4e550dd5f1cdad8ca6888e35743ca54a9f33f33cd751b2e499bd0b50b7d139bddca783e2d856635ef0b7dfadef0c0a884ef6a1b"
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "reject_control_sid_not_this_call",
@@ -759,6 +768,27 @@
         "proto": 4,
         "callId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         "sessionId": "cccccccccccccccccccccccccccccccc",
+        "from": "0x1563915e194d8cfba1943570603f7606a3115508",
+        "to": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+        "createdAt": 1796256001000,
+        "expiresAt": 1796256900000,
+        "timestamp": 1796256001000,
+        "reason": "declined"
+      },
+      "layer": "sdk_inbound"
+    },
+    {
+      "id": "reject_control_never_retained",
+      "expect": "reject",
+      "failureCode": "session",
+      "layer": "sdk_inbound",
+      "note": "Control frame callId/sessionId never retained in SDK (protocol 5A). Distinct from reject_control_sid_not_this_call which retains offer then mismatches sessionId.",
+      "outerFrom": "0x1563915e194d8cfba1943570603f7606a3115508",
+      "signal": {
+        "type": "voice_call_reject_v1",
+        "proto": 4,
+        "callId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "sessionId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
         "from": "0x1563915e194d8cfba1943570603f7606a3115508",
         "to": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
         "createdAt": 1796256001000,
@@ -822,7 +852,8 @@
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000,
         "reason": "declined"
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "reject_control_expired",
@@ -879,7 +910,8 @@
         "expiresAt": 1796256000999,
         "timestamp": 1796256001000,
         "reason": "declined"
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "reject_chat_end_after_active",
@@ -936,7 +968,8 @@
         "createdAt": 1796256001000,
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000
-      }
+      },
+      "layer": "sdk_inbound"
     },
     {
       "id": "reject_inner_from_mismatch",
@@ -993,7 +1026,8 @@
         "expiresAt": 1796256900000,
         "timestamp": 1796256001000,
         "reason": "declined"
-      }
+      },
+      "layer": "sdk_inbound"
     }
   ]
 }

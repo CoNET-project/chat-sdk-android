@@ -10,12 +10,15 @@ class VoiceV4OutgoingGuardTest {
         val offer = fixture.getJSONObject("offer")
         val from = offer.getString("from"); val to = offer.getString("to")
         val now = offer.getLong("createdAt") + 1000
+        VoiceV4CallStage.clear()
         assertNull(VoiceV4OutgoingGuard.check(offer.toString(), from, to, now))
+        assertTrue(VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), now))
         assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(JSONObject(offer.toString()).put("proto", 3).toString(), from, to, now))
         assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(offer.toString(), to, to, now))
         assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(fixture.getJSONObject("accept").toString(), to, from, now))
         assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check("{\"type\":\"voice_call_offer_v1\"}", from, to, now))
         assertNull(VoiceV4OutgoingGuard.check("ordinary chat", from, to, now))
+        VoiceV4CallStage.clear()
     }
 
     @Test fun connectedCallCannotSendAChatEnd() {
@@ -26,6 +29,8 @@ class VoiceV4OutgoingGuardTest {
             .put("callId", callId).put("sessionId", sessionId).put("from", from).put("to", to)
             .put("createdAt", now - 1).put("expiresAt", now + 1000).put("timestamp", now)
         VoiceV4CallStage.clear()
+        assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
+        VoiceV4CallStage.retain(callId, sessionId, now + 1000)
         assertNull(VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
         VoiceV4CallStage.markActive(callId, sessionId)
         assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(end.toString(), from, to, now))

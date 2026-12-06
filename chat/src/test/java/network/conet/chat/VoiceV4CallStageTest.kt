@@ -15,4 +15,16 @@ class VoiceV4CallStageTest {
         assertFalse(VoiceV4CallStage.isPreconnect(call, session))
         VoiceV4CallStage.clear()
     }
+
+    @Test fun retainedPreconnectRequiresRetainAndNotActive() {
+        val call = "c".repeat(32); val session = "d".repeat(32)
+        val now = 1000L
+        VoiceV4CallStage.clear()
+        assertFalse(VoiceV4CallStage.isRetainedPreconnect(call, session, now))
+        VoiceV4CallStage.retain(call, session, now + 5000)
+        assertTrue(VoiceV4CallStage.isRetainedPreconnect(call, session, now))
+        VoiceV4CallStage.markActive(call, session)
+        assertFalse(VoiceV4CallStage.isRetainedPreconnect(call, session, now))
+        VoiceV4CallStage.clear()
+    }
 }

@@ -4588,18 +4588,11 @@ object BeamioConetChatModule {
             val voiceSignal = BeamioConetChatCallSignal.classify(plaintext)
             if (voiceSignal != null) {
                 val parsed = voiceSignal.signalJson?.let { runCatching { JSONObject(it) }.getOrNull() }
-                val valid = when (voiceSignal.kind) {
-                    "offer" -> parsed != null && parsed.opt("from") == from &&
-                        VoiceV4Wire.verifyOffer(parsed, s.eoa, System.currentTimeMillis()) == null
-                    "reject", "end", "timeout", "ringing" -> parsed != null &&
-                        VoiceV4CallStage.isPreconnect(voiceSignal.callId, voiceSignal.sessionId) &&
-                        VoiceV4PreconnectGuard.valid(parsed, from, s.eoa, System.currentTimeMillis())
-                    // The caller must use the retained offer and verifyAccept before connecting.
-                    "accept" -> parsed != null && parsed.opt("from") == from &&
-                        VoiceV4Wire.acceptShape(parsed, s.eoa, System.currentTimeMillis())
-                    else -> false
+                    ?: return@verifyEnvelope
+                // Shared product gate (protocol 5A): same function as three-SDK vectors.
+                if (VoiceV4InboundAdmission.admit(parsed, from, s.eoa, System.currentTimeMillis()) != null) {
+                    return@verifyEnvelope
                 }
-                if (!valid) return@verifyEnvelope
             }
             // Call control reaches the shell only through the gate: envelope signer == envelope from == inner from, a control kind, not a replay.
             when (val v = CallControlGate.admit(plaintext, from, armorHash, controlReplays)) {

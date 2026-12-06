@@ -16,9 +16,24 @@ internal object VoiceV4OutgoingGuard {
         val obj = signal.signalJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return "bad_voice_signal"
         if (obj.opt("from") != localEoa || obj.opt("to") != targetEoa) return "bad_voice_signal"
         if (signal.kind in setOf("reject", "end", "timeout", "ringing") &&
-            !VoiceV4CallStage.isPreconnect(signal.callId, signal.sessionId)) return "bad_voice_signal"
+            !VoiceV4CallStage.isRetainedPreconnect(signal.callId, signal.sessionId, nowMs)
+        ) {
+            return "bad_voice_signal"
+        }
         val valid = when (signal.kind) {
-            "offer" -> VoiceV4Wire.verifyOffer(obj, targetEoa, nowMs) == null
+            "offer" -> {
+                val ok = VoiceV4Wire.verifyOffer(obj, targetEoa, nowMs) == null
+                if (ok) {
+                    val expiresAt = when (val v = obj.opt("expiresAt")) {
+                        is Number -> v.toLong()
+                        else -> null
+                    }
+                    if (expiresAt != null) {
+                        VoiceV4CallStage.retain(signal.callId, signal.sessionId, expiresAt)
+                    }
+                }
+                ok
+            }
             "reject", "end", "timeout", "ringing" ->
                 VoiceV4PreconnectGuard.valid(obj, localEoa, targetEoa, nowMs)
             // Callback accept is carried in a protected temporary-PGP inner message. A plain

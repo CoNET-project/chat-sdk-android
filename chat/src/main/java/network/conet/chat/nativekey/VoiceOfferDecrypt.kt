@@ -2,6 +2,7 @@ package network.conet.chat.nativekey
 
 import android.content.Context
 import network.conet.chat.BeamioConetChatCallSignal
+import network.conet.chat.VoiceV4CallStage
 import network.conet.chat.VoiceV4Wire
 
 /**
@@ -82,7 +83,14 @@ object VoiceOfferDecrypt {
         val sender = VoiceV4Wire.recover(result.envelopeText, result.envelopeSignMessage)
         if (sender == null || sender != result.envelopeFrom || sender != offer.optString("from") ||
             VoiceV4Wire.verifyOffer(offer, localEoa, nowMs) != null) return V4Result.Fail(INVALID_V4_OFFER)
-        return V4Result.Verified(offer, offer.getString("callId"), offer.getString("sessionId"), sender)
+        val callId = offer.getString("callId")
+        val sessionId = offer.getString("sessionId")
+        val expiresAt = when (val v = offer.opt("expiresAt")) {
+            is Number -> v.toLong()
+            else -> null
+        }
+        if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt)
+        return V4Result.Verified(offer, callId, sessionId, sender)
     }
 
     /** Decrypts [armoredCiphertext] with the device PGP record and returns the offer payload, or a failure code. */

@@ -11,8 +11,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Shared three-SDK non-offer admission vectors — product functions only (D91).
- * Source: voice-v4/vectors/wire/non-offer-admission-shared.json
+ * Shared three-SDK non-offer admission vectors — product [VoiceV4InboundAdmission] /
+ * [VoiceV4Wire.verifyAccept] by `layer` (D91 cont.3 / protocol 5A).
  */
 class VoiceV4NonOfferAdmissionVectorTest {
     private val shared: JSONObject by lazy {
@@ -33,10 +33,11 @@ class VoiceV4NonOfferAdmissionVectorTest {
         val cases: JSONArray = shared.getJSONArray("cases")
         val localEoa = shared.getString("localEoa")
         val nowMs = shared.getLong("nowMs")
-        assertEquals(14, cases.length())
+        assertEquals(15, cases.length())
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)
             val id = case.getString("id")
+            val layer = case.getString("layer")
             val inner = when {
                 case.has("accept") -> JSONObject(case.getJSONObject("accept").toString())
                 case.has("signal") -> JSONObject(case.getJSONObject("signal").toString())
@@ -50,23 +51,31 @@ class VoiceV4NonOfferAdmissionVectorTest {
             val outerFrom = if (case.has("outerFrom") && !case.isNull("outerFrom")) {
                 case.getString("outerFrom")
             } else {
-                null
+                inner.optString("from")
             }
-            val err = VoiceV4NonOfferAdmission.evaluate(
-                inner,
-                VoiceV4NonOfferAdmission.Context(
-                    nowMs = nowMs,
-                    localEoa = localEoa,
-                    outerFrom = outerFrom,
-                    retainedOffer = offer,
-                    callStageActive = case.optBoolean("callStageActive", false),
-                ),
-            )
+            VoiceV4CallStage.clear()
+            if (offer != null && layer == "sdk_inbound" && !inner.optString("type").startsWith("voice_call_accept")) {
+                // Control frames require the retained call; accept shape does not.
+                VoiceV4CallStage.retain(
+                    offer.getString("callId"),
+                    offer.getString("sessionId"),
+                    offer.getLong("expiresAt"),
+                )
+            }
+            if (case.optBoolean("callStageActive", false) && offer != null) {
+                VoiceV4CallStage.markActive(offer.getString("callId"), offer.getString("sessionId"))
+            }
+            val err = when (layer) {
+                "host_accept" -> {
+                    requireNotNull(offer) { "$id host_accept requires offer" }
+                    VoiceV4Wire.verifyAccept(offer, inner, localEoa, nowMs)
+                }
+                "sdk_inbound" -> VoiceV4InboundAdmission.admit(inner, outerFrom, localEoa, nowMs)
+                else -> fail("unknown layer $layer in $id") as Nothing
+            }
             when (case.getString("expect")) {
                 "accept" -> assertNull("$id expected accept but got $err", err)
-                "reject" -> {
-                    assertEquals(id, case.getString("failureCode"), err)
-                }
+                "reject" -> assertEquals(id, case.getString("failureCode"), err)
                 else -> fail("unknown expect in $id")
             }
         }
