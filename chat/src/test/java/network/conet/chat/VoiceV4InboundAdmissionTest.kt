@@ -83,9 +83,50 @@ class VoiceV4InboundAdmissionTest {
             val sessionId = "%032x".format(i + 1)
             VoiceV4CallStage.retain(callId, sessionId, now + 60_000)
         }
-        assertEquals(1000, VoiceV4CallStage.retainedSize())
+        // Cap is 1000: oldest retained row is gone; newest remains (product APIs only).
         assertFalse(VoiceV4CallStage.hasRetained("%032x".format(0), "%032x".format(1), now))
+        assertFalse(VoiceV4CallStage.isRetainedPreconnect("%032x".format(0), "%032x".format(1), now))
         assertTrue(VoiceV4CallStage.hasRetained("%032x".format(1000), "%032x".format(1001), now))
+        assertTrue(VoiceV4CallStage.isRetainedPreconnect("%032x".format(1000), "%032x".format(1001), now))
+        val rejectOldest = JSONObject()
+            .put("type", "voice_call_reject_v1")
+            .put("proto", 4)
+            .put("callId", "%032x".format(0))
+            .put("sessionId", "%032x".format(1))
+            .put("from", "0x1111111111111111111111111111111111111111")
+            .put("to", "0x2222222222222222222222222222222222222222")
+            .put("reason", "declined")
+            .put("createdAt", now)
+            .put("expiresAt", now + 60_000)
+            .put("timestamp", now)
+        assertEquals(
+            "session",
+            VoiceV4InboundAdmission.admit(
+                rejectOldest,
+                "0x1111111111111111111111111111111111111111",
+                "0x2222222222222222222222222222222222222222",
+                now,
+            ),
+        )
+        val rejectNewest = JSONObject()
+            .put("type", "voice_call_reject_v1")
+            .put("proto", 4)
+            .put("callId", "%032x".format(1000))
+            .put("sessionId", "%032x".format(1001))
+            .put("from", "0x1111111111111111111111111111111111111111")
+            .put("to", "0x2222222222222222222222222222222222222222")
+            .put("reason", "declined")
+            .put("createdAt", now)
+            .put("expiresAt", now + 60_000)
+            .put("timestamp", now)
+        assertNull(
+            VoiceV4InboundAdmission.admit(
+                rejectNewest,
+                "0x1111111111111111111111111111111111111111",
+                "0x2222222222222222222222222222222222222222",
+                now,
+            ),
+        )
     }
 
     @Test

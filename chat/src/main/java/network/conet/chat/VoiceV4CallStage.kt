@@ -1,7 +1,5 @@
 package network.conet.chat
 
-import androidx.annotation.VisibleForTesting
-
 /**
  * Host-owned lifecycle marker plus SDK-internal retained-call registry (protocol 5A).
  *
@@ -76,8 +74,4 @@ object VoiceV4CallStage {
         ended.clear()
         retained.clear()
     }
-
-    @VisibleForTesting
-    @Synchronized
-    internal fun retainedSize(): Int = retained.size
 }
