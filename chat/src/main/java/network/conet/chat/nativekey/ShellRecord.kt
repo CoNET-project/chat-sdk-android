@@ -1179,10 +1179,6 @@ internal class ShellRecordBridge(
     private val walletEoaAddress: (() -> Pair<NativeWalletVault, NoKeyGate.Gate>)? = null,
     /** The address the two-state store names for walletEoaAddress (store-primary rule, 2026-11-22), or null when the store holds none. */
     private val walletStoreAddress: (() -> WalletCredential.Answer?)? = null,
-    /** The vault and the gate for walletCredential. Null means the name is not served by this bridge. */
-    private val walletCredential: (() -> Pair<NativeWalletVault, NoKeyGate.Gate>)? = null,
-    /** The SDK's own declaration of wallet.credential.v1 (spec 25.52Y.38 第 2 项 (e)): true only in a QA build. */
-    private val walletCredentialDeclared: Boolean = WalletCredentialBridge.sdkDeclares(),
     /** The replica from the readable keystore key (r3rv, KR-01), given the account. Null in tests that do not model the keystore. */
     private val replica: ((String) -> Unit)? = null,
     /** True when the native side reports G0 (no_key): a read then returns the page copy without its W fields (§25.52Y.151 第 6 項). */
@@ -1213,11 +1209,8 @@ internal class ShellRecordBridge(
             val current = walletEoaAddress ?: return reply("unknown_command", emptyList())
             return WalletEoaAddressBridge.answer(originAllowed = true, body = body, current = current, store = walletStoreAddress)
         }
-        // walletCredential (spec 25.52Y.38, 25.52Y.44): the SDK's declaration is checked inside (not_trusted, before any read).
-        if (type == WalletCredentialBridge.NAME) {
-            val current = walletCredential ?: return reply("unknown_command", emptyList())
-            return WalletCredentialBridge.answer(walletCredentialDeclared, body, current)
-        }
+        // walletCredential (spec 25.52Y.38, 25.52Y.44): refused in the formal build (not_trusted); the vault is not read on this path.
+        if (type == WalletCredentialBridge.NAME) return WalletCredentialBridge.answer(body)
 
         val allowed = when (type) {
             "shellRecordRead" -> ShellRecordPolicy.READ_FIELDS
@@ -1828,8 +1821,7 @@ object BeamioShellRecordImport {
                 NativeSessionState.readyEoa(),
             )
         },
-        walletCredential = walletCurrent(context),
-        nativeNoKey = { NativeWallet.vault(context.applicationContext).snapshotState() is NativeWalletVault.State.NoKey },
+        nativeNoKey ={ NativeWallet.vault(context.applicationContext).snapshotState() is NativeWalletVault.State.NoKey },
     )
 
     /**
@@ -1851,7 +1843,7 @@ object BeamioShellRecordImport {
         if (answer is ShellReplica.Answer.Ok) ShellReplicaAudit.created(eoa)
     }
 
-    /** The vault and the gate of the account on this device (shared by walletEoaAddress and walletCredential). */
+    /** The vault and the gate of the account on this device (used by walletEoaAddress). */
     private fun walletCurrent(context: Context): () -> Pair<NativeWalletVault, NoKeyGate.Gate> = {
         val vault = NativeWallet.vault(context)
         vault to vault.state().let { st -> NoKeyGate.gateOf(st, NativeSessionState.isReady(), keyOnly = vault.keyOnlyLive()) }

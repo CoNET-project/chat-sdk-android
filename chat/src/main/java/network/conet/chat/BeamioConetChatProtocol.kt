@@ -50,17 +50,14 @@ object BeamioConetChatProtocol {
         NATIVE_KEYS_CAPABILITY,
     ) +
         // The delivery-receipt capability: declared only by a build that has the whole receipt implementation (the check runs
-        // the pure rules once). It follows the shared hello vector's Android list and comes before the QA-only names.
+        // the pure rules once). It follows the shared hello vector's Android list.
         listOfNotNull(SenderReceipt.CAPABILITY.takeIf { SenderReceipt.implementationComplete() }) +
         // The first-identity status event (0.2.34, decision of 2026-12-02): declared by every build, so it follows the receipt name in the production
         // list. The shared hello vector is a copy of the spec and does not list it yet; the conformance test appends it until the spec is updated.
         listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) +
         // V4 is the eighteenth Release name. The host must still gate each call using its
         // installed PackageManager version and its own completed V4 channel implementation.
-        listOf(VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1") +
-        listOfNotNull(
-            WALLET_CREDENTIAL_CAPABILITY.takeIf { BuildConfig.WALLET_CREDENTIAL_QA },
-        )
+        listOf(VOICE_CALL_V4_CAPABILITY, "shell.chat.local-first.v1")
 
     /**
      * The kPresent capability (spec 25.52X.5, 25.52Y.90, 25.52Y.93). Declared in every build: `identityPublic` answers `kPresent` on G0 `no_key`,
@@ -77,12 +74,6 @@ object BeamioConetChatProtocol {
     const val NATIVE_KEYS_CAPABILITY = "identity.native-keys.v1"
 
     const val VOICE_CALL_V4_CAPABILITY = "voiceCallV4"
-
-    /**
-     * The window-channel capability for walletCredential (spec 25.52Y.38 第 2 项 (e), 25.52Y.44). Declared only in a QA build
-     * (-PchatWalletCredentialQa=true). The shell's manifest must carry it too; the SDK checks its own declaration before it answers.
-     */
-    const val WALLET_CREDENTIAL_CAPABILITY = "wallet.credential.v1"
 
     /**
      * `hello` answer (`ack.result`). [nativeApp] is the host app's installed native version (v156 §176.2), or null when it could not be read or is

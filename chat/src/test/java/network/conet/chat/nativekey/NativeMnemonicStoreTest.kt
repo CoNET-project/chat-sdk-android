@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The sealed recovery phrase (spec §25.52Y.42) and the walletCredential answer (§25.52Y.38 第 3 项). The phrase is the public BIP-39
+ * The sealed recovery phrase (spec §25.52Y.42) and the walletCredential phrase answer (QA-only; its cases are kept on the qa branch). The phrase is the public BIP-39
  * test vector of mnemonic-derivation-vectors MI-1 (eoa 0x9858…); it is not a real wallet. Upgrade cases U-A1 and U-A2 (§25.52Y.40 第 5 项).
  */
 class NativeMnemonicStoreTest {
@@ -137,46 +137,6 @@ class NativeMnemonicStoreTest {
         assertKeptOnlyIsolated(files)
     }
 
-    /** walletCredential: G1 and G2 with a stored phrase answer the mnemonic; G0 is no_key. */
-    @Test
-    fun walletCredentialAnswersTheStoredPhraseInG1AndG2() {
-        val v = vault(NativeTestWrap(), NativeTestFiles())
-        v.importMnemonicKey(eoa, keyOf(phrase), phrase)
-        for (gate in listOf(NoKeyGate.Gate.G1, NoKeyGate.Gate.G2)) {
-            val a = WalletCredential.answer(v, gate)
-            assertTrue("$gate", a is WalletCredential.Answer.Ok)
-            val r = (a as WalletCredential.Answer.Ok).result
-            assertEquals("mnemonic", r.getString("credentialKind"))
-            assertEquals(phrase, r.getString("mnemonic"))
-            assertEquals(eoa, r.getString("eoa"))
-            assertFalse(r.has("eoaPrivateKey"))
-        }
-        assertEquals("no_key", (WalletCredential.answer(v, NoKeyGate.Gate.G0) as WalletCredential.Answer.Refused).code)
-    }
-
-    /** walletCredential with a phrase that cannot be read: unavailable, and the key is not given in its place (spec 25.52Y.42 第 5 项). */
-    @Test
-    fun unreadablePhraseIsUnavailableNotTheKey() {
-        val files = NativeTestFiles()
-        val v = vault(NativeTestWrap(), files)
-        v.importMnemonicKey(eoa, keyOf(phrase), phrase)
-        files.map[NativeWalletVault.MNEM] = "{\"record\":1,\"eoa\":\"$eoa\",\"sealed\":\"00\"}".toByteArray(Charsets.UTF_8)
-        val a = WalletCredential.answer(v, NoKeyGate.Gate.G1)
-        assertEquals("unavailable", (a as WalletCredential.Answer.Refused).code)
-    }
-
-    /** walletCredential with an unreadable record answers unavailable (retryable), not no_key. */
-    @Test
-    fun walletCredentialOnAnUnreadableRecordIsUnavailable() {
-        val files = NativeTestFiles()
-        val wrap = NativeTestWrap()
-        val v = vault(wrap, files)
-        v.importMnemonicKey(eoa, keyOf(phrase), phrase)
-        wrap.openOverride = { ByteArray(32) { 9 } }
-        val a = WalletCredential.answer(v, NoKeyGate.Gate.G2)
-        assertEquals("unavailable", (a as WalletCredential.Answer.Refused).code)
-    }
-
     /** The marker of a record without a phrase is unchanged from before this rule (existing devices keep their marker). */
     @Test
     fun markerWithoutPhraseIsTheRecordDigestAsBefore() {
@@ -204,8 +164,7 @@ class NativeMnemonicStoreTest {
         val s = upgraded.state()
         assertEquals(eoa, (s as State.Ready).eoa)
         assertTrue(upgraded.mnemonicOf() is MnemonicRead.Missing)
-        // W-L5: a key-only account answers walletCredential unavailable, and the address path still works.
-        assertEquals("unavailable", (WalletCredential.answer(upgraded, NoKeyGate.Gate.G1) as WalletCredential.Answer.Refused).code)
+        // W-L5: the address path still works for a key-only account (the walletCredential answer is QA-only, qa branch).
         assertEquals(eoa, (WalletCredential.eoaAddress(upgraded, NoKeyGate.Gate.G1) as WalletCredential.Answer.Ok).result.getString("eoa"))
         assertEquals(before.keys, files.map.keys)
         for ((name, bytes) in before) assertArrayEquals("$name changed on upgrade", bytes, files.map[name])
@@ -226,17 +185,6 @@ class NativeMnemonicStoreTest {
         for ((name, bytes) in before) assertArrayEquals("$name changed on restart", bytes, files.map[name])
     }
 
-    /** W-L5 (spec 25.52Y.42 第 8 项 (8e)): a key-only account answers walletCredential unavailable; no key and no {eoa}. */
-    @Test
-    fun keyOnlyAccountWalletCredentialIsUnavailableAndGivesNoKey() {
-        val v = vault(NativeTestWrap(), NativeTestFiles())
-        v.importKey(eoa, keyOf(phrase))
-        for (gate in listOf(NoKeyGate.Gate.G1, NoKeyGate.Gate.G2)) {
-            val a = WalletCredential.answer(v, gate) as WalletCredential.Answer.Refused
-            assertEquals("unavailable", a.code)
-        }
-    }
-
     /** W-L4 (r3ny): walletEoaAddress answers only the address in G1 and in G2 (unchanged). */
     /** U-A15: walletEoaAddress answers only the address, in G1 and G2; G0 is no_key; it never carries the key. */
     @Test
@@ -251,14 +199,13 @@ class NativeMnemonicStoreTest {
         assertEquals("no_key", (WalletCredential.eoaAddress(v, NoKeyGate.Gate.G0) as WalletCredential.Answer.Refused).code)
     }
 
-    /** U-A16: a 32-byte-key device whose page copy was cleared: walletCredential is unavailable (W-L5) and walletEoaAddress gives the address. */
+    /** U-A16: a 32-byte-key device whose page copy was cleared still gives its address on walletEoaAddress after a restart. */
     @Test
-    fun clearedKeyOnlyDeviceGivesTheSameAddressOnBothPaths() {
+    fun clearedKeyOnlyDeviceGivesTheAddressAfterRestart() {
         val wrap = NativeTestWrap()
         val files = NativeTestFiles()
         vault(wrap, files).importKey(eoa, keyOf(phrase))
         val restarted = vault(wrap, files)
-        assertEquals("unavailable", (WalletCredential.answer(restarted, NoKeyGate.Gate.G1) as WalletCredential.Answer.Refused).code)
         val addr = (WalletCredential.eoaAddress(restarted, NoKeyGate.Gate.G1) as WalletCredential.Answer.Ok).result
         assertEquals(eoa, addr.getString("eoa"))
     }
@@ -279,7 +226,6 @@ class NativeMnemonicStoreTest {
         assertEquals(eoa, (v.state() as State.Ready).eoa)
         assertArrayEquals(keyOf(phrase), v.unlock())
         assertTrue(v.mnemonicOf() is MnemonicRead.Missing)
-        assertEquals("unavailable", (WalletCredential.answer(v, NoKeyGate.Gate.G1) as WalletCredential.Answer.Refused).code)
         assertEquals(eoa, (WalletCredential.eoaAddress(v, NoKeyGate.Gate.G1) as WalletCredential.Answer.Ok).result.getString("eoa"))
         assertEquals(before.keys, files.map.keys)
         for ((name, bytes) in before) assertArrayEquals("$name changed", bytes, files.map[name])

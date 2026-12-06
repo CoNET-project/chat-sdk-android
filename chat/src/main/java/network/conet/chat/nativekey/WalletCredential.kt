@@ -1,25 +1,18 @@
 package network.conet.chat.nativekey
 
-import network.conet.chat.BuildConfig
 import org.json.JSONObject
 
 /**
  * The SDK side of the wallet answers (spec §25.52Y.38 第 3 项; §25.52Y.42 第 5 项, r3nu).
  *
- * `walletCredential`:
- *  - an account with a stored recovery phrase answers the phrase (kind: mnemonic; no key field);
- *  - a key-only account (a legacy device, or one whose page copy was cleared) answers `unavailable` (W-L5). No private key is
- *    returned on any path;
- *  - a phrase account whose phrase cannot be read answers `unavailable`, never the key.
+ * `walletCredential` is refused in the formal build (`not_trusted`, see [WalletCredentialBridge]). Its phrase answer and the unseal path
+ * are QA-only and are kept on the qa branch (qa/sdk-android-hooks-20261205). No private key is returned on any path.
  *
  * `walletEoaAddress` answers only the address, derived from the stored key, checked against the record (spec §25.52Y.42 第 5 项 (c)).
- *
- * Neither is registered on the bridge. The shell trust gate (§25.52Y.38 第 2 项) and the capability bit `wallet.credential.v1` come first.
  */
 object WalletCredential {
     const val NO_KEY = "no_key"
     const val UNAVAILABLE = "unavailable"
-    const val KIND_MNEMONIC = "mnemonic"
 
     sealed class Answer {
         /** The `result` of an ok ack. */
@@ -27,25 +20,6 @@ object WalletCredential {
 
         /** An error code. The caller answers `ok: false` with this code and does not fall back to another source. */
         class Refused(val code: String) : Answer()
-    }
-
-    /** `walletCredential` for [gate]. G1 and G2 may ask (§25.52Y.42 第 5 项 (d)); G0 is `no_key`. Nothing is logged. */
-    fun answer(vault: NativeWalletVault, gate: NoKeyGate.Gate): Answer {
-        if (gate == NoKeyGate.Gate.G0) return Answer.Refused(NO_KEY)
-        val state = vault.state()
-        if (state !is NativeWalletVault.State.Ready) return Answer.Refused(UNAVAILABLE)
-        return when (val read = vault.mnemonicOf()) {
-            // mnemonicOf has already checked that the phrase derives the record's key and address (§25.52Y.38 第 3 项 (f)).
-            is NativeWalletVault.MnemonicRead.Stored ->
-                if (read.eoa != state.eoa) Answer.Refused(UNAVAILABLE)
-                else Answer.Ok(
-                    JSONObject().put("eoa", state.eoa).put("credentialKind", KIND_MNEMONIC)
-                        .put("mnemonic", read.phrase),
-                )
-            // W-L5 (spec 25.52Y.42 第 8 项 (8e)): a key-only account answers unavailable. No key is returned on any path.
-            is NativeWalletVault.MnemonicRead.Missing -> Answer.Refused(UNAVAILABLE)
-            is NativeWalletVault.MnemonicRead.Unavailable -> Answer.Refused(UNAVAILABLE)
-        }
     }
 
     /** `walletEoaAddress` for [gate]: the address only (G1 and G2, §25.52Y.42 第 5 項 (d)); G0 is `no_key`. */
@@ -126,72 +100,21 @@ internal object WalletEoaAddressBridge {
 }
 
 /**
- * The window-channel `walletCredential` (spec 25.52Y.38 第 2 项 (e), 第 3 项, 第 4 项, 第 6 项 (b); 25.52Y.44).
- *
- * Order: the request shape (reqId); the SDK's own declaration (the bit is declared only in a QA build) answers `not_trusted` before anything
- * is read; a key-named field is `key_over_bridge_refused` (names only); the shape of the request; then the gate, the state, and the answer.
- * The answer carries the recovery phrase and a hardware-wrapped `blob` for the shell's storage. Unseal (`mode: "unseal"` with `blob`) returns
- * the phrase again after checking the blob's AAD against the account. A key-only account answers `unavailable` (W-L5). PGP never leaves the SDK.
+ * The window-channel `walletCredential` in the formal build (spec 25.52Y.38 第 2 项 (e); 25.52Y.44). The SDK does not declare
+ * wallet.credential.v1, so a request with a valid reqId answers `not_trusted`. Nothing else is read: no key name, no shape and no vault.
+ * The phrase answer and its unseal exist only in the QA build (qa branch qa/sdk-android-hooks-20261205).
  */
 internal object WalletCredentialBridge {
     const val NAME = "walletCredential"
     const val NOT_TRUSTED = "not_trusted"
-    const val KEY_REFUSED = "key_over_bridge_refused"
 
-    /** The SDK's own declaration (spec 25.52Y.38 第 2 项 (e)): true only in a QA build. */
-    fun sdkDeclares(qaBuild: Boolean = BuildConfig.WALLET_CREDENTIAL_QA): Boolean = qaBuild
-
-    /** A name that carries key material (spec 25.52O.2): the key-shaped names and the eoa private key. */
-    fun isKeyMaterialName(name: String): Boolean = ShellRecordPolicy.isKeyShaped(name) || name == "eoaPrivateKey"
-
-    /** The answer. [current] is called only after the declaration, the reqId and the shape are checked. */
-    fun answer(declared: Boolean, body: JSONObject, current: () -> Pair<NativeWalletVault, NoKeyGate.Gate>): JSONObject {
+    /** The formal answer. It takes no vault, so the vault is not read on any path. */
+    fun answer(body: JSONObject): JSONObject {
         val rawId = body.opt("reqId")
         val echo: Any = if (ShellRecordPolicy.reqIdValid(rawId)) rawId!! else JSONObject.NULL
         if (!ShellRecordPolicy.reqIdValid(rawId)) return fail(echo, "bad_request")
-        if (!declared) return fail(echo, NOT_TRUSTED)
-        val names = ShellRecordPolicy.keysOf(body)
-        if (names.any { isKeyMaterialName(it) }) return fail(echo, KEY_REFUSED)
-        if (names.any { it !in setOf("type", "reqId", "mode", "blob") }) return fail(echo, "bad_request")
-        val mode = body.opt("mode")
-        val blob = body.opt("blob")
-        if (mode != null && mode != "unseal") return fail(echo, "bad_request")
-        if ((mode == "unseal") != (blob != null)) return fail(echo, "bad_request")
-        if (blob != null && blob !is String) return fail(echo, "bad_request")
-        // An unreadable vault or store is unknown: not_ready, one answer for this reqId (25.52Y.84), never an exception out of the bridge.
-        return try {
-            val (vault, gate) = current()
-            if (gate == NoKeyGate.Gate.G0) return fail(echo, WalletCredential.NO_KEY)
-            val state = vault.state()
-            if (state !is NativeWalletVault.State.Ready) return fail(echo, WalletCredential.UNAVAILABLE)
-            if (mode == "unseal") unseal(echo, vault, state.eoa, blob as String) else obtain(echo, vault, state.eoa)
-        } catch (_: Exception) {
-            fail(echo, "not_ready")
-        }
+        return fail(echo, NOT_TRUSTED)
     }
-
-    private fun obtain(echo: Any, vault: NativeWalletVault, eoa: String): JSONObject {
-        val read = vault.mnemonicOf()
-        if (read !is NativeWalletVault.MnemonicRead.Stored || read.eoa != eoa) return fail(echo, WalletCredential.UNAVAILABLE)
-        val blob = vault.sealBlob(eoa, read.phrase.toByteArray(Charsets.UTF_8)) ?: return fail(echo, WalletCredential.UNAVAILABLE)
-        return ok(echo, JSONObject().put("eoa", eoa).put("credentialKind", WalletCredential.KIND_MNEMONIC)
-            .put("mnemonic", read.phrase).put("blob", blob))
-    }
-
-    private fun unseal(echo: Any, vault: NativeWalletVault, eoa: String, blob: String): JSONObject {
-        val phrase = vault.openBlob(eoa, blob) ?: return fail(echo, WalletCredential.UNAVAILABLE)
-        val key = MnemonicDerivation.deriveKey(phrase) ?: return fail(echo, WalletCredential.UNAVAILABLE)
-        val derived = try {
-            WalletAddress.fromPrivateKey(key)
-        } finally {
-            key.fill(0)
-        }
-        if (derived != eoa) return fail(echo, WalletCredential.UNAVAILABLE)
-        return ok(echo, JSONObject().put("eoa", eoa).put("credentialKind", WalletCredential.KIND_MNEMONIC).put("mnemonic", phrase))
-    }
-
-    private fun ok(echo: Any, result: JSONObject): JSONObject =
-        JSONObject().put("type", "ack").put("reqId", echo).put("ok", true).put("result", result)
 
     private fun fail(echo: Any, code: String): JSONObject =
         JSONObject().put("type", "ack").put("reqId", echo).put("ok", false).put("error", code)

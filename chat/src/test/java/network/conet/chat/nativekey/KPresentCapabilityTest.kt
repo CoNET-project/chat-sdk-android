@@ -1,8 +1,8 @@
 package network.conet.chat.nativekey
 
 import network.conet.chat.BeamioConetChatProtocol
-import network.conet.chat.BuildConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,15 +32,14 @@ class KPresentCapabilityTest {
 
     /**
      * Formal hello (2026-11-16): identity.native-keys.v1 is declared by every build, directly after kPresent. The formal
-     * configuration carries no QA name: wallet.credential.v1 is absent unless the wallet-credential QA switch is set (QA-only).
+     * configuration carries no QA name: wallet.credential.v1 is not declared by the formal build (its QA declaration is on the qa branch).
      */
     @Test
     fun theFormalHelloDeclaresNativeKeysAndNoQaName() {
         val names = BeamioConetChatProtocol.CAPABILITIES
         assertTrue(names.contains("identity.native-keys.v1"))
         assertEquals("identity.native-keys.v1", names[names.indexOf("identity.kpresent.v1") + 1])
-        assertEquals(BuildConfig.WALLET_CREDENTIAL_QA, names.contains("wallet.credential.v1"))
-        assertTrue("the formal build has no wallet-credential QA switch", !BuildConfig.WALLET_CREDENTIAL_QA)
+        assertFalse("the formal build does not declare wallet.credential.v1", names.contains("wallet.credential.v1"))
         val hello = BeamioConetChatProtocol.helloResult().getJSONArray("capabilities")
         for (i in 0 until hello.length()) {
             assertTrue("no QA name in hello: ${hello.getString(i)}", !hello.getString(i).lowercase().contains("qa"))

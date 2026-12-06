@@ -227,8 +227,9 @@ def vendor_pin_for(rel, sha, cfg):
     return None
 
 
-def check_buildconfig(path, expect):
-    """Compare the generated formal BuildConfig fields with the list's formal_buildconfig_expect. Returns (ok, detail list)."""
+def check_buildconfig(path, expect, absent=()):
+    """Compare the generated formal BuildConfig fields with the list's formal_buildconfig_expect, and require that every name in
+    formal_buildconfig_absent is not generated at all (a removed QA switch must not come back as a field). Returns (ok, detail list)."""
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         text = f.read()
     found = {}
@@ -243,6 +244,12 @@ def check_buildconfig(path, expect):
         if got != want:
             ok = False
         detail.append({"field": name, "expected": want, "got": got, "status": status})
+    for name in absent:
+        got = found.get(name)
+        status = "ok" if got is None else "PRESENT"
+        if got is not None:
+            ok = False
+        detail.append({"field": name, "expected": "absent", "got": got, "status": status})
     return ok, detail
 
 
@@ -346,7 +353,7 @@ def run_gate(root, cfg, prefixes=None, label="gate"):
     # formal BuildConfig evidence (generated before packaging; the formal values must match the list)
     res["formal_buildconfig"] = None
     if cfg.get("_buildconfig"):
-        ok_bc, detail = check_buildconfig(cfg["_buildconfig"], cfg.get("formal_buildconfig_expect", {}))
+        ok_bc, detail = check_buildconfig(cfg["_buildconfig"], cfg.get("formal_buildconfig_expect", {}), cfg.get("formal_buildconfig_absent", []))
         res["formal_buildconfig"] = {"ok": ok_bc, "detail": detail, "file_sha256": sha256_file(cfg["_buildconfig"])}
 
     # report-only scopes
@@ -496,25 +503,30 @@ def selftest(repo, cfg, list_path, out):
         fx11 = os.path.join(tmp, "fx11")
         make_fixture(fx11, build_extra='\nandroid { buildTypes { create("qa") { } } }\n')
         check("N11 build variant (buildTypes qa) in build chain", True, fx11)
-        # N9 BuildConfig with a QA switch on: must FAIL; N10 formal values: must PASS
+        # N9 BuildConfig with a QA switch on: must FAIL; N9b the switch field present with its false value: must FAIL (the name must be
+        # absent); N10 formal values (no QA field generated): must PASS
         bc_ok = os.path.join(tmp, "BuildConfig.ok.java")
         bc_bad = os.path.join(tmp, "BuildConfig.bad.java")
+        bc_false = os.path.join(tmp, "BuildConfig.false.java")
         base_bc = ("package network.conet.chat;\npublic final class BuildConfig {\n"
                    "  public static final boolean ACCOUNT_CREATE_REGISTER = true;\n"
                    "  public static final boolean HISTORY_WRITES = true;\n"
-                   "  public static final String VERSION_NAME = \"0.2.35\";\n"
-                   "  public static final boolean WALLET_CREDENTIAL_QA = %s;\n}\n")
+                   "  public static final String VERSION_NAME = \"0.2.35\";\n%s}\n")
         with open(bc_ok, "w", encoding="utf-8") as f:
-            f.write(base_bc % "false")
+            f.write(base_bc % "")
         with open(bc_bad, "w", encoding="utf-8") as f:
-            f.write(base_bc % "true")
+            f.write(base_bc % "  public static final boolean WALLET_CREDENTIAL_QA = true;\n")
+        with open(bc_false, "w", encoding="utf-8") as f:
+            f.write(base_bc % "  public static final boolean WALLET_CREDENTIAL_QA = false;\n")
         fx_bc = os.path.join(tmp, "fxbc")
         make_fixture(fx_bc)
         saved = cfg.get("_buildconfig")
         cfg["_buildconfig"] = bc_ok
-        check("N10 formal BuildConfig values", False, fx_bc)
+        check("N10 formal BuildConfig values (no QA field generated)", False, fx_bc)
         cfg["_buildconfig"] = bc_bad
         check("N9 BuildConfig with WALLET_CREDENTIAL_QA=true", True, fx_bc)
+        cfg["_buildconfig"] = bc_false
+        check("N9b BuildConfig with WALLET_CREDENTIAL_QA present (false)", True, fx_bc)
         cfg["_buildconfig"] = saved
         # N7 the whole ee6f929 QA switches: base commit with QA must fail (ancestor control, run on a real commit)
         if repo:
