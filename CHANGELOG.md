@@ -12,6 +12,7 @@
 - The hello capability list is unchanged from 0.2.37. `sdkVersion` reports 0.2.38.
 - Shared non-offer admission vectors: `chat/src/test/resources/voice-v4/vectors/wire/non-offer-admission-shared.json`, 32 cases, ASCII only.
 - A stored phrase record without a canonical address field is treated as holding no phrase, so the wallet status is no longer reported `unlocked` for it.
+- An inbound call control (end, timeout, reject, ringing) is delivered only when its signal is in the signed `text` of the chat line; a control object held in any other field of the line is ignored.
 
 ## 0.2.37
 
