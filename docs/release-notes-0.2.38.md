@@ -1,6 +1,6 @@
 # network.conet:chat 0.2.38 — behaviour changes
 
-Version 0.2.38 follows 0.2.37 (commit `0297231`). Scope is D91 / protocol 5A: discard unknown inbound `voice*` chat types, shared non-offer admission with retained-call binding, and product/vector alignment. No passcode / `wallet.passcode.v1` work (J240).
+Version 0.2.38 follows 0.2.37 (commit `0297231`). Scope is D91 / protocol 5A: discard unknown inbound `voice*` chat types, shared non-offer admission with retained-call binding, product/vector alignment, and D91 cont.5 removal of the six passcode bridge commands (plus UnlockForCall). No `wallet.passcode.v1` capability (J240).
 
 ## Unknown `voice*` type discard
 
@@ -18,6 +18,15 @@ Version 0.2.38 follows 0.2.37 (commit `0297231`). Scope is D91 / protocol 5A: di
 ## Shared vectors
 
 - `chat/src/test/resources/voice-v4/vectors/wire/non-offer-admission-shared.json` — 5 positive and 10 negative cases, each with `layer` (`sdk_inbound` or `host_accept`). Hashed in `voice-v4/SHA256SUMS`. Regenerated only via committed Kotlin GenTest (`-Dvoice.v4.regen=true`).
+
+## D91 cont.5 — passcode bridge removed
+
+- Bridge commands removed: `passcodeProvision`, `passcodeUnlock`, `passcodeStatus`, `passcodeChange`, `passcodeDisable`, and UnlockForCall. Unregistered names answer `unknown_command` before the no-key gate.
+- Kept: `pwaWalletSync`, IncomingCalls, PasscodeRecordStore cleanup, hello 19, `voiceV4Mark*`.
+
+## J253 — inbound nest depth
+
+- `BeamioVoiceInboundGuard` refuses at nested depth ≥ 8 (take-strict, aligned with iOS). Shared wire vectors include a depth-9 unknown `voice*` reject (`max_depth`) and a within-depth text accept.
 
 ## Hello
 

@@ -7,6 +7,8 @@
 - Retained-call registry in `VoiceV4CallStage` (cap 1000, expiry from offer `expiresAt`) filled on verified outbound/inbound offers.
 - Shared vectors `non-offer-admission-shared.json`: 5 positive / 10 negative cases with per-case `layer` (`sdk_inbound` | `host_accept`).
 - Hello remains 19 capabilities; no passcode capability.
+- D91 cont.5: remove bridge commands `passcodeProvision` / `passcodeUnlock` / `passcodeStatus` / `passcodeChange` / `passcodeDisable` and `UnlockForCall`. Unregistered names answer `unknown_command` before the no-key gate. Keep `pwaWalletSync`, IncomingCalls, PasscodeRecordStore cleanup, hello 19, and `voiceV4Mark*`.
+- J253: `BeamioVoiceInboundGuard` refuses at nested depth ≥ 8 (take-strict, aligned with iOS). Shared wire vectors add depth-9 unknown `voice*` reject (`max_depth`) and within-depth text accept.
 
 ## 0.2.37
 
