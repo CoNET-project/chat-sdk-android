@@ -4576,6 +4576,15 @@ object BeamioConetChatModule {
                 )
                 return@verifyEnvelope
             }
+            // Unknown voice* types: drop before classify (iOS BeamioVoiceMailboxGuard).
+            // voice_message_v1 is kept; the six call-signal types keep existing admit gates.
+            if (BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType(plaintext)) {
+                emitEvent(
+                    JSONObject().put("type", "event:log").put("level", "info")
+                        .put("message", "inbound unknown voice* type — drop"),
+                )
+                return@verifyEnvelope
+            }
             val voiceSignal = BeamioConetChatCallSignal.classify(plaintext)
             if (voiceSignal != null) {
                 val parsed = voiceSignal.signalJson?.let { runCatching { JSONObject(it) }.getOrNull() }
