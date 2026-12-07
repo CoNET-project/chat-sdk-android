@@ -153,6 +153,16 @@ internal class AddressPgpChain internal constructor(
         )
     }
 
+    /**
+     * The record's `pgpKeyID` as the chain holds it: the key ID of the encryption subkey (not the primary key's). Raw text, not normalised; the
+     * caller compares it. Null when no endpoint answered or the record does not exist.
+     */
+    fun recordPgpKeyId(): String? {
+        if (!chainOk) return null
+        val r = record ?: return null
+        return if (r.exists) r.pgpKeyId else null
+    }
+
     override fun registeredKeyFailure(): String? = when {
         source == null -> failure ?: "not_a_gate_read"
         !chainOk -> failure ?: "unreadable"

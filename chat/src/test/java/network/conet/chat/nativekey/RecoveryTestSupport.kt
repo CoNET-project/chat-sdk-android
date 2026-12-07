@@ -151,8 +151,8 @@ internal object ChainFixture {
     private fun hex(b: ByteArray) = "0x" + b.joinToString("") { "%02x".format(it) }
 
     /** The `_pgpKeys` answer: [stored] is exactly what the chain holds in `publicKeyArmored` (a base64 text for a real record); null is "no record". */
-    fun recordHex(stored: String?): String {
-        val a = string("")
+    fun recordHex(stored: String?, pgpKeyId: String = ""): String {
+        val a = string(pgpKeyId)
         val p = string(stored ?: "")
         val c = string("")
         val head = word(128) + word(128L + a.size) + word(128L + a.size + p.size) + word(if (stored != null) 1 else 0)
