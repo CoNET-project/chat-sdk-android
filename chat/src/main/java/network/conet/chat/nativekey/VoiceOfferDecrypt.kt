@@ -84,6 +84,11 @@ object VoiceOfferDecrypt {
             CallKeyJudgeFlow.shared.request(
                 localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
                 CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa),
+                onFirst = { v ->
+                    CallKeyNotes.onFirstVerdict(app, localEoa, verified.callId, verified.sessionId, verified.from, v, nowMs) {
+                        network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
+                    }
+                },
             ) { }
         }
         return verified

@@ -1180,6 +1180,10 @@ object BeamioConetChatModule {
                 },
             )
             history.onLocalEvent = { ev -> emitEvent(localEventJson(ev)) }
+            // Key-judgement notes queued for this account are written once its history has adopted a head (CallKeyNotes).
+            history.onHeadAdopted = {
+                network.conet.chat.nativekey.CallKeyNotes.drainOnAdoption(ctx, s.eoa, network.conet.chat.nativekey.CallKeyNotes.sinkFor(history))
+            }
             s.history?.destroy()
             s.history = history
             // Protocol item 4 (M1): the prewarm store is destroyed before the page store is prepared, so the two never open the same file.
@@ -3412,8 +3416,15 @@ object BeamioConetChatModule {
             s.eoa, callId, sessionId, callerEoa,
             now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
             network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, callerEoa, s.eoa),
+            onFirst = { v ->
+                network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, callId, sessionId, callerEoa, v, now) { keyNoteSinkFor(s.eoa) }
+            },
         ) { }
     }
+
+    /** The key-judgement note sink of [eoa]'s history when that account is the current session; null otherwise. */
+    internal fun keyNoteSinkFor(eoa: String): network.conet.chat.nativekey.CallKeyNotes.Sink? =
+        currentSession()?.takeIf { it.eoa == eoa }?.history?.let { network.conet.chat.nativekey.CallKeyNotes.sinkFor(it) }
 
     /** Host lifecycle hooks: chat controls stop applying once CVC2 channels are active. */
     fun voiceV4MarkActive(callId: String, sessionId: String) = VoiceV4CallStage.markActive(callId, sessionId)
@@ -4421,6 +4432,11 @@ object BeamioConetChatModule {
                         s.eoa, d.callId, d.sessionId, d.from,
                         now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
                         network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa),
+                        onFirst = { v ->
+                            network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, v, now) {
+                                keyNoteSinkFor(s.eoa)
+                            }
+                        },
                     ) { verdict ->
                         if (verdict.passed) main.post {
                             if (currentSession() !== s) return@post

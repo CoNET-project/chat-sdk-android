@@ -58,7 +58,13 @@ internal class CallKeyJudgeFlow(
     /** Called once per requested key with the first verdict, on the judge's thread: `(callId, sessionId, from, verdict wire value)`. */
     @Volatile var observer: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)? = null
 
-    private class Pending(val callId: String, val sessionId: String, val from: String, val expiresAt: Long)
+    private class Pending(
+        val callId: String,
+        val sessionId: String,
+        val from: String,
+        val expiresAt: Long,
+        val onFirst: ((CallerKeyJudge.Verdict) -> Unit)?,
+    )
     private class Settled(val verdict: CallerKeyJudge.Verdict, val expiresAt: Long)
 
     private val lock = Any()
@@ -70,11 +76,13 @@ internal class CallKeyJudgeFlow(
 
     /**
      * Asks for the verdict of this call. [onDone] runs with the verdict: at once when it is already known, otherwise when the judgement settles
-     * (on the judge's thread). [work] is the judgement; it runs at most once per key while the verdict is pending.
+     * (on the judge's thread). [work] is the judgement; it runs at most once per key while the verdict is pending. [onFirst] runs once per key,
+     * with the first verdict recorded for it, whichever request started the judgement.
      */
     fun request(
         localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, nowMs: Long,
-        work: () -> CallerKeyJudge.Verdict, onDone: (CallerKeyJudge.Verdict) -> Unit,
+        work: () -> CallerKeyJudge.Verdict, onFirst: ((CallerKeyJudge.Verdict) -> Unit)? = null,
+        onDone: (CallerKeyJudge.Verdict) -> Unit,
     ) {
         val key = keyOf(localEoa, callId, sessionId)
         var known: CallerKeyJudge.Verdict? = null
@@ -96,7 +104,7 @@ internal class CallKeyJudgeFlow(
         }
         known?.let { onDone(it); return }
         if (!start) return
-        val pending = Pending(callId, sessionId, from, expiresAt)
+        val pending = Pending(callId, sessionId, from, expiresAt, onFirst)
         timer.schedule({ settle(key, pending, CallerKeyJudge.Verdict.UNCONFIRMED) }, boundMs, TimeUnit.MILLISECONDS)
         worker.execute {
             val verdict = try {
@@ -127,13 +135,25 @@ internal class CallKeyJudgeFlow(
         if (first) {
             if (!final.passed) VoiceV4CallStage.markEnded(pending.callId, pending.sessionId)
             observer?.invoke(pending.callId, pending.sessionId, pending.from, final.wire)
+            pending.onFirst?.invoke(final)
         }
         waiters.forEach { it(final) }
     }
 
+    /** Runs [block] on the judge's single thread, after the judgements queued before it. Store read-modify-write goes through here. */
+    fun serial(block: () -> Unit) {
+        worker.execute {
+            try {
+                block()
+            } catch (_: Exception) {
+                // A failed store step is not a verdict; the note or pin is simply not written.
+            }
+        }
+    }
+
     /** Records [verdict] for a call now, without a judgement. Used where the verdict is already known (a seeded pass in tests). */
     internal fun settleNow(localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, verdict: CallerKeyJudge.Verdict) {
-        settle(keyOf(localEoa, callId, sessionId), Pending(callId, sessionId, from, expiresAt), verdict)
+        settle(keyOf(localEoa, callId, sessionId), Pending(callId, sessionId, from, expiresAt, null), verdict)
     }
 
     /** The verdict of this call while it is not expired, or null when none is known. */

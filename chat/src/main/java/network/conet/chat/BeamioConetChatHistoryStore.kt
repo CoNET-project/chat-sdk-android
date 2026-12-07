@@ -275,6 +275,15 @@ class BeamioConetChatHistoryStore(
 
     fun isReady(): Boolean = ready
 
+    /** True once a head of this account has been adopted, that is, the account has synced at least once. */
+    fun hasAdoptedHead(): Boolean = everSynced
+
+    /**
+     * Called each time a head is adopted, after [everSynced] is set. It must not block: it only schedules work. Set by the SDK for the key
+     * judgement notes; nothing else reads it.
+     */
+    var onHeadAdopted: (() -> Unit)? = null
+
     /**
      * Returns only after any [prepare] step that holds [keyLock] has finished, so a page store opened after this call never shares the file
      * with a half-open prewarm store (M1). Blocks for at most one local open or one queue-file write.
@@ -600,6 +609,7 @@ class BeamioConetChatHistoryStore(
         records = remote.toMutableList()
         syncedIndexHash = snap.indexHash ?: ""
         everSynced = true
+        onHeadAdopted?.invoke()
         // Did our last "done" write land? The registry consumes the nonce we signed; if the head
         // still shows that nonce, the relay answered success without writing (2026-11-05).
         val landing = awaitingLandingNonce
