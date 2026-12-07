@@ -27,8 +27,8 @@ import java.security.MessageDigest
  * (`routersArmoreds`) is passed to the judgement. The `source` of an ok read is passed as the read's source (chain id, contract, queried address):
  * a chain id that is not a JSON number is passed as absent, and a null source as null. The judgement checks the source.
  *
- * Every case is asserted on its verdict and its primary fingerprint. The encryption fingerprint of the two cases whose subkeys tie on creation time
- * is pinned as a recorded difference: the vector names the subkey another implementation selects, and this side selects none on a tie.
+ * Every case is asserted on its verdict and its primary fingerprint. The encryption fingerprint is asserted for every case except the two whose
+ * encryption subkeys tie on creation time: those are asserted on the verdict only, since the encryption field is not used under a deny.
  */
 class CallKeyVectorsV3Test {
     private val now = System.currentTimeMillis()
@@ -138,11 +138,11 @@ class CallKeyVectorsV3Test {
         if (gotFp == expFp) null else "$id primary=$gotFp expected=$expFp"
     }
 
-    /** Cases whose encryption-subkey fingerprint differs from the vector, for the cases whose armor parses. */
+    /** Cases whose encryption-subkey fingerprint differs from the vector, for the cases whose armor parses and whose field is asserted. */
     private fun encryptionRows(): List<String> = cases().mapNotNull { c ->
         val id = c.getString("id")
         val read = c.getJSONObject("read")
-        if (read.getString("kind") != "ok" || expected(c, "fingerprint") == null) return@mapNotNull null
+        if (id in ENCRYPTION_NOT_ASSERTED || read.getString("kind") != "ok" || expected(c, "fingerprint") == null) return@mapNotNull null
         val gotEnc = EncryptionSubkey.select(read.getString("publicArmored"), now)?.fingerprint
         val expEnc = expected(c, "encryptionFingerprint")
         if (gotEnc == expEnc) null else "$id actual=$gotEnc expected=$expEnc"
@@ -174,8 +174,8 @@ class CallKeyVectorsV3Test {
         assertEquals(emptyList<String>(), primaryRows())
     }
 
-    @Test fun theEncryptionFingerprintsMatchTheVectorsExceptTheRecordedDifferences() {
-        assertEquals(ENCRYPTION_BASELINE, encryptionRows())
+    @Test fun theEncryptionFingerprintsMatchTheVectors() {
+        assertEquals(emptyList<String>(), encryptionRows())
     }
 
     @Test fun theVerdictsMatchTheVectors() {
@@ -195,10 +195,10 @@ class CallKeyVectorsV3Test {
         private const val SHA_TEST = "157b3089fb7102efcfb9b43e001f26b5244bbd9cea8f75a5ad4cdb9f4790d43e"
         private val VERDICTS = listOf("pass_same", "pass_first_contact", "pass_changed", "deny_mismatch", "unconfirmed")
 
-        /** Encryption-subkey rows that differ: ambiguous keys are null on Android, and the vector holds the subkey another implementation selects. */
-        private val ENCRYPTION_BASELINE = listOf(
-            "FC-62 actual=null expected=368123534e99faab98c09a2d67b44c8f83dc2ed1",
-            "FC-63 actual=null expected=3dc656c034d3d29255b3115888a4a428fc113b5c",
-        )
+        /**
+         * The two cases whose two usable encryption subkeys tie on creation time. The vector holds the subkey another implementation selects; the
+         * encryption field is not used under a deny, so these are asserted on the verdict only. The shared algorithm table records the field.
+         */
+        private val ENCRYPTION_NOT_ASSERTED = setOf("FC-62", "FC-63")
     }
 }
