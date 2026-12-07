@@ -17,7 +17,7 @@ class VoiceV4AcceptKeyGateTest {
     private val callee by lazy { baseOffer.getString("to") }
 
     private fun sign(text: String): String? = Eip191Signer.sign(calleeKey, text.toByteArray(Charsets.UTF_8))
-    private fun prepared(role: String) = JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth") }
+    private fun prepared(role: String) = JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth"); it.remove("relay") }
 
     /** A copy of the offer with its own call ids, so each case has a verdict key of its own. */
     private fun offerWith(n: Int): JSONObject =
@@ -26,7 +26,7 @@ class VoiceV4AcceptKeyGateTest {
     private fun settle(o: JSONObject, v: CallerKeyJudge.Verdict, expiresAt: Long = now + 60_000L) =
         CallKeyJudgeFlow.shared.settleNow(callee, o.getString("callId"), o.getString("sessionId"), o.getString("from"), expiresAt, v)
 
-    private fun create(o: JSONObject): JSONObject = VoiceV4AcceptFactory.create(o, prepared("ev"), prepared("eV"), callee, now,
+    private fun create(o: JSONObject): JSONObject = VoiceV4AcceptFactory.create(o, prepared("ev"), prepared("eV"), "TESTRELAY3", "TESTRELAY4", callee, now,
         sample.getJSONObject("cv_pay").getLong("notAfter"), 1000, 60, ::sign)
 
     @Test fun withoutAVerdictAcceptIsRefused() {

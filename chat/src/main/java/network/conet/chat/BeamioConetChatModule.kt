@@ -3396,13 +3396,13 @@ object BeamioConetChatModule {
 
     /** Host-only r4 accept creation after matching unlock ACK, resume intent and authorize. */
     fun voiceV4CreateAccept(
-        offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject,
+        offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject, evRelay: String, eVRelay: String,
         nowMs: Long, notAfter: Long, maxBytes: Long, maxSeconds: Long,
     ): JSONObject {
         val owner = currentSession()?.eoa?.takeIf { it.isNotBlank() } ?: NativeSessionState.readyEoa()
         if (owner == null || !NativeSessionState.isReadyFor(owner) || !BeamioConetChatSignBroker.hasNativeSigner())
             return JSONObject().put("ok", false).put("error", "not_ready")
-        return VoiceV4AcceptFactory.create(offer, evPrepared, eVPrepared, owner, nowMs,
+        return VoiceV4AcceptFactory.create(offer, evPrepared, eVPrepared, evRelay, eVRelay, owner, nowMs,
             notAfter, maxBytes, maxSeconds) { BeamioConetChatSignBroker.signVoiceV4ForAccount(owner, it) }
     }
 

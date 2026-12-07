@@ -24,9 +24,10 @@ object VoiceV4AcceptFactory {
         return VoiceV4Wire.verifyAccept(retainedOffer, accept, callerEoa, nowMs)
     }
 
+    /** [evRelay] and [eVRelay] are the callee's receiving nodes for ev and eV (B6); they are signed inside the accept. */
     fun create(
-        offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject, calleeEoa: String,
-        nowMs: Long, notAfter: Long, maxBytes: Long, maxSeconds: Long,
+        offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject, evRelay: String, eVRelay: String,
+        calleeEoa: String, nowMs: Long, notAfter: Long, maxBytes: Long, maxSeconds: Long,
         sign: (String) -> String?,
     ): JSONObject {
         fun fail(code: String) = JSONObject().put("ok", false).put("error", code)
@@ -49,6 +50,9 @@ object VoiceV4AcceptFactory {
                 if (c.keys().asSequence().any { it !in preparedKeys } ||
                     !c.keys().asSequence().toSet().containsAll(preparedKeys - "tempPgpArmor")) return fail("channel")
             }
+            if (!VoiceV4Wire.relayIdOk(evRelay) || !VoiceV4Wire.relayIdOk(eVRelay)) return fail("relay")
+            ev.put("relay", evRelay)
+            eV.put("relay", eVRelay)
             val ids = listOf(offer.getString("callId"), offer.getString("sessionId"),
                 offer.getJSONObject("cv").getString("sid"), offer.getJSONObject("cV").getString("sid"),
                 ev.getString("sid"), eV.getString("sid"))

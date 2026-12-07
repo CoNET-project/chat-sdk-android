@@ -13,7 +13,7 @@ class VoiceV4R4Test {
     private val now = 1796256001000L
     private val calleeKey = ByteArray(32) { 0x22 }
     private fun sign(text: String): String? = Eip191Signer.sign(calleeKey, text.toByteArray(Charsets.UTF_8))
-    private fun prepared(sample: JSONObject, role: String) = JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth") }
+    private fun prepared(sample: JSONObject, role: String) = JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth"); it.remove("relay") }
 
     /** The accept gate needs the caller key judgement of this call to have passed; the vector's own call is seeded as a pass. */
     @Before fun seedPassVerdict() {
@@ -25,7 +25,7 @@ class VoiceV4R4Test {
     @Test fun calleeCreatesAndAuthenticatesCompleteAccept() {
         val offer = vector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer")
         val sample = vector.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept")
-        val result = VoiceV4AcceptFactory.create(offer, prepared(sample, "ev"), prepared(sample, "eV"),
+        val result = VoiceV4AcceptFactory.create(offer, prepared(sample, "ev"), prepared(sample, "eV"), "TESTRELAY3", "TESTRELAY4",
             offer.getString("to"), now, sample.getJSONObject("cv_pay").getLong("notAfter"),
             sample.getJSONObject("cv_pay").getLong("maxBytes"), sample.getJSONObject("cv_pay").getLong("maxSeconds"), ::sign)
         assertTrue(result.toString(), result.optBoolean("ok"))
@@ -43,7 +43,7 @@ class VoiceV4R4Test {
         val offer = vector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer")
         val sample = vector.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept")
         fun create(ev: JSONObject = prepared(sample, "ev"), signer: (String) -> String? = ::sign) =
-            VoiceV4AcceptFactory.create(offer, ev, prepared(sample, "eV"), offer.getString("to"), now,
+            VoiceV4AcceptFactory.create(offer, ev, prepared(sample, "eV"), "TESTRELAY3", "TESTRELAY4", offer.getString("to"), now,
                 sample.getJSONObject("cv_pay").getLong("notAfter"), 1000, 60, signer)
         assertEquals("sign_failed", create(signer = { null }).getString("error"))
         assertEquals("signature", create(signer = { Eip191Signer.sign(ByteArray(32) { 0x11 }, it.toByteArray()) }).getString("error"))

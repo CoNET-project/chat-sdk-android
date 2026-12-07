@@ -27,6 +27,10 @@ object VoiceV4Wire {
     private val channelRequired = setOf("sid", "key", "wk", "temp", "tempPgpFpr", "auth")
     private val authKeys = setOf("from", "validUntil", "sig")
     private val payKeys = setOf("role", "temp", "notAfter", "maxBytes", "maxSeconds", "sig")
+    // B6: accept ev/eV channels carry a required `relay`; offer cv/cV channels must not.
+    private const val RELAY_KEY = "relay"
+    private val relayId = Regex("^[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?$")
+    private val acceptChannelRoles = setOf("ev", "eV")
 
     private fun keys(o: JSONObject): Set<String> = o.keys().asSequence().toSet()
     private fun string(o: JSONObject, key: String): String? = o.opt(key) as? String
@@ -48,10 +52,15 @@ object VoiceV4Wire {
     fun channelsDigest(channels: List<Pair<String, JSONObject>>): String = sha(
         channels.joinToString("\n") { (role, c) ->
             val armor = string(c, "tempPgpArmor")
+            // B6: the accept's ev/eV rows end with " relay:<标识>"; the offer's cv/cV rows are unchanged.
+            val relay = if (role == "ev" || role == "eV") " relay:${string(c, "relay") ?: ""}" else ""
             "role:$role sid:${string(c, "sid")} key:${string(c, "key")} wk:${string(c, "wk")} " +
-                "temp:${string(c, "temp")} tempPgpFpr:${string(c, "tempPgpFpr")} armorSha256:${armor?.let(::sha) ?: ""}"
+                "temp:${string(c, "temp")} tempPgpFpr:${string(c, "tempPgpFpr")} armorSha256:${armor?.let(::sha) ?: ""}$relay"
         }
     )
+
+    /** B6 node identifier: the node-table domain, upper case, one DNS label. */
+    fun relayIdOk(value: String?): Boolean = value != null && relayId.matches(value)
 
     fun authCanonical(callId: String, sessionId: String, role: String, channel: JSONObject): String {
         val auth = channel.getJSONObject("auth")
@@ -111,7 +120,10 @@ object VoiceV4Wire {
 
     private fun channelOk(c: JSONObject, role: String, callId: String, sessionId: String, owner: String, expires: Long, now: Long): Boolean {
         val k = keys(c)
-        if (!k.containsAll(channelRequired) || !k.all { it in channelRequired || it == "tempPgpArmor" }) return false
+        val accept = role in acceptChannelRoles
+        val required = if (accept) channelRequired + RELAY_KEY else channelRequired
+        if (!k.containsAll(required) || !k.all { it in required || it == "tempPgpArmor" }) return false
+        if (accept && !relayIdOk(string(c, RELAY_KEY))) return false
         if (!sid.matches(string(c, "sid") ?: "") || !eoa.matches(string(c, "temp") ?: "")) return false
         if (!canonicalBase64(string(c, "key") ?: "") || !canonicalBase64(string(c, "wk") ?: "")) return false
         val fpr = string(c, "tempPgpFpr") ?: return false
@@ -140,7 +152,9 @@ object VoiceV4Wire {
         for (role in listOf("ev", "eV")) {
             val c = accept.optJSONObject(role) ?: return false
             val k = keys(c)
-            if (!k.containsAll(channelRequired) || !k.all { it in channelRequired || it == "tempPgpArmor" } ||
+            val required = channelRequired + RELAY_KEY
+            if (!k.containsAll(required) || !k.all { it in required || it == "tempPgpArmor" } ||
+                !relayIdOk(string(c, RELAY_KEY)) ||
                 !sid.matches(string(c, "sid") ?: "") || !eoa.matches(string(c, "temp") ?: "") ||
                 !canonicalBase64(string(c, "key") ?: "") || !canonicalBase64(string(c, "wk") ?: "")) return false
             if (keys(c.optJSONObject("auth") ?: return false) != authKeys) return false
