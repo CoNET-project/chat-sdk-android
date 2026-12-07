@@ -198,6 +198,37 @@ class EncryptionSubkeyTest {
         assertEquals("denied:binding_prefix", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
     }
 
+    /**
+     * Order does not decide the pinned choice (D246, aligned with iOS): sub 0 is unsupported (SHA-1 binding, unconfirmed) and sub 1 is invalid
+     * (flipped digest prefix). The invalid one denies, even though it comes second.
+     */
+    @Test fun anUnsupportedBeforeAnInvalidBindingDeniesThePinnedChoice() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 3] = 2 // sub 0: hash SHA-1, not verified here
+        val at = EncryptionSubkey.bindingSegments(k.binary)[1].prefix.first
+        bad[at] = (bad[at].toInt() xor 0x80).toByte() // sub 1: invalid digest prefix
+        assertEquals("denied:binding_prefix", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+    }
+
+    /** The same pair in the other order: an invalid binding first, an unsupported one second; still denied (D246, aligned with iOS). */
+    @Test fun anInvalidBeforeAnUnsupportedBindingDeniesThePinnedChoice() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        val at = EncryptionSubkey.bindingSegments(k.binary)[0].prefix.first
+        bad[at] = (bad[at].toInt() xor 0x80).toByte() // sub 0: invalid digest prefix
+        bad[EncryptionSubkey.bindingSegments(k.binary)[1].signed.first + 3] = 2 // sub 1: hash SHA-1, not verified here
+        assertEquals("denied:binding_prefix", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+    }
+
+    /** Only unsupported bindings on every subkey: the pinned choice stays unconfirmed (unchanged by the ordering fix). */
+    @Test fun allUnsupportedBindingsStayUnconfirmedOnThePinnedChoice() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        for (i in 0..1) bad[EncryptionSubkey.bindingSegments(k.binary)[i].signed.first + 3] = 2 // both: hash SHA-1
+        assertEquals("unverifiable:binding_hash", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+    }
+
     /** The only subkey expired is denied on first contact. */
     @Test fun anExpiredOnlySubkeyIsDeniedOnFirstContact() {
         val k = SubkeyFixture.build(listOf(SubSpec(2 * day, expireSec = 3_600)), now)

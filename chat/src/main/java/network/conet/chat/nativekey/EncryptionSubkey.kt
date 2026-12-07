@@ -120,10 +120,15 @@ internal object EncryptionSubkey {
         if (r.master.version != 4) return Reading.Denied("primary_version")
         if (r.subs.isEmpty()) return Reading.Denied("primary_only")
         if (strict) {
+            // Every binding is judged before the result is chosen: any Denied denies the choice, whatever the order of the subkeys; only when none
+            // is Denied does the first Unverifiable (unconfirmed) stand. This matches the iOS pinned path (any invalid binding means notUsable).
+            var firstUnverifiable: Reading? = null
             for (i in r.subs.indices) {
                 val rd = binding(r, i)
-                if (rd !is Reading.Usable) return rd
+                if (rd is Reading.Denied) return rd
+                if (rd is Reading.Unverifiable && firstUnverifiable == null) firstUnverifiable = rd
             }
+            firstUnverifiable?.let { return it }
         }
         val usable = ArrayList<Pair<PGPPublicKey, Selected>>()
         for ((i, sub) in r.subs.withIndex()) {
