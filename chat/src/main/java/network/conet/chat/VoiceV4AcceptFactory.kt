@@ -1,5 +1,6 @@
 package network.conet.chat
 
+import network.conet.chat.nativekey.CallKeyJudgeFlow
 import java.security.MessageDigest
 import org.json.JSONObject
 
@@ -31,6 +32,10 @@ object VoiceV4AcceptFactory {
         fun fail(code: String) = JSONObject().put("ok", false).put("error", code)
         try {
             if (!eoa.matches(calleeEoa)) return fail("account")
+            // The caller key judgement of this call must have passed (pass_*); until then nothing is accepted, whatever the page sent.
+            if (!CallKeyJudgeFlow.shared.passed(calleeEoa, offer.optString("callId"), offer.optString("sessionId"), nowMs)) {
+                return fail("not_approved")
+            }
             VoiceV4Wire.verifyOffer(offer, calleeEoa, nowMs)?.let { return fail("offer:$it") }
             val expires = offer.getLong("expiresAt")
             if (nowMs !in 0..MAX_SAFE || notAfter !in 0..MAX_SAFE ||

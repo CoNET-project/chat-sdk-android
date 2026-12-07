@@ -1,0 +1,147 @@
+package network.conet.chat.nativekey
+
+import android.content.Context
+import network.conet.chat.VoiceV4CallStage
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
+
+/**
+ * The caller key judgement of incoming calls, run once per (account, callId, sessionId). Nothing blocks: a caller passes a continuation and returns.
+ *
+ *  - A verdict is kept until the offer's expiry. Every later request of the same call gets that verdict; the judgement does not run again.
+ *  - The first verdict recorded for a key stands. A judgement still running at [boundMs] is recorded as [CallerKeyJudge.Verdict.UNCONFIRMED]; a
+ *    late result is discarded (first verdict wins).
+ *  - A verdict that does not pass ends the call locally ([VoiceV4CallStage.markEnded]), and [observer] is told the first verdict of the key, pass or
+ *    not, so the shell can close its call window on a refusal.
+ */
+internal class CallKeyJudgeFlow(
+    private val boundMs: Long = BOUND_MS,
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("callkey-judge")),
+    private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(daemonThreads("callkey-bound")),
+) {
+    companion object {
+        /** The bound of one judgement: the iOS chain-read timeout (8 seconds). */
+        const val BOUND_MS = 8_000L
+
+        /** The lifetime of a verdict when the offer's expiry is not known here: the replay window (20 minutes). */
+        const val UNKNOWN_EXPIRY_TTL_MS = 1_200_000L
+
+        private const val MAX_SETTLED = 1000
+        private val EOA = Regex("^0x[0-9a-f]{40}$")
+
+        val shared: CallKeyJudgeFlow by lazy { CallKeyJudgeFlow() }
+
+        private fun daemonThreads(name: String): ThreadFactory = ThreadFactory { r -> Thread(r, name).apply { isDaemon = true } }
+
+        /**
+         * The judgement of one incoming call on the device: the production transport, the account store under the device's no-backup directory.
+         * A malformed caller address cannot be judged and is [CallerKeyJudge.Verdict.UNCONFIRMED].
+         */
+        fun incomingWork(app: Context, callerEoa: String, localEoa: String): () -> CallerKeyJudge.Verdict = {
+            val caller = callerEoa.lowercase()
+            if (!EOA.matches(caller)) {
+                CallerKeyJudge.Verdict.UNCONFIRMED
+            } else {
+                CallerKeyJudge.judge(
+                    caller, localEoa, System.currentTimeMillis(),
+                    CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)),
+                    rpcFor = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
+                )
+            }
+        }
+    }
+
+    /** Called once per requested key with the first verdict, on the judge's thread: `(callId, sessionId, from, verdict wire value)`. */
+    @Volatile var observer: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)? = null
+
+    private class Pending(val callId: String, val sessionId: String, val from: String, val expiresAt: Long)
+    private class Settled(val verdict: CallerKeyJudge.Verdict, val expiresAt: Long)
+
+    private val lock = Any()
+    private val settled = LinkedHashMap<String, Settled>()
+    private val waiting = HashMap<String, MutableList<(CallerKeyJudge.Verdict) -> Unit>>()
+
+    private fun keyOf(localEoa: String, callId: String, sessionId: String): String =
+        localEoa.lowercase() + "|" + callId + ":" + sessionId
+
+    /**
+     * Asks for the verdict of this call. [onDone] runs with the verdict: at once when it is already known, otherwise when the judgement settles
+     * (on the judge's thread). [work] is the judgement; it runs at most once per key while the verdict is pending.
+     */
+    fun request(
+        localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, nowMs: Long,
+        work: () -> CallerKeyJudge.Verdict, onDone: (CallerKeyJudge.Verdict) -> Unit,
+    ) {
+        val key = keyOf(localEoa, callId, sessionId)
+        var known: CallerKeyJudge.Verdict? = null
+        var start = false
+        synchronized(lock) {
+            val s = settled[key]
+            if (s != null && nowMs <= s.expiresAt) {
+                known = s.verdict
+            } else {
+                settled.remove(key)
+                val list = waiting[key]
+                if (list != null) {
+                    list.add(onDone)
+                } else {
+                    waiting[key] = mutableListOf(onDone)
+                    start = true
+                }
+            }
+        }
+        known?.let { onDone(it); return }
+        if (!start) return
+        val pending = Pending(callId, sessionId, from, expiresAt)
+        timer.schedule({ settle(key, pending, CallerKeyJudge.Verdict.UNCONFIRMED) }, boundMs, TimeUnit.MILLISECONDS)
+        worker.execute {
+            val verdict = try {
+                work()
+            } catch (_: Exception) {
+                CallerKeyJudge.Verdict.UNCONFIRMED
+            }
+            settle(key, pending, verdict)
+        }
+    }
+
+    /** Records [verdict] for the key when it is the first; the recorded verdict stands for every later result. Waiters get the recorded one. */
+    private fun settle(key: String, pending: Pending, verdict: CallerKeyJudge.Verdict) {
+        var first = false
+        var final = verdict
+        var waiters: List<(CallerKeyJudge.Verdict) -> Unit> = emptyList()
+        synchronized(lock) {
+            val existing = settled[key]
+            if (existing != null) {
+                final = existing.verdict
+            } else {
+                first = true
+                settled[key] = Settled(verdict, pending.expiresAt)
+                while (settled.size > MAX_SETTLED) settled.remove(settled.keys.first())
+            }
+            waiters = waiting.remove(key).orEmpty()
+        }
+        if (first) {
+            if (!final.passed) VoiceV4CallStage.markEnded(pending.callId, pending.sessionId)
+            observer?.invoke(pending.callId, pending.sessionId, pending.from, final.wire)
+        }
+        waiters.forEach { it(final) }
+    }
+
+    /** Records [verdict] for a call now, without a judgement. Used where the verdict is already known (a seeded pass in tests). */
+    internal fun settleNow(localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, verdict: CallerKeyJudge.Verdict) {
+        settle(keyOf(localEoa, callId, sessionId), Pending(callId, sessionId, from, expiresAt), verdict)
+    }
+
+    /** The verdict of this call while it is not expired, or null when none is known. */
+    fun verdict(localEoa: String, callId: String, sessionId: String, nowMs: Long): CallerKeyJudge.Verdict? = synchronized(lock) {
+        settled[keyOf(localEoa, callId, sessionId)]?.takeIf { nowMs <= it.expiresAt }?.verdict
+    }
+
+    /** True when this call has a passing verdict that has not expired. The accept gate asks this and nothing else. */
+    fun passed(localEoa: String, callId: String, sessionId: String, nowMs: Long): Boolean =
+        verdict(localEoa, callId, sessionId, nowMs)?.passed == true
+}

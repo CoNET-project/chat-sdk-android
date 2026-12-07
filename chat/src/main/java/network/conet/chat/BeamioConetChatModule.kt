@@ -301,6 +301,21 @@ object BeamioConetChatModule {
     @JvmField
     var callControlObserver: ((type: String, callId: String, sessionId: String, from: String) -> Unit)? = null
 
+    /**
+     * The caller key verdict of an incoming call, once per call, on the main thread. `verdict` is one of `pass_same`, `pass_first_contact`,
+     * `pass_changed`, `deny_mismatch`, `unconfirmed`. On anything but a pass the shell closes its call window silently (no decline is sent).
+     * Registration only: the SDK keeps the observer in the judgement flow.
+     */
+    var callKeyVerdictObserver: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)?
+        get() = network.conet.chat.nativekey.CallKeyJudgeFlow.shared.observer
+        set(value) {
+            network.conet.chat.nativekey.CallKeyJudgeFlow.shared.observer = value?.let { f ->
+                { callId: String, sessionId: String, from: String, verdict: String ->
+                    main.post { f(callId, sessionId, from, verdict) }
+                }
+            }
+        }
+
     /** Armor hashes of the call-control signals already delivered (replay guard, CallControlGate). */
     private val controlReplays = CallControlGate.ReplayGuard()
 
@@ -857,6 +872,10 @@ object BeamioConetChatModule {
             if (running != null && running.eoa != idEoa) {
                 network.conet.chat.nativekey.VoiceEphemeral.clearAll()
                 VoiceV4CallStage.clear()
+                // The account that is switched away from keeps no contact key pins (callkeys_v1) on this device.
+                appContext?.let { app ->
+                    network.conet.chat.nativekey.CallKeyStore(File(app.noBackupFilesDir, network.conet.chat.nativekey.CallKeyStore.DIRECTORY)).clear(running.eoa)
+                }
             }
             // The native unlock persists across a UI lock and a hot restore (supplement 2026-11-20). Only a different account clears it.
             val nativeEoa = NativeSessionState.readyEoa()
@@ -1730,6 +1749,10 @@ object BeamioConetChatModule {
             val clearer = identityClear(ctx, eoa)
             val code = runCatching { clearer.clear() }.getOrElse { IdentityClearCode.CLEAR_INCOMPLETE }
             val reason = clearer.refusalReason
+            // The SDK's contact key pins of this account (callkeys_v1) go with the identity, unless the clear was refused.
+            if (code != IdentityClearCode.UNREGISTER_REFUSED && eoa != null) {
+                network.conet.chat.nativekey.CallKeyStore(File(ctx.noBackupFilesDir, network.conet.chat.nativekey.CallKeyStore.DIRECTORY)).clear(eoa)
+            }
             main.post { finishClearIdentity(reqId, code, reason) }
         }
     }
@@ -3377,6 +3400,21 @@ object BeamioConetChatModule {
             notAfter, maxBytes, maxSeconds) { BeamioConetChatSignBroker.signVoiceV4ForAccount(owner, it) }
     }
 
+    /**
+     * The shell hands over an incoming offer it has verified (the push cold path), so the SDK judges the caller's key. [callerEoa] is the
+     * verified offer's `from`. The verdict goes to [callKeyVerdictObserver]; nothing is returned and nothing blocks.
+     */
+    fun beginIncomingCallKeyJudgement(callId: String, sessionId: String, callerEoa: String) {
+        val ctx = appContext ?: return
+        val s = currentSession() ?: return
+        val now = System.currentTimeMillis()
+        network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
+            s.eoa, callId, sessionId, callerEoa,
+            now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
+            network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, callerEoa, s.eoa),
+        ) { }
+    }
+
     /** Host lifecycle hooks: chat controls stop applying once CVC2 channels are active. */
     fun voiceV4MarkActive(callId: String, sessionId: String) = VoiceV4CallStage.markActive(callId, sessionId)
     fun voiceV4MarkEnded(callId: String, sessionId: String) = VoiceV4CallStage.markEnded(callId, sessionId)
@@ -4360,9 +4398,42 @@ object BeamioConetChatModule {
                 return@verifyEnvelope
             }
             // Call control: one signal per frame, from the signed text (InboundCallControl). An admission refusal drops the whole frame.
+            // The page-facing tail of the frame: the deferred ack or the emit with its receipts.
+            fun deliverFrame() {
+                if (s.deferAck && armorHash.isNotEmpty()) {
+                    prunePendingAcks(s)
+                    s.pendingAcks[armorHash] = PendingAck(plaintext, from, viaDomain, System.currentTimeMillis())
+                    // On disk until the app confirms it: survives the page not running.
+                    if (armor.isNotEmpty()) BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)
+                    emitInboundMessage(plaintext, from, armorHash, viaDomain)
+                } else {
+                    emitInboundMessage(plaintext, from, armorHash, viaDomain)
+                    emitDualReceipts(ctx, s, plaintext, armorHash, from)
+                }
+            }
             when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays, s.eoa, System.currentTimeMillis())) {
                 is InboundCallControl.Outcome.Refused -> return@verifyEnvelope
-                is InboundCallControl.Outcome.Deliver -> main.post {
+                is InboundCallControl.Outcome.Deliver -> if (d.type == "voice_call_offer_v1") {
+                    // The caller key judgement follows the admitted offer. Until its verdict the frame is neither delivered nor receipted.
+                    // A verdict that does not pass ends the call inside the flow (and the shell is told); nothing reaches the page.
+                    val now = System.currentTimeMillis()
+                    network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
+                        s.eoa, d.callId, d.sessionId, d.from,
+                        now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
+                        network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa),
+                    ) { verdict ->
+                        if (verdict.passed) main.post {
+                            if (currentSession() !== s) return@post
+                            try {
+                                callControlObserver?.invoke(d.type, d.callId, d.sessionId, d.from)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "call control observer failed: ${e.message}")
+                            }
+                            deliverFrame()
+                        }
+                    }
+                    return@verifyEnvelope
+                } else main.post {
                     try {
                         callControlObserver?.invoke(d.type, d.callId, d.sessionId, d.from)
                     } catch (e: Exception) {
@@ -4371,16 +4442,7 @@ object BeamioConetChatModule {
                 }
                 is InboundCallControl.Outcome.Ordinary -> Log.i(TAG, "call control not delivered: ${d.reason}")
             }
-            if (s.deferAck && armorHash.isNotEmpty()) {
-                prunePendingAcks(s)
-                s.pendingAcks[armorHash] = PendingAck(plaintext, from, viaDomain, System.currentTimeMillis())
-                // On disk until the app confirms it: survives the page not running.
-                if (armor.isNotEmpty()) BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)
-                emitInboundMessage(plaintext, from, armorHash, viaDomain)
-            } else {
-                emitInboundMessage(plaintext, from, armorHash, viaDomain)
-                emitDualReceipts(ctx, s, plaintext, armorHash, from)
-            }
+            deliverFrame()
         }
     }
 

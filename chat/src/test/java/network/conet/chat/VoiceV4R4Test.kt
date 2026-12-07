@@ -1,8 +1,11 @@
 package network.conet.chat
 
+import network.conet.chat.nativekey.CallKeyJudgeFlow
+import network.conet.chat.nativekey.CallerKeyJudge
 import network.conet.chat.nativekey.Eip191Signer
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 
 class VoiceV4R4Test {
@@ -11,6 +14,13 @@ class VoiceV4R4Test {
     private val calleeKey = ByteArray(32) { 0x22 }
     private fun sign(text: String): String? = Eip191Signer.sign(calleeKey, text.toByteArray(Charsets.UTF_8))
     private fun prepared(sample: JSONObject, role: String) = JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth") }
+
+    /** The accept gate needs the caller key judgement of this call to have passed; the vector's own call is seeded as a pass. */
+    @Before fun seedPassVerdict() {
+        val offer = vector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer")
+        CallKeyJudgeFlow.shared.settleNow(offer.getString("to"), offer.getString("callId"), offer.getString("sessionId"),
+            offer.getString("from"), now + 60_000L, CallerKeyJudge.Verdict.PASS_FIRST_CONTACT)
+    }
 
     @Test fun calleeCreatesAndAuthenticatesCompleteAccept() {
         val offer = vector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer")

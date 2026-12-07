@@ -1,0 +1,98 @@
+package network.conet.chat.nativekey
+
+import network.conet.chat.VoiceV4CallStage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class CallKeyJudgeFlowTest {
+    private val local = "0x" + "11".repeat(20)
+    private val from = "0x" + "ab".repeat(20)
+    private val callId = "a1".repeat(16)
+    private val sessionId = "b2".repeat(16)
+    private val now = 1_000_000L
+    private val later = now + 600_000L
+    private val seen = CopyOnWriteArrayList<String>()
+    private lateinit var flow: CallKeyJudgeFlow
+
+    @Before fun setUp() {
+        VoiceV4CallStage.clear()
+        flow = CallKeyJudgeFlow(boundMs = 200L)
+        flow.observer = { c, s, f, v -> seen.add("$c|$s|$f|$v") }
+    }
+
+    private fun ask(work: () -> CallerKeyJudge.Verdict, expiresAt: Long = later, c: String = callId, s: String = sessionId): LinkedBlockingQueue<CallerKeyJudge.Verdict> {
+        val q = LinkedBlockingQueue<CallerKeyJudge.Verdict>()
+        flow.request(local, c, s, from, expiresAt, now, work) { q.add(it) }
+        return q
+    }
+
+    private fun next(q: LinkedBlockingQueue<CallerKeyJudge.Verdict>): CallerKeyJudge.Verdict? = q.poll(3, TimeUnit.SECONDS)
+
+    @Test fun onlyPassingVerdictsPass() {
+        assertTrue(CallerKeyJudge.Verdict.PASS_SAME.passed)
+        assertTrue(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT.passed)
+        assertTrue(CallerKeyJudge.Verdict.PASS_CHANGED.passed)
+        assertFalse(CallerKeyJudge.Verdict.DENY_MISMATCH.passed)
+        assertFalse(CallerKeyJudge.Verdict.UNCONFIRMED.passed)
+    }
+
+    @Test fun oneJudgementServesEveryRequestForTheSameCall() {
+        val runs = AtomicInteger(0)
+        val work = { runs.incrementAndGet(); CallerKeyJudge.Verdict.PASS_FIRST_CONTACT }
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, next(ask(work)))
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, next(ask(work)))
+        assertEquals(1, runs.get())
+        assertEquals(1, seen.size)
+        assertEquals("$callId|$sessionId|$from|pass_first_contact", seen[0])
+    }
+
+    @Test fun denyEndsTheCallAndPassDoesNot() {
+        VoiceV4CallStage.retain(callId, sessionId, later)
+        val c2 = "c3".repeat(16)
+        val s2 = "d4".repeat(16)
+        VoiceV4CallStage.retain(c2, s2, later)
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask({ CallerKeyJudge.Verdict.PASS_SAME })))
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, next(ask({ CallerKeyJudge.Verdict.DENY_MISMATCH }, c = c2, s = s2)))
+        assertTrue(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
+        assertFalse(VoiceV4CallStage.isRetainedPreconnect(c2, s2, now))
+    }
+
+    @Test fun aFailedJudgementIsUnconfirmed() {
+        val work = { throw RuntimeException("rpc down") }
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, next(ask(work)))
+        assertFalse(flow.passed(local, callId, sessionId, now))
+    }
+
+    @Test fun boundRecordsUnconfirmedAndALateResultDoesNotOverride() {
+        val gate = CountDownLatch(1)
+        val work = { gate.await(5, TimeUnit.SECONDS); CallerKeyJudge.Verdict.PASS_CHANGED }
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, next(ask(work)))
+        gate.countDown()
+        Thread.sleep(300)
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, flow.verdict(local, callId, sessionId, now))
+        assertEquals(1, seen.size)
+        assertTrue(seen[0].endsWith("|unconfirmed"))
+    }
+
+    @Test fun expiredVerdictIsNotPassed() {
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask({ CallerKeyJudge.Verdict.PASS_SAME }, expiresAt = now + 10)))
+        assertTrue(flow.passed(local, callId, sessionId, now + 10))
+        assertFalse(flow.passed(local, callId, sessionId, now + 11))
+    }
+
+    @Test fun verdictIsKeptPerAccount() {
+        flow.settleNow(local, callId, sessionId, from, later, CallerKeyJudge.Verdict.PASS_SAME)
+        assertTrue(flow.passed(local, callId, sessionId, now))
+        assertFalse(flow.passed("0x" + "22".repeat(20), callId, sessionId, now))
+        assertNull(flow.verdict("0x" + "22".repeat(20), callId, sessionId, now))
+    }
+}

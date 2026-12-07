@@ -74,8 +74,20 @@ object VoiceOfferDecrypt {
      * The locked-screen entry must use this result for V4 ringing. Both the outer EIP-191
      * envelope and the inner offer signatures are checked before returning a caller identity.
      */
-    fun decryptVerifiedV4Offer(app: Context, armoredCiphertext: String, localEoa: String, nowMs: Long): V4Result =
-        verifyV4(decryptVoiceOffer(app, armoredCiphertext), localEoa, nowMs)
+    fun decryptVerifiedV4Offer(app: Context, armoredCiphertext: String, localEoa: String, nowMs: Long): V4Result {
+        val verified = verifyV4(decryptVoiceOffer(app, armoredCiphertext), localEoa, nowMs)
+        if (verified is V4Result.Verified) {
+            // The caller key judgement starts once the offer is verified. The flow tells the shell the verdict, and a verdict that does not
+            // pass ends the call; the accept gate refuses until a pass.
+            val expiresAt = (verified.offer.opt("expiresAt") as? Number)?.toLong()
+                ?: (nowMs + CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS)
+            CallKeyJudgeFlow.shared.request(
+                localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
+                CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa),
+            ) { }
+        }
+        return verified
+    }
 
     internal fun verifyV4(result: Result, localEoa: String, nowMs: Long): V4Result {
         if (result !is Result.Ok) return V4Result.Fail((result as Result.Fail).code)
