@@ -1,0 +1,206 @@
+package network.conet.chat
+
+import android.content.Context
+import network.conet.chat.nativekey.AccountPointerEvents
+import network.conet.chat.nativekey.AddressPgpChain
+import network.conet.chat.nativekey.AddressPgpConfig
+import network.conet.chat.nativekey.AddressPgpRead
+import network.conet.chat.nativekey.CallKeyStore
+import network.conet.chat.nativekey.CallerKeyJudge
+import network.conet.chat.nativekey.RegisteredKeyRead
+import network.conet.chat.nativekey.RegistryEndpoint
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
+
+/**
+ * The reject of a call the device refuses before it is connected (`voice_call_reject_v1`), prepared by the SDK for the host to send.
+ * [text] is the OpenPGP armor of the reject to the caller's channel key. [callerUserPgp] and [callerRoute] are the caller's chain records,
+ * read for the same judgement. Nothing here holds or returns a private key.
+ */
+data class VoiceV4PreparedReject(
+    val text: String,
+    val localEoa: String,
+    val callerUserPgp: String,
+    val callerRoute: String,
+)
+
+/**
+ * Prepares the reject of an incoming call before it is connected. The host sends [VoiceV4PreparedReject.text]; the SDK does not send.
+ * `reason` is `declined` or `busy`. Any other value prepares nothing: a ring timeout is not a reject and is never passed here.
+ *
+ * This is an extension of [BeamioConetChatModule] in its own file, so the module file is not changed. The account is the native account
+ * pointer ([AccountPointerEvents.ownerEoa]); no account answers null. The chain reads run off the main thread. [done] is called once, on the
+ * main thread, with null when any check does not pass.
+ */
+fun BeamioConetChatModule.voiceV4PreparePreconnectReject(
+    context: Context,
+    offer: JSONObject,
+    reason: String,
+    done: (VoiceV4PreparedReject?) -> Unit,
+) {
+    val localEoa = AccountPointerEvents.ownerEoa()
+    val deps = VoiceV4PreconnectReject.productionDeps(context)
+    VoiceV4PreconnectReject.worker.execute {
+        VoiceV4PreconnectReject.prepare(deps, localEoa, offer, reason, System.currentTimeMillis()) { prepared ->
+            MainPoster.post { done(prepared) }
+        }
+    }
+}
+
+/**
+ * The preparation behind [voiceV4PreparePreconnectReject]: the checks in order, the caller's judgement, and the armoring. Internal, so the
+ * tests reach it with fakes for the chain, the store and the OpenPGP host.
+ */
+internal object VoiceV4PreconnectReject {
+    private const val TYPE = "voice_call_reject_v1"
+    private const val PROTO = 4
+    private const val CACHE_MAX = 256
+    private val REASONS = setOf("declined", "busy")
+    private val EOA = Regex("^0x[0-9a-f]{40}$")
+
+    internal val worker: ExecutorService = Executors.newCachedThreadPool(
+        ThreadFactory { r -> Thread(r, "voice-v4-reject").apply { isDaemon = true } },
+    )
+
+    private val sharedCache = JudgeCache()
+
+    /** The judgement of one caller for one call: the verdict, and for a pass the record and the route read at the record's block. */
+    internal class Judged(
+        val local: String,
+        val from: String,
+        val sessionId: String,
+        val expiresAt: Long,
+        val verdict: CallerKeyJudge.Verdict,
+        val userPgp: String?,
+        val route: String?,
+    )
+
+    /** The judgements of this process, by callId, kept until the offer expires (memory only; nothing is written). */
+    internal class JudgeCache {
+        private val lock = Any()
+        private val byCall = LinkedHashMap<String, Judged>()
+
+        fun get(callId: String, nowMs: Long): Judged? {
+            synchronized(lock) {
+                val hit = byCall[callId] ?: return null
+                if (nowMs > hit.expiresAt) {
+                    byCall.remove(callId)
+                    return null
+                }
+                return hit
+            }
+        }
+
+        fun put(callId: String, judged: Judged) {
+            synchronized(lock) {
+                byCall.remove(callId)
+                byCall[callId] = judged
+                while (byCall.size > CACHE_MAX) byCall.remove(byCall.keys.first())
+            }
+        }
+    }
+
+    /**
+     * The seams of one preparation: the call-key store, the chain configuration and transport of the judgement, the epoch of an account, the
+     * OpenPGP armoring (called on the main thread in production), and the judgement cache.
+     */
+    internal class Deps(
+        val store: CallKeyStore,
+        val config: AddressPgpConfig,
+        val rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
+        val epochOf: (String) -> Long,
+        val encrypt: (text: String, publicArmor: String, done: (Result<String>) -> Unit) -> Unit,
+        val cache: JudgeCache,
+    )
+
+    /** The device's own seams: the call-key store under the no-backup directory, the production chain, and the shared OpenPGP host. */
+    internal fun productionDeps(context: Context): Deps = Deps(
+        store = CallKeyStore(File(context.noBackupFilesDir, CallKeyStore.DIRECTORY)),
+        config = AddressPgpConfig.default,
+        rpcFor = { ep: RegistryEndpoint -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
+        epochOf = { eoa: String -> CallKeyStore.epochOf(eoa) },
+        encrypt = { text: String, armor: String, done: (Result<String>) -> Unit ->
+            MainPoster.post { BeamioOpenPgpHost.shared(context).encryptLiteral(text, armor, done) }
+        },
+        cache = sharedCache,
+    )
+
+    /**
+     * The checks in order: the account; the offer (verified, addressed to the account, not expired); the reason; the caller's judgement; the
+     * reject's shape; the armoring. A failure answers null and nothing is armored. [done] is called exactly once.
+     */
+    internal fun prepare(
+        deps: Deps,
+        localEoa: String?,
+        offer: JSONObject,
+        reason: String,
+        nowMs: Long,
+        done: (VoiceV4PreparedReject?) -> Unit,
+    ) {
+        val local = localEoa?.takeIf { it.isNotEmpty() } ?: return done(null)
+        if (reason !in REASONS) return done(null)
+        if (VoiceV4Wire.verifyOffer(offer, local, nowMs) != null) return done(null)
+        val judged = judge(deps, local, offer, nowMs) ?: return done(null)
+        val userPgp = judged.userPgp ?: return done(null)
+        val route = judged.route ?: return done(null)
+        val channel = offer.optJSONObject("cv")?.optString("tempPgpArmor").orEmpty()
+        if (!channel.contains("BEGIN PGP PUBLIC KEY")) return done(null)
+        val plain = JSONObject()
+            .put("type", TYPE)
+            .put("proto", PROTO)
+            .put("callId", offer.optString("callId"))
+            .put("sessionId", offer.optString("sessionId"))
+            .put("from", local)
+            .put("to", judged.from)
+            .put("createdAt", nowMs)
+            .put("expiresAt", offer.optLong("expiresAt"))
+            .put("timestamp", nowMs)
+            .put("reason", reason)
+        if (!VoiceV4PreconnectGuard.valid(plain, local, judged.from, nowMs)) return done(null)
+        deps.encrypt(plain.toString(), channel) { result ->
+            val armor = result.getOrNull()?.takeIf { it.contains("BEGIN PGP MESSAGE") }
+            done(armor?.let { VoiceV4PreparedReject(it, local, userPgp, route) })
+        }
+    }
+
+    /**
+     * The caller's judgement of this call. A pass returns the record's armor and the caller's route, both read at the record's block, so they
+     * come from the same record the judgement used. Cached by callId; a cached verdict is reused only for the same account, caller and session.
+     */
+    private fun judge(deps: Deps, local: String, offer: JSONObject, nowMs: Long): Judged? {
+        val callId = offer.optString("callId")
+        val from = offer.optString("from")
+        val sessionId = offer.optString("sessionId")
+        deps.cache.get(callId, nowMs)?.let { hit ->
+            if (hit.local == local && hit.from == from && hit.sessionId == sessionId) return hit.takeIf { it.verdict.passed }
+        }
+        if (!EOA.matches(from)) return null
+        var chain: AddressPgpChain? = null
+        val verdict = CallerKeyJudge.judge(
+            from, local, nowMs, deps.store,
+            config = deps.config,
+            rpcFor = deps.rpcFor,
+            epoch = deps.epochOf(local),
+            afterRead = { read ->
+                chain = read
+                read
+            },
+        )
+        val expiresAt = offer.optLong("expiresAt")
+        if (!verdict.passed) {
+            deps.cache.put(callId, Judged(local, from, sessionId, expiresAt, verdict, null, null))
+            return null
+        }
+        val read = chain ?: return null
+        val userPgp = (read.registeredKey() as? RegisteredKeyRead.Present)?.key?.publicArmor ?: return null
+        val block = read.headBlock() ?: return null
+        val route = (CallerKeyJudge.routeOf(deps.config, deps.rpcFor, from, block) as? BeamioOwnRouteCheck.ChainRoute.Ok)
+            ?.routeArmor ?: return null
+        val judged = Judged(local, from, sessionId, expiresAt, verdict, userPgp, route)
+        deps.cache.put(callId, judged)
+        return judged
+    }
+}
