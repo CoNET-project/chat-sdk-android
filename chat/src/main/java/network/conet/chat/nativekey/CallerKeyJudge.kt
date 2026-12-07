@@ -81,13 +81,11 @@ internal object CallerKeyJudge {
             return when (val r = EncryptionSubkey.pinnedChoice(key.publicArmor, nowMs)) {
                 is EncryptionSubkey.Reading.Usable -> Verdict.PASS_SAME
                 is EncryptionSubkey.Reading.Denied -> Verdict.DENY_MISMATCH
-                is EncryptionSubkey.Reading.Unverifiable -> Verdict.UNCONFIRMED
             }
         }
         val enc = when (val r = EncryptionSubkey.sole(key.publicArmor, nowMs)) {
             is EncryptionSubkey.Reading.Usable -> r.selected
             is EncryptionSubkey.Reading.Denied -> return Verdict.DENY_MISMATCH
-            is EncryptionSubkey.Reading.Unverifiable -> return Verdict.UNCONFIRMED
         }
         val listed = key.chainId == AddressPgpChain.CONET_CHAIN_ID && key.contract == WHITELIST
         val ownRecord = key.account == caller

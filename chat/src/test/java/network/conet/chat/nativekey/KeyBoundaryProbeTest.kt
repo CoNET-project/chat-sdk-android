@@ -19,7 +19,7 @@ import java.security.SecureRandom
 import java.util.Date
 
 /**
- * D246 boundary probes (record only, no verdict change). Each case builds or alters a ring, then records what the Android reader actually returns on
+ * Boundary probes (record only, no verdict change). Each case builds or alters a ring, then records what the Android reader actually returns on
  * the sole path and on the pinned path. The printed line `PROBE <case> sole=... pinned=...` is the evidence for the table in the receipt.
  */
 class KeyBoundaryProbeTest {
@@ -29,7 +29,6 @@ class KeyBoundaryProbeTest {
     private fun reading(r: EncryptionSubkey.Reading): String = when (r) {
         is EncryptionSubkey.Reading.Usable -> "usable"
         is EncryptionSubkey.Reading.Denied -> "denied:${r.reason}"
-        is EncryptionSubkey.Reading.Unverifiable -> "unverifiable:${r.reason}"
     }
 
     /** Records the actual reading on both paths and asserts it (the current behaviour, not a verdict change). */
@@ -109,14 +108,14 @@ class KeyBoundaryProbeTest {
         val b = rsaRing(2048)
         val start = EncryptionSubkey.primaryBodyStart(b)
         val body = b.copyOfRange(start, start + primaryBodyLen(b))
-        probe("row20-rsa-exponent-trailing-0x00", withPrimaryBody(b, body + byteArrayOf(0)), "denied:binding_prefix", "denied:binding_prefix")
+        probe("row20-rsa-exponent-trailing-0x00", withPrimaryBody(b, body + byteArrayOf(0)), "denied:sig_algorithm", "denied:sig_algorithm")
     }
 
     @Test fun probeRow21RsaSmallModulus512() {
-        probe("row21-rsa-512-untouched", rsaRing(512), "usable", "usable")
+        probe("row21-rsa-512-untouched", rsaRing(512), "denied:sig_algorithm", "denied:sig_algorithm")
     }
 
     @Test fun probeControlRsa2048Untouched() {
-        probe("control-rsa-2048-untouched", rsaRing(2048), "usable", "usable")
+        probe("control-rsa-2048-untouched", rsaRing(2048), "denied:sig_algorithm", "denied:sig_algorithm")
     }
 }
