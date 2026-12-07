@@ -143,13 +143,18 @@ object IdentityProvisionContract {
         findBadKeyName(body)?.let { return Result.Reject("bad_identity", it) }
         val identity: JSONObject = when (command) {
             Command.PROVISION_IDENTITY -> body
-            Command.INIT -> body.optJSONObject("identity") ?: return Result.Reject("missing_identity")
+            // 冷启动唯一变量第 9 条 (1): init does not read the account field of the request, so its absence or form is not refused here.
+            // The account is the one the native record derives from its phrase (the caller decides it).
+            Command.INIT -> body.optJSONObject("identity") ?: JSONObject()
         }
-        // eoa must already be canonical (batch 23): the raw value equals N(raw) and is lowercase 0x + 40 hex.
-        // Nothing is stripped and accepted.
-        val rawEoa = identity.opt("eoa") ?: return Result.Reject("missing_identity")
-        val eoa = rawEoa as? String ?: return Result.Reject("bad_identity")
-        if (eoa != normalize(eoa) || !EOA_RE.matches(eoa)) return Result.Reject("bad_identity")
+        var eoa = ""
+        if (command == Command.PROVISION_IDENTITY) {
+            // eoa must already be canonical (batch 23): the raw value equals N(raw) and is lowercase 0x + 40 hex.
+            // Nothing is stripped and accepted.
+            val rawEoa = identity.opt("eoa") ?: return Result.Reject("missing_identity")
+            eoa = rawEoa as? String ?: return Result.Reject("bad_identity")
+            if (eoa != normalize(eoa) || !EOA_RE.matches(eoa)) return Result.Reject("bad_identity")
+        }
         // The PGP public key is optional here. A recovered wallet has none until pgpRestore (§25.30.2), and G2 needs only the
         // EOA (§25.26.4c). When it is present it must be a public armor: the stored value is never rewritten, its raw
         // characters may not include S beyond space, tab, CR and LF, and the header is detected on N(text).

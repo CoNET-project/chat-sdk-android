@@ -828,11 +828,8 @@ object BeamioConetChatModule {
             ack(reqId, false, error = "missing_payload")
             return
         }
-        val idEoa = payload.optJSONObject("identity")?.let { id ->
-            normalizeAddress(id.optString("eoaAddress", "").ifBlank { id.optString("eoa", "") })
-        }.orEmpty()
         // identity.native-keys.v1 (spec 25.19.2, 25.19.3, 25.20.1): the contract checks the init payload before any state
-        // changes. Key material is refused, and the EOA must be canonical.
+        // changes. Key material is refused. The request's EOA is not read (冷启动唯一变量第 9 条 (1)).
         when (val checked = IdentityProvisionContract.validate(IdentityProvisionContract.Command.INIT, payload)) {
             is IdentityProvisionContract.Result.Reject -> {
                 Log.w(TAG, "init refused: ${checked.error}")
@@ -862,6 +859,13 @@ object BeamioConetChatModule {
                 return
             }
         }
+        // 冷启动唯一变量第 9 条 (2): the session account is the one the native record derives from its phrase. The account field of the request
+        // is never read. Without a readable record the answer is not_ready (no phrase yet), and nothing changes.
+        val idEoa = (vaultNow as? NativeWalletVault.State.Ready)?.eoa?.let { normalizeAddress(it) }
+            ?: run {
+                ack(reqId, false, error = NoKeyGate.NOT_READY)
+                return
+            }
         // A listen started without the page (call push) for this wallet: the page
         // takes it over as it is. No reconnect, and the messages it holds unconfirmed
         // are handed to the page below.
@@ -901,8 +905,8 @@ object BeamioConetChatModule {
         // until P-IMP-PGP removes them (spec 25.19.4 step 4); see BridgeKeyAuditTest.
         var pgpArmorInInit = ""
         var pgpPassphraseInInit = ""
+        s.eoa = idEoa
         payload.optJSONObject("identity")?.let { id ->
-            s.eoa = normalizeAddress(id.optString("eoaAddress", "").ifBlank { id.optString("eoa", "") })
             pgpArmorInInit = id.optString("pgpPrivateKeyArmored", "")
             s.pgpPublicKeyArmored = id.optString("pgpPublicKeyArmored", "")
             pgpPassphraseInInit = id.optString("pgpPassphrase", "")

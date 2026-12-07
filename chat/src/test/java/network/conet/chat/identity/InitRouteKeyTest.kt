@@ -29,16 +29,19 @@ class InitRouteKeyTest {
         assertEquals(error, (r as IdentityProvisionContract.Result.Reject).error)
     }
 
+    // 冷启动唯一变量第 9 条 (1)(2): init does not read the request's account, so an accepted init carries no EOA (Accept("")); the session
+    // account is the one the phrase derives (decided by the caller). The payload's eoa is not compared, in either direction.
+
     @Test
     fun anInitWithoutTheRouteKeyIsAccepted() {
         val r = initVerdict(init())
-        assertEquals(IdentityProvisionContract.Result.Accept(eoa), r)
+        assertEquals(IdentityProvisionContract.Result.Accept(""), r)
     }
 
     @Test
     fun anInitWithTheRouteKeyAsPublicArmorIsAccepted() {
         val r = initVerdict(init("ownRouteArmoredPublicKey" to route))
-        assertEquals(IdentityProvisionContract.Result.Accept(eoa), r)
+        assertEquals(IdentityProvisionContract.Result.Accept(""), r)
     }
 
     @Test
@@ -60,7 +63,7 @@ class InitRouteKeyTest {
     @Test
     fun theLegacyRouteAliasIsValidatedWhenPresent() {
         assertRejected(init("routePublicKeyArmored" to ""), "bad_identity")
-        assertEquals(IdentityProvisionContract.Result.Accept(eoa), initVerdict(init("routePublicKeyArmored" to route)))
+        assertEquals(IdentityProvisionContract.Result.Accept(""), initVerdict(init("routePublicKeyArmored" to route)))
     }
 
     @Test
