@@ -144,6 +144,22 @@ class EncryptionSubkeyTest {
         assertEquals("denied:unknown_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
     }
 
+    /**
+     * The experimental public-key algorithm IDs 100 to 110 are neither registered nor verified here: a binding signature by one of them is
+     * unconfirmed (Unverifiable, never Usable). The ID just outside the range, 111, is not in the registry and is denied.
+     */
+    @Test fun anExperimentalPublicKeyAlgorithmIsUnconfirmed() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        for (id in listOf(100, 105, 110)) {
+            val bad = k.binary.copyOf()
+            bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = id.toByte() // the public-key algorithm byte: an experimental ID
+            assertEquals("id $id", "unverifiable:sig_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+        }
+        val above = k.binary.copyOf()
+        above[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = 111.toByte() // just outside the range: not in the registry
+        assertEquals("denied:unknown_algorithm", reasonOf(EncryptionSubkey.soleBytes(above, now)))
+    }
+
     /** A version 6 primary key is not read here: denied by the version check (the parser reads it, the version is not 4). */
     @Test fun aV6KeyIsDenied() {
         val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
