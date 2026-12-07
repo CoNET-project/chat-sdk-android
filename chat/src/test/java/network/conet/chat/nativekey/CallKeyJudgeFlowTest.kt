@@ -101,6 +101,22 @@ class CallKeyJudgeFlowTest {
         assertEquals(listOf(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT), handedOver.toList())
     }
 
+    /**
+     * The locked-screen and cold-start requests pass no consumer of the verdict: their `onDone` is empty. The verdict is still recorded, the observer
+     * is still told once, and a deny still ends the call. Nothing on this path is handed to the page.
+     */
+    @Test fun aRequestWithNoConsumerStillRecordsTheDenyAndEndsTheCall() {
+        VoiceV4CallStage.retain(callId, sessionId, later)
+        val firsts = CopyOnWriteArrayList<CallerKeyJudge.Verdict>()
+        flow.request(local, callId, sessionId, from, later, now, { CallerKeyJudge.Verdict.DENY_MISMATCH }, onFirst = { firsts.add(it) }) { }
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (firsts.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals(listOf(CallerKeyJudge.Verdict.DENY_MISMATCH), firsts.toList())
+        assertEquals(listOf("$callId|$sessionId|$from|deny_mismatch"), seen.toList())
+        assertFalse(flow.passed(local, callId, sessionId, now))
+        assertFalse(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
+    }
+
     @Test fun expiredVerdictIsNotPassed() {
         assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask({ CallerKeyJudge.Verdict.PASS_SAME }, expiresAt = now + 10)))
         assertTrue(flow.passed(local, callId, sessionId, now + 10))
