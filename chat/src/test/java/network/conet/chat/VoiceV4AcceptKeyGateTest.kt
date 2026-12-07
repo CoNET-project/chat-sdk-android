@@ -50,4 +50,12 @@ class VoiceV4AcceptKeyGateTest {
         settle(o, CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, expiresAt = now - 1)
         assertEquals("not_approved", create(o).getString("error"))
     }
+
+    /** A deny settled before any observer is registered is still kept by the flow, and the accept gate refuses the call. */
+    @Test fun aDenyBeforeRegistrationStillRefusesAccept() {
+        val o = offerWith(105)
+        settle(o, CallerKeyJudge.Verdict.DENY_MISMATCH)
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, CallKeyJudgeFlow.shared.verdict(callee, o.getString("callId"), o.getString("sessionId"), now))
+        assertEquals("not_approved", create(o).getString("error"))
+    }
 }
