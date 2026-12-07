@@ -31,6 +31,7 @@ internal class CallKeyJudgeFlow(
         const val UNKNOWN_EXPIRY_TTL_MS = 1_200_000L
 
         private const val MAX_SETTLED = 1000
+        private const val MAX_HELD = 50
         private val EOA = Regex("^0x[0-9a-f]{40}$")
 
         val shared: CallKeyJudgeFlow by lazy { CallKeyJudgeFlow() }
@@ -55,9 +56,6 @@ internal class CallKeyJudgeFlow(
         }
     }
 
-    /** Called once per requested key with the first verdict, on the judge's thread: `(callId, sessionId, from, verdict wire value)`. */
-    @Volatile var observer: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)? = null
-
     private class Pending(
         val callId: String,
         val sessionId: String,
@@ -70,6 +68,50 @@ internal class CallKeyJudgeFlow(
     private val lock = Any()
     private val settled = LinkedHashMap<String, Settled>()
     private val waiting = HashMap<String, MutableList<(CallerKeyJudge.Verdict) -> Unit>>()
+
+    private class Held(val callId: String, val sessionId: String, val from: String, val wire: String)
+    private val held = LinkedHashMap<String, Held>()
+    private var droppedHeld = 0
+    private var observerRef: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)? = null
+
+    /**
+     * Called once per requested key with the first verdict, on the judge's thread: `(callId, sessionId, from, verdict wire value)`. A verdict that
+     * comes while no observer is registered is held (once per call id, at most [MAX_HELD]; the oldest is dropped and counted). Registering an
+     * observer gives it the held verdicts in order, once, on the registering thread.
+     */
+    var observer: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)?
+        get() = synchronized(lock) { observerRef }
+        set(value) {
+            synchronized(lock) {
+                observerRef = value
+                if (value != null) {
+                    val queued = held.values.toList()
+                    held.clear()
+                    for (h in queued) value(h.callId, h.sessionId, h.from, h.wire)
+                }
+            }
+        }
+
+    /** Verdicts held and not yet given to an observer. */
+    internal val undeliveredCount: Int get() = synchronized(lock) { held.size }
+
+    /** Held verdicts dropped at the cap, since the start. */
+    internal val droppedUndelivered: Int get() = synchronized(lock) { droppedHeld }
+
+    /** Gives one verdict to the observer, or holds it while none is registered. Called under [lock]. */
+    private fun deliverLocked(callId: String, sessionId: String, from: String, wire: String) {
+        val o = observerRef
+        if (o != null) {
+            o(callId, sessionId, from, wire)
+            return
+        }
+        if (held.containsKey(callId)) return
+        held[callId] = Held(callId, sessionId, from, wire)
+        while (held.size > MAX_HELD) {
+            held.remove(held.keys.first())
+            droppedHeld++
+        }
+    }
 
     private fun keyOf(localEoa: String, callId: String, sessionId: String): String =
         localEoa.lowercase() + "|" + callId + ":" + sessionId
@@ -134,7 +176,7 @@ internal class CallKeyJudgeFlow(
         }
         if (first) {
             if (!final.passed) VoiceV4CallStage.markEnded(pending.callId, pending.sessionId)
-            observer?.invoke(pending.callId, pending.sessionId, pending.from, final.wire)
+            synchronized(lock) { deliverLocked(pending.callId, pending.sessionId, pending.from, final.wire) }
             pending.onFirst?.invoke(final)
         }
         waiters.forEach { it(final) }
