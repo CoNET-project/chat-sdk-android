@@ -872,11 +872,9 @@ object BeamioConetChatModule {
             if (running != null && running.eoa != idEoa) {
                 network.conet.chat.nativekey.VoiceEphemeral.clearAll()
                 VoiceV4CallStage.clear()
-                // The account that is switched away from keeps no contact key pins (callkeys_v1) on this device.
-                appContext?.let { app ->
-                    network.conet.chat.nativekey.CallKeyStore(File(app.noBackupFilesDir, network.conet.chat.nativekey.CallKeyStore.DIRECTORY)).clear(running.eoa)
-                }
-                network.conet.chat.nativekey.CallKeyJudgeFlow.shared.forget(running.eoa)
+                // An account switch only moves to the new account's group (callkeys_v1/<eoa>.json, the judge's cache per account). The account
+                // switched away from keeps its call keys and judgements: groups isolate, nothing is deleted (冷启动唯一变量 第 9 条 (3)).
+                // Clearing an account is a separate path (identityClear), which still clears its call keys and judgements.
             }
             // The native unlock persists across a UI lock and a hot restore (supplement 2026-11-20). Only a different account clears it.
             val nativeEoa = NativeSessionState.readyEoa()
