@@ -34,6 +34,9 @@ internal object EncryptionSubkey {
     /** The hash IDs this side verifies a binding signature with: SHA-256, SHA-384 and SHA-512. */
     private val SHA2 = setOf(8, 9, 10)
 
+    /** The shortest primary key body this side reads. A shorter body is denied before the parser reads the keys. */
+    private const val PRIMARY_BODY_MIN = 16
+
     /** How an armor reads for the judgement. */
     internal sealed class Reading {
         /** The encryption subkey is known and its binding signature verifies. */
@@ -95,6 +98,7 @@ internal object EncryptionSubkey {
     private fun readWith(bytes: ByteArray, nowMs: Long, rule: (Ring, Long) -> Reading): Reading {
         return try {
             val binary = PGPUtil.getDecoderStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
+            if (shortPrimaryBody(binary)) return Reading.Denied("primary_body")
             val keys = PGPPublicKeyRing(ByteArrayInputStream(binary), BcKeyFingerprintCalculator()).publicKeys.asSequence().toList()
             val master = keys.firstOrNull { it.isMasterKey } ?: return Reading.Denied("no_primary")
             val subs = keys.filter { !it.isMasterKey }
@@ -242,6 +246,10 @@ internal object EncryptionSubkey {
         }
         return p == body.size
     }
+
+    /** True when the ring has a primary key body shorter than [PRIMARY_BODY_MIN]. No primary key gives false: the parser reports that case itself. */
+    private fun shortPrimaryBody(binary: ByteArray): Boolean =
+        runCatching { parseRaw(binary).masterBody.size < PRIMARY_BODY_MIN }.getOrDefault(false)
 
     private fun be16(n: Int): ByteArray = byteArrayOf((n shr 8).toByte(), n.toByte())
 

@@ -196,6 +196,25 @@ class EncryptionSubkeyTest {
         assertEquals("denied:revoked", reasonOf(EncryptionSubkey.soleBytes(bytes, now)))
     }
 
+    /** A primary key packet whose body is under 16 bytes is denied before the parser reads the keys. */
+    @Test fun aPrimaryBodyUnder16BytesIsDenied() {
+        assertEquals("denied:primary_body", reasonOf(EncryptionSubkey.soleBytes(primaryOnlyRing(15), now)))
+        assertEquals("denied:primary_body", reasonOf(EncryptionSubkey.selectableBytes(primaryOnlyRing(15), now)))
+    }
+
+    /** A primary key body of exactly 16 bytes is not the short-body deny; it is denied, if at all, for some other reason. */
+    @Test fun aPrimaryBodyOf16BytesIsNotTheShortBodyDeny() {
+        assertFalse("denied:primary_body" == reasonOf(EncryptionSubkey.soleBytes(primaryOnlyRing(16), now)))
+    }
+
+    /** A bare primary key packet (old format, two-octet length) whose body is [size] bytes: version 4, a creation time, the EdDSA legacy ID, filler. */
+    private fun primaryOnlyRing(size: Int): ByteArray {
+        val body = ByteArray(size)
+        body[0] = 4
+        body[5] = 22
+        return byteArrayOf(0x99.toByte(), (size shr 8).toByte(), size.toByte()) + body
+    }
+
     /** A version 6 primary key is not read here: denied by the version check (the parser reads it, the version is not 4). */
     @Test fun aV6KeyIsDenied() {
         val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
