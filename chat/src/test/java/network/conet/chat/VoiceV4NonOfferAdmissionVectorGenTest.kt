@@ -387,7 +387,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
     }
 
     /**
-     * B6 (protocol §2, CONTRACT-V4 r6): an accept's ev and eV channels carry a `relay`, and the accept signature covers it.
+     * Relay announcement (protocol §2, CONTRACT-V4): an accept's ev and eV channels carry a `relay`, and the accept signature covers it.
      * Every accept case gets the test relay labels (the same values as the authority relay-announce vector) and its accept
      * signature is recomputed over the new canonical text with the test-only key of the signer the case names: the callee
      * key for every accept, except reject_accept_signer_not_callee, which keeps a non-callee signer. Channel auth signatures
