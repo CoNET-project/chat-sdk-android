@@ -114,4 +114,24 @@ class CallKeyJudgeFlowTest {
         assertFalse(flow.passed(local, callId, sessionId, now))
         assertEquals(0, seen.size)
     }
+
+    @Test fun theJudgementRunsOffTheRequestingThread() {
+        val requester = Thread.currentThread()
+        val ran = LinkedBlockingQueue<Thread>()
+        val work = { ran.add(Thread.currentThread()); CallerKeyJudge.Verdict.PASS_SAME }
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask(work)))
+        val where = ran.poll(3, TimeUnit.SECONDS)
+        assertFalse(where === requester)
+        assertEquals("callkey-judge", where?.name)
+    }
+
+    @Test fun theCacheKeyIsTheCallIdAndTheSessionId() {
+        val runs = AtomicInteger(0)
+        val work = { runs.incrementAndGet(); CallerKeyJudge.Verdict.PASS_SAME }
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask(work)))
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask(work, s = "c3".repeat(16))))
+        assertEquals(2, runs.get())
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask(work)))
+        assertEquals(2, runs.get())
+    }
 }
