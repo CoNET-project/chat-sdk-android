@@ -44,6 +44,26 @@ internal object CallKeyNotes {
         return JSONObject().put("peer", peerLower).put("dir", "in").put("ts", ts).put("sendId", sendId).put("body", body.toString())
     }
 
+    /**
+     * The note of a first verdict, or null when the verdict writes none. The note time is the offer's createdAt, never the verdict time: the same
+     * offer then yields the same entry in any judgement, and the history store keeps one of them.
+     */
+    fun noteEntry(verdict: CallerKeyJudge.Verdict, callId: String, sessionId: String, peer: String, createdAt: Long?): JSONObject? {
+        if (!shouldWrite(verdict) || createdAt == null) return null
+        return entryFor(callId, sessionId, peer, createdAt)
+    }
+
+    /** The createdAt of an offer signal's JSON, or null when it is absent, not a number, or not JSON. */
+    fun offerCreatedAt(signalJson: String?): Long? {
+        if (signalJson == null) return null
+        val offer = try {
+            JSONObject(signalJson)
+        } catch (_: Exception) {
+            return null
+        }
+        return (offer.opt("createdAt") as? Number)?.toLong()
+    }
+
     /** Queues [entry] for [localEoa]. A note with the same sendId is not queued twice. True when the queue changed. */
     fun enqueue(store: CallKeyStore, localEoa: String, entry: JSONObject, nowMs: Long): Boolean {
         val account = (store.read(localEoa) as? CallKeyStore.Read.Ok)?.account ?: CallKeyStore.Account(localEoa.lowercase())
@@ -77,13 +97,13 @@ internal object CallKeyNotes {
      * request path for the same call writes nothing more.
      */
     fun onFirstVerdict(
-        app: Context, localEoa: String, callId: String, sessionId: String, peer: String,
+        app: Context, localEoa: String, callId: String, sessionId: String, peer: String, createdAt: Long?,
         verdict: CallerKeyJudge.Verdict, nowMs: Long, sinkOf: () -> Sink?,
     ) {
-        if (!shouldWrite(verdict)) return
+        val note = noteEntry(verdict, callId, sessionId, peer, createdAt) ?: return
         CallKeyJudgeFlow.shared.serial {
             val store = storeOf(app)
-            enqueue(store, localEoa, entryFor(callId, sessionId, peer, nowMs), nowMs)
+            enqueue(store, localEoa, note, nowMs)
             sinkOf()?.let { drain(store, localEoa, nowMs, it) { step -> CallKeyJudgeFlow.shared.serial(step) } }
         }
     }

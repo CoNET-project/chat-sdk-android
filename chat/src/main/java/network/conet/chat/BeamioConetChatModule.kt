@@ -3417,7 +3417,10 @@ object BeamioConetChatModule {
             now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
             network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, callerEoa, s.eoa),
             onFirst = { v ->
-                network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, callId, sessionId, callerEoa, v, now) { keyNoteSinkFor(s.eoa) }
+                // The shell hands over no offer, so no createdAt is known here: the request time stands in as before (stuck item, see receipt).
+                network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(
+                    ctx, s.eoa, callId, sessionId, callerEoa, now, v, now,
+                ) { keyNoteSinkFor(s.eoa) }
             },
         ) { }
     }
@@ -4428,12 +4431,14 @@ object BeamioConetChatModule {
                     // The caller key judgement follows the admitted offer. Until its verdict the frame is neither delivered nor receipted.
                     // A verdict that does not pass ends the call inside the flow (and the shell is told); nothing reaches the page.
                     val now = System.currentTimeMillis()
+                    // The admitted offer's own createdAt: the note time of its history entry (the same frame decide admitted).
+                    val offerCreatedAt = network.conet.chat.nativekey.CallKeyNotes.offerCreatedAt(CallControlGate.signedSignal(plaintext)?.signalJson)
                     network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
                         s.eoa, d.callId, d.sessionId, d.from,
                         now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
                         network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa),
                         onFirst = { v ->
-                            network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, v, now) {
+                            network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, offerCreatedAt, v, now) {
                                 keyNoteSinkFor(s.eoa)
                             }
                         },

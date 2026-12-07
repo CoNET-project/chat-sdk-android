@@ -85,7 +85,10 @@ object VoiceOfferDecrypt {
                 localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
                 CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa),
                 onFirst = { v ->
-                    CallKeyNotes.onFirstVerdict(app, localEoa, verified.callId, verified.sessionId, verified.from, v, nowMs) {
+                    CallKeyNotes.onFirstVerdict(
+                        app, localEoa, verified.callId, verified.sessionId, verified.from,
+                        (verified.offer.opt("createdAt") as? Number)?.toLong(), v, nowMs,
+                    ) {
                         network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
                     }
                 },

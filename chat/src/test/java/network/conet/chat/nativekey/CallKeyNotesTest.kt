@@ -3,6 +3,8 @@ package network.conet.chat.nativekey
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -84,5 +86,54 @@ class CallKeyNotesTest {
         CallKeyNotes.drain(store(), local, 6L, sink) { it() }
         assertEquals(1, sink.appended.size)
         assertEquals(1, pendingCount())
+    }
+
+    /** A history-like sink: an entry is stored once per writer key (sendId, peer, dir, ts, body), as the history store keeps it. */
+    private class KeyedSink : CallKeyNotes.Sink {
+        val stored = LinkedHashMap<String, JSONObject>()
+        override fun ready(): Boolean = true
+        override fun append(entry: JSONObject, completion: (Boolean) -> Unit) {
+            val key = listOf(
+                entry.getString("sendId"), entry.getString("peer"), entry.getString("dir"),
+                entry.getLong("ts").toString(), entry.getString("body"),
+            ).joinToString("|")
+            stored.putIfAbsent(key, entry)
+            completion(true)
+        }
+    }
+
+    @Test fun theNoteTimeIsTheOffersCreatedAtNotTheVerdictTime() {
+        val note = CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.DENY_MISMATCH, callId, sessionId, peer, 1_000L)
+        assertNotNull(note)
+        assertEquals(1_000L, note!!.getLong("ts"))
+        assertEquals(1_000L, JSONObject(note.getString("body")).getJSONObject("callRecord").getLong("createdAt"))
+    }
+
+    @Test fun theOffersCreatedAtIsReadFromItsSignal() {
+        assertEquals(1_700_000_000_000L, CallKeyNotes.offerCreatedAt("""{"type":"voice_call_offer_v1","createdAt":1700000000000}"""))
+        assertNull(CallKeyNotes.offerCreatedAt("""{"type":"voice_call_offer_v1"}"""))
+        assertNull(CallKeyNotes.offerCreatedAt("""{"createdAt":"soon"}"""))
+        assertNull(CallKeyNotes.offerCreatedAt("not json"))
+        assertNull(CallKeyNotes.offerCreatedAt(null))
+    }
+
+    @Test fun aJudgementAfterARestartWritesTheSameEntryOnce() {
+        val first = CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.DENY_MISMATCH, callId, sessionId, peer, 1_000L)!!
+        Thread.sleep(2)
+        val again = CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.DENY_MISMATCH, callId, sessionId, peer, 1_000L)!!
+        assertEquals(first.toString(), again.toString())
+        val sink = KeyedSink()
+        CallKeyNotes.enqueue(store(), local, first, 5_000L)
+        CallKeyNotes.drain(store(), local, 5_000L, sink) { it() }
+        CallKeyNotes.enqueue(store(), local, again, 8_000L)
+        CallKeyNotes.drain(store(), local, 8_000L, sink) { it() }
+        assertEquals(1, sink.stored.size)
+        assertEquals(0, pendingCount())
+    }
+
+    @Test fun noNoteWithoutADenialOrWithoutTheOffersCreatedAt() {
+        assertNull(CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.UNCONFIRMED, callId, sessionId, peer, 1_000L))
+        assertNull(CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.PASS_SAME, callId, sessionId, peer, 1_000L))
+        assertNull(CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.DENY_MISMATCH, callId, sessionId, peer, null))
     }
 }
