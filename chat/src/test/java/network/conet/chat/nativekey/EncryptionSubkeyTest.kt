@@ -1,6 +1,21 @@
 package network.conet.chat.nativekey
 
+import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.bcpg.sig.KeyFlags
+import org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator
+import org.bouncycastle.crypto.generators.RSAKeyPairGenerator
+import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
+import org.bouncycastle.crypto.params.RSAKeyGenerationParameters
+import org.bouncycastle.openpgp.PGPKeyRingGenerator
+import org.bouncycastle.openpgp.PGPSignature
+import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator
+import org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder
+import org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider
+import org.bouncycastle.openpgp.operator.bc.BcPGPKeyPair
+import java.math.BigInteger
+import java.security.SecureRandom
+import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -261,6 +276,31 @@ class EncryptionSubkeyTest {
             assertTrue("id $id", EncryptionSubkey.soleBytes(bad, now) is EncryptionSubkey.Reading.Denied)
             assertTrue("id $id pinned", EncryptionSubkey.pinnedChoiceBytes(bad, now) is EncryptionSubkey.Reading.Denied)
         }
+    }
+
+    /** An EdDSA primary with one RSA encryption subkey, its binding signed by the primary: the subkey is not the SDK's ECDH (18) subkey. */
+    private fun rsaSubkeyRing(): ByteArray {
+        val random = SecureRandom()
+        val ed = Ed25519KeyPairGenerator().apply { init(Ed25519KeyGenerationParameters(random)) }.generateKeyPair()
+        val master = BcPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, ed, Date(now - 30 * day))
+        val masterHashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.CERTIFY_OTHER or KeyFlags.SIGN_DATA) }.generate()
+        val gen = PGPKeyRingGenerator(
+            PGPSignature.POSITIVE_CERTIFICATION, master, "synthetic-rsa-subkey", BcPGPDigestCalculatorProvider().get(HashAlgorithmTags.SHA1),
+            masterHashed, null, BcPGPContentSignerBuilder(master.publicKey.algorithm, HashAlgorithmTags.SHA256), null,
+        )
+        val kg = RSAKeyPairGenerator()
+        kg.init(RSAKeyGenerationParameters(BigInteger.valueOf(65537), random, 2048, 80))
+        val sub = BcPGPKeyPair(PublicKeyAlgorithmTags.RSA_GENERAL, kg.generateKeyPair(), Date(now - day))
+        val hashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.ENCRYPT_COMMS or KeyFlags.ENCRYPT_STORAGE) }.generate()
+        gen.addSubKey(sub, hashed, null)
+        return gen.generatePublicKeyRing().encoded
+    }
+
+    /** A valid EdDSA primary whose encryption subkey is not ECDH (18) is denied on the sole and the pinned path, whatever the binding signature says. */
+    @Test fun aNonEcdhEncryptionSubkeyIsDeniedOnTheSoleAndPinnedPaths() {
+        val b = rsaSubkeyRing()
+        assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.soleBytes(b, now)))
+        assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.pinnedChoiceBytes(b, now)))
     }
 
     /** The only subkey expired is denied on first contact. */
