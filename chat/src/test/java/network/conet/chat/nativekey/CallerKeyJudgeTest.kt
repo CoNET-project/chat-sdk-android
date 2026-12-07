@@ -1,5 +1,6 @@
 package network.conet.chat.nativekey
 
+import org.bouncycastle.bcpg.ArmoredOutputStream
 import org.bouncycastle.bcpg.sig.KeyFlags
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -161,6 +162,22 @@ class CallerKeyJudgeTest {
     @Test fun unparseableRegisteredArmorIsDenied() {
         assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(encSubId, armor = "not a public key")))
         assertTrue(store().read(local) is CallKeyStore.Read.Missing)
+    }
+
+    /**
+     * The sixteen-octet case at the judgement (the same fixture as the iOS side): the chain holds the key, which is read and not refused as short, and
+     * its binding does not verify, so the judgement is deny_mismatch and nothing is written.
+     */
+    @Test fun aPrimaryBodyOfExactlySixteenOctetsIsReadAndDenied() {
+        val text = armoredOf(SubkeyFixture.sixteenOctetPrimaryRing())
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc("0000000000000000", armor = text)))
+        assertTrue(store().read(local) is CallKeyStore.Read.Missing)
+    }
+
+    private fun armoredOf(bytes: ByteArray): String {
+        val out = java.io.ByteArrayOutputStream()
+        ArmoredOutputStream.builder().clearHeaders().build(out).use { it.write(bytes) }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     /** A key with only its primary key (no subkey) is denied on first contact: the record never names a usable subkey. */

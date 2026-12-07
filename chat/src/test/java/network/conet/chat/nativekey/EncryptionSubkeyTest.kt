@@ -221,6 +221,18 @@ class EncryptionSubkeyTest {
         assertFalse("denied:primary_body" == reasonOf(EncryptionSubkey.soleBytes(primaryOnlyRing(16), now)))
     }
 
+    /**
+     * The sixteen-octet primary is read, not refused as short (the same fixture as the iOS side). Its binding does not verify, so the key is denied on
+     * every path: the sole path, the selection of a pin, and the pinned choice.
+     */
+    @Test fun aPrimaryBodyOfExactlySixteenOctetsIsReadAndDenied() {
+        val bytes = SubkeyFixture.sixteenOctetPrimaryRing()
+        for (reading in listOf(EncryptionSubkey.soleBytes(bytes, now), EncryptionSubkey.selectableBytes(bytes, now), EncryptionSubkey.pinnedChoiceBytes(bytes, now))) {
+            val r = reasonOf(reading)
+            assertTrue(r, r.startsWith("denied:") && r != "denied:primary_body")
+        }
+    }
+
     /** A bare primary key packet (old format, two-octet length) whose body is [size] bytes: version 4, a creation time, the EdDSA legacy ID, filler. */
     private fun primaryOnlyRing(size: Int): ByteArray {
         val body = ByteArray(size)

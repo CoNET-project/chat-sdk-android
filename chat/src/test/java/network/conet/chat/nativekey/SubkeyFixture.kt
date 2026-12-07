@@ -106,5 +106,22 @@ internal object SubkeyFixture {
         return PGPPublicKeyRing.insertPublicKey(ring, revoked).encoded
     }
 
+    /**
+     * The same fixture as the iOS side's sixteen-octet case: a primary key packet whose body is exactly sixteen octets (version 4, a creation time,
+     * the EdDSA legacy ID, the Ed25519 OID, and no public point), then an encryption subkey, then a binding that does not verify. The primary is
+     * read, not refused as a short body.
+     */
+    fun sixteenOctetPrimaryRing(): ByteArray {
+        val oid = byteArrayOf(0x09, 0x2B, 0x06, 0x01, 0x04, 0x01, 0xDA.toByte(), 0x47, 0x0F, 0x01)
+        val primary = byteArrayOf(4, 0x65, 0x53, 0xF1.toByte(), 0x00, 22) + oid
+        val subkey = byteArrayOf(4, 0x65, 0x53, 0xF1.toByte(), 0x00, 18) + ByteArray(32) { 0x5A.toByte() }
+        val binding = byteArrayOf(4, 0x18, 22, 8, 0, 0, 0, 0, 0, 0)
+        return packet(6, primary) + packet(14, subkey) + packet(2, binding)
+    }
+
+    /** An old-format packet with a two-octet length. */
+    private fun packet(tag: Int, body: ByteArray): ByteArray =
+        byteArrayOf((0x80 or (tag shl 2) or 1).toByte(), (body.size shr 8).toByte(), body.size.toByte()) + body
+
     private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
 }
