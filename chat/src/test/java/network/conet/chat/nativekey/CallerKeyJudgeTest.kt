@@ -50,7 +50,7 @@ class CallerKeyJudgeTest {
         )
 
     private fun judge(rpc: AddressPgpRead.Rpc): CallerKeyJudge.Verdict =
-        CallerKeyJudge.judge(caller, local, now, store(), rpcFor = { rpc })
+        CallerKeyJudge.judge(caller, local, now, store(), rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local))
 
     private fun pinOf(): CallKeyStore.Pin? =
         (store().read(local) as? CallKeyStore.Read.Ok)?.account?.contacts?.get(caller.lowercase())

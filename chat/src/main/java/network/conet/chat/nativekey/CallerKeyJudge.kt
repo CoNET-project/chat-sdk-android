@@ -33,7 +33,7 @@ internal object CallerKeyJudge {
     /**
      * Judges [callerEoa] for the local account [localEoa]. [store] holds the local account's pins; [rpcFor] is the transport (production: HTTP,
      * tests: a fixed answer). [epoch] is the account's clear generation read ([CallKeyStore.epochOf]) when the judgement was requested: a pin is
-     * written only while the account was not cleared since then. Null writes without that check.
+     * written only while the account was not cleared since then.
      */
     fun judge(
         callerEoa: String,
@@ -42,7 +42,7 @@ internal object CallerKeyJudge {
         store: CallKeyStore,
         config: AddressPgpConfig = AddressPgpConfig.default,
         rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
-        epoch: Long? = null,
+        epoch: Long,
     ): Verdict {
         val caller = callerEoa.lowercase()
         val chain = AddressPgpChain.readSingle(caller, config, rpcFor)
@@ -72,7 +72,7 @@ internal object CallerKeyJudge {
                 prev = stored?.fp,
             ),
         )
-        if (epoch == null) store.write(account, nowMs) else store.writeIfCurrent(account, nowMs, epoch)
+        store.writeIfCurrent(account, nowMs, epoch)
         return if (stored == null) Verdict.PASS_FIRST_CONTACT else Verdict.PASS_CHANGED
     }
 
