@@ -60,6 +60,8 @@ internal object VoiceV4PreconnectReject {
     private const val CACHE_MAX = 256
     private val REASONS = setOf("declined", "busy")
     private val EOA = Regex("^0x[0-9a-f]{40}$")
+    /** The form of a primary fingerprint in a pin, as [CallerKeyJudge] writes it. */
+    private const val PIN_SCHEME = "openpgp:"
 
     internal val worker: ExecutorService = Executors.newCachedThreadPool(
         ThreadFactory { r -> Thread(r, "voice-v4-reject").apply { isDaemon = true } },
@@ -67,7 +69,10 @@ internal object VoiceV4PreconnectReject {
 
     private val sharedCache = JudgeCache()
 
-    /** The judgement of one caller for one call: the verdict, and for a pass the record and the route read at the record's block. */
+    /**
+     * The judgement of one caller for one call: the verdict, and for a pass the record and the route read at the record's block, and the
+     * primary fingerprint ([pinFp]) the pass rests on. A later request reuses a pass only while the caller's pin still names [pinFp].
+     */
     internal class Judged(
         val local: String,
         val from: String,
@@ -76,6 +81,7 @@ internal object VoiceV4PreconnectReject {
         val verdict: CallerKeyJudge.Verdict,
         val userPgp: String?,
         val route: String?,
+        val pinFp: String?,
     )
 
     /** The judgements of this process, by callId, kept until the offer expires (memory only; nothing is written). */
@@ -100,6 +106,10 @@ internal object VoiceV4PreconnectReject {
                 byCall[callId] = judged
                 while (byCall.size > CACHE_MAX) byCall.remove(byCall.keys.first())
             }
+        }
+
+        fun drop(callId: String) {
+            synchronized(lock) { byCall.remove(callId) }
         }
     }
 
@@ -169,13 +179,22 @@ internal object VoiceV4PreconnectReject {
     /**
      * The caller's judgement of this call. A pass returns the record's armor and the caller's route, both read at the record's block, so they
      * come from the same record the judgement used. Cached by callId; a cached verdict is reused only for the same account, caller and session.
+     * A cached pass also holds only while the caller's pin still names the key it was judged on: once the pin names another key, or none
+     * (fail closed), the entry is dropped and nothing is prepared. A pass whose pin could not be written therefore prepares nothing later.
      */
     private fun judge(deps: Deps, local: String, offer: JSONObject, nowMs: Long): Judged? {
         val callId = offer.optString("callId")
         val from = offer.optString("from")
         val sessionId = offer.optString("sessionId")
         deps.cache.get(callId, nowMs)?.let { hit ->
-            if (hit.local == local && hit.from == from && hit.sessionId == sessionId) return hit.takeIf { it.verdict.passed }
+            if (hit.local == local && hit.from == from && hit.sessionId == sessionId) {
+                if (!hit.verdict.passed) return null
+                if (pinOf(deps, local, from) != hit.pinFp) {
+                    deps.cache.drop(callId)
+                    return null
+                }
+                return hit
+            }
         }
         if (!EOA.matches(from)) return null
         var chain: AddressPgpChain? = null
@@ -191,16 +210,22 @@ internal object VoiceV4PreconnectReject {
         )
         val expiresAt = offer.optLong("expiresAt")
         if (!verdict.passed) {
-            deps.cache.put(callId, Judged(local, from, sessionId, expiresAt, verdict, null, null))
+            deps.cache.put(callId, Judged(local, from, sessionId, expiresAt, verdict, null, null, null))
             return null
         }
         val read = chain ?: return null
-        val userPgp = (read.registeredKey() as? RegisteredKeyRead.Present)?.key?.publicArmor ?: return null
+        val key = (read.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return null
         val block = read.headBlock() ?: return null
         val route = (CallerKeyJudge.routeOf(deps.config, deps.rpcFor, from, block) as? BeamioOwnRouteCheck.ChainRoute.Ok)
             ?.routeArmor ?: return null
-        val judged = Judged(local, from, sessionId, expiresAt, verdict, userPgp, route)
+        val judged = Judged(local, from, sessionId, expiresAt, verdict, key.publicArmor, route, PIN_SCHEME + key.fingerprint.lowercase())
         deps.cache.put(callId, judged)
         return judged
+    }
+
+    /** The fingerprint the local account pins for [caller] now; null when there is no pin or the store cannot be read. */
+    private fun pinOf(deps: Deps, local: String, caller: String): String? {
+        val account = (deps.store.read(local) as? CallKeyStore.Read.Ok)?.account ?: return null
+        return account.contacts[caller.lowercase()]?.fp
     }
 }

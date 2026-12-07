@@ -35,6 +35,8 @@ import java.util.Date
 /**
  * The pre-connection reject prepared by the SDK. Each case is one offer from the frozen wire vector, one caller record on a fake chain
  * (the production reader path), and one local account. Nothing is sent: the test checks the prepared text and what it decrypts to.
+ * The test names are the names of the iOS cases, so the two platforms can be read side by side. The public entry
+ * (`voiceV4PreparePreconnectReject`) needs a Context and the shared OpenPGP host, so the JVM cases run the seam behind it.
  */
 class VoiceV4PreconnectRejectTest {
     private val day = 86_400_000L
@@ -83,14 +85,19 @@ class VoiceV4PreconnectRejectTest {
         assertEquals(offer.getJSONObject("cV").getString("tempPgpArmor").trim(), testKey("cV", private = false).trim())
     }
 
-    /** One chain: the record of [recordArmor] under [keyId] (null armor is no record), the route [route]. Each call is counted. */
-    private fun rpc(recordArmor: String? = record.armor, keyId: String = recordKeyId, callFails: Boolean = false): AddressPgpRead.Rpc {
+    /** One chain: the record of [recordArmor] under [keyId] (null armor is no record), the route [searchKey]. Each call is counted. */
+    private fun rpc(
+        recordArmor: String? = record.armor,
+        keyId: String = recordKeyId,
+        callFails: Boolean = false,
+        searchKey: String = route,
+    ): AddressPgpRead.Rpc {
         val inner = ChainFixture.Endpoint(
             chainId = "0x36ca6",
             record = ChainFixture.recordHex(recordArmor?.let { ChainFixture.base64Of(it) }, if (recordArmor == null) "" else keyId),
             backup = ChainFixture.backupHex(""),
             callFails = callFails,
-            searchKey = route,
+            searchKey = searchKey,
         )
         return AddressPgpRead.Rpc { method, params ->
             rpcCalls++
@@ -156,7 +163,7 @@ class VoiceV4PreconnectRejectTest {
         return out.toString(Charsets.UTF_8.name())
     }
 
-    @Test fun declinedRejectCarriesExactlyTheTenKeysAndDecryptsWithTheCvChannelKey() {
+    @Test fun testAcceptedOfferSealsTheTenKeyDeclinedRejectToTheCallerChannelKey() {
         assertFixtureKeysMatchOffer()
         val reject = prepare()!!
         val plain = decryptWith(testKey("cv", private = true), reject.text)
@@ -174,57 +181,66 @@ class VoiceV4PreconnectRejectTest {
         assertEquals(offer.getLong("expiresAt"), j.getLong("expiresAt"))
         assertEquals(now, j.getLong("timestamp"))
         assertEquals("declined", j.getString("reason"))
+    }
+
+    @Test fun testTheSealedRejectPassesTheCallerSideAdmission() {
+        val reject = prepare()!!
+        val j = JSONObject(decryptWith(testKey("cv", private = true), reject.text)!!)
         assertTrue("the caller's preconnect guard accepts the reject", VoiceV4PreconnectGuard.valid(j, local, caller, now))
     }
 
-    @Test fun busyRejectCarriesReasonBusy() {
+    @Test fun testBusyReasonIsSealedWithBusyAndPassesTheCallerSideAdmission() {
         val reject = prepare(reason = "busy")!!
         val j = JSONObject(decryptWith(testKey("cv", private = true), reject.text)!!)
         assertEquals("busy", j.getString("reason"))
         assertTrue(VoiceV4PreconnectGuard.valid(j, local, caller, now))
     }
 
-    @Test fun rejectIsEncryptedToTheCvChannelAndNotToTheCvKey() {
+    @Test fun testTheSealedTextDoesNotOpenWithTheOtherChannelKey() {
         val reject = prepare()!!
         assertNotNull(decryptWith(testKey("cv", private = true), reject.text))
         assertNull("the cV channel key cannot read a reject sent to cv", decryptWith(testKey("cV", private = true), reject.text))
     }
 
-    @Test fun passingCallerGivesTheRecordArmorAndTheRouteArmor() {
-        val reject = prepare()!!
-        assertEquals(local, reject.localEoa)
-        assertEquals(record.armor.trim(), reject.callerUserPgp.trim())
-        assertEquals(record.armor.trim(), reject.callerRoute.trim())
-    }
-
-    @Test fun deniedCallerGetsNoRejectAndEncryptsNothing() {
-        // No record on the chain is a deny: nothing is prepared, nothing is encrypted.
-        assertNull(prepare(deps = deps(rpcFor = rpc(recordArmor = null))))
-        assertEquals(0, encryptCalls)
-    }
-
     /** A record that is present but names another key ID is a deny: the judgement fails, so nothing is prepared even though the record reads. */
-    @Test fun deniedCallerWithAPresentRecordGetsNoRejectAndEncryptsNothing() {
+    @Test fun testDenyMismatchPreparesNothing() {
         assertNull(prepare(deps = deps(rpcFor = rpc(keyId = "0000000000000000"))))
         assertEquals(0, encryptCalls)
     }
 
-    @Test fun unconfirmedCallerGetsNoRejectAndEncryptsNothing() {
+    @Test fun testUnconfirmedPreparesNothing() {
         assertNull(prepare(deps = deps(rpcFor = rpc(callFails = true))))
         assertEquals(0, encryptCalls)
     }
 
-    @Test fun offerForAnotherAccountGetsNoReject() {
+    /** An empty caller route is not a route: the judgement is unconfirmed, so nothing is prepared. */
+    @Test fun testAnEmptyCallerRouteIsUnconfirmedAndPreparesNothing() {
+        assertNull(prepare(deps = deps(rpcFor = rpc(searchKey = ChainFixture.searchKeyHex("", "")))))
+        assertEquals(0, encryptCalls)
+    }
+
+    @Test fun testAnOfferAddressedToAnotherAccountPreparesNothing() {
         assertNull(prepare(localEoa = "0x" + "22".repeat(20)))
         assertEquals(0, encryptCalls)
     }
 
-    @Test fun expiredOfferGetsNoReject() {
+    @Test fun testAnEmptyAccountPreparesNothing() {
+        assertNull(prepare(localEoa = ""))
+        assertEquals(0, encryptCalls)
+    }
+
+    /** The seam the public entry uses for an absent account: the entry passes null when the account pointer is empty or missing. */
+    @Test fun testThePublicEntryPreparesNothingForAnEmptyAccount() {
+        assertNull(prepare(localEoa = null))
+        assertEquals(0, encryptCalls)
+    }
+
+    @Test fun testAnExpiredOfferPreparesNothing() {
         assertNull(prepare(nowMs = offer.getLong("expiresAt") + 1))
         assertEquals(0, encryptCalls)
     }
 
-    @Test fun offerWithBadSignatureGetsNoReject() {
+    @Test fun testAnOfferWithABadSignaturePreparesNothing() {
         val sig = offer.getString("sig")
         val flipped = sig.dropLast(1) + (if (sig.last() == '0') '1' else '0')
         val bad = JSONObject(offer.toString()).put("sig", flipped)
@@ -233,17 +249,41 @@ class VoiceV4PreconnectRejectTest {
     }
 
     /** A reason outside the closed set, timeout included, prepares nothing: a ring timeout sends no reject. */
-    @Test fun reasonOutsideTheClosedSetSendsNothing() {
+    @Test fun testAReasonOutsideTheClosedSetPreparesNothing() {
         for (reason in listOf("timeout", "", "Declined", "ringing", "callTimedOut")) {
             assertNull("reason $reason", prepare(reason = reason))
         }
         assertEquals(0, encryptCalls)
     }
 
-    @Test fun emptyOrMissingAccountGetsNoReject() {
-        assertNull(prepare(localEoa = ""))
-        assertNull(prepare(localEoa = null))
-        assertEquals(0, encryptCalls)
+    /**
+     * The pin of this caller changes after the judgement: the judgement's cached pass must not carry the reject to the other key.
+     * The reject is not armored for the changed pin, and the second request answers nothing.
+     */
+    @Test fun testACallerKeyChangedAfterTheJudgementPreparesNothing() {
+        val d = deps(rpcFor = rpc(), cache = VoiceV4PreconnectReject.JudgeCache())
+        assertNotNull("the first judgement passes and pins the caller", prepare(deps = d))
+        assertEquals(1, encryptCalls)
+
+        val store = CallKeyStore(dir)
+        val account = (store.read(local) as CallKeyStore.Read.Ok).account
+        val old = account.contacts[caller.lowercase()]!!
+        account.pin(
+            caller.lowercase(),
+            CallKeyStore.Pin(
+                fp = "openpgp:" + "a".repeat(40),
+                encFp = old.encFp,
+                recordKeyId = old.recordKeyId,
+                chainId = old.chainId,
+                pinnedAt = now,
+                via = "changed",
+                prev = old.fp,
+            ),
+        )
+        assertTrue(store.writeIfCurrent(account, now, CallKeyStore.epochOf(local)))
+
+        assertNull("the cached pass does not carry the reject to the changed pin", prepare(reason = "busy", deps = d))
+        assertEquals("nothing is armored after the pin changed", 1, encryptCalls)
     }
 
     /** The judgement of one call is run once and kept by callId: a second request of the same call reads no chain. */
@@ -255,5 +295,19 @@ class VoiceV4PreconnectRejectTest {
         assertTrue("the first request reads the chain", afterFirst > 0)
         assertNotNull(prepare(reason = "busy", deps = d))
         assertEquals("the second request of the same call reads no chain", afterFirst, rpcCalls)
+    }
+
+    /** A caller with no record at all is a deny: nothing is prepared, nothing is encrypted. */
+    @Test fun deniedCallerGetsNoRejectAndEncryptsNothing() {
+        assertNull(prepare(deps = deps(rpcFor = rpc(recordArmor = null))))
+        assertEquals(0, encryptCalls)
+    }
+
+    /** A passing caller gives the record armor and the route armor the judgement read at the record's block. */
+    @Test fun passingCallerGivesTheRecordArmorAndTheRouteArmor() {
+        val reject = prepare()!!
+        assertEquals(local, reject.localEoa)
+        assertEquals(record.armor.trim(), reject.callerUserPgp.trim())
+        assertEquals(record.armor.trim(), reject.callerRoute.trim())
     }
 }
