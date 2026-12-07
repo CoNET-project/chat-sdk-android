@@ -1,16 +1,21 @@
 package network.conet.chat.nativekey
 
+import network.conet.chat.BeamioOwnRouteCheck
+import org.json.JSONArray
+import org.json.JSONObject
+
 /**
  * The caller key judgement of an incoming call. The SDK judges the caller's key itself; the page does not.
  *
  * The steps, fixed (the chain judgement of the call-key rules):
- *  0. [route] is given and empty: unconfirmed, and the chain is not read. A path that carries no route passes null.
  *  1. one read of the caller's AddressPGP record from the primary endpoint, CoNET L1 chain only. A read that fails, a wrong chain id, or a
  *     malformed answer is [Verdict.UNCONFIRMED]. A read that answers is a result: no record, or a record whose armor is not a usable public key
  *     (unparseable, or primary-only), is [Verdict.DENY_MISMATCH].
- *  2. a pin of this contact that equals the primary fingerprint passes as [Verdict.PASS_SAME], once the encryption subkey among the subkeys
+ *  2. the record holds a key: the caller's own route on the chain, `searchKey(callerEoa)` read at the block of the record ([routeOf]), must be a
+ *     route. A failed read, an empty route, or a route that does not decode is [Verdict.UNCONFIRMED], before the pin is compared; nothing is written.
+ *  3. a pin of this contact that equals the primary fingerprint passes as [Verdict.PASS_SAME], once the encryption subkey among the subkeys
  *     verifies ([EncryptionSubkey.selectable]). A binding that does not verify is a deny; a binding this side cannot verify is unconfirmed.
- *  3. otherwise the chain conditions: the key holds exactly one subkey, that subkey is a valid encryption subkey ([EncryptionSubkey.sole]), the read
+ *  4. otherwise the chain conditions: the key holds exactly one subkey, that subkey is a valid encryption subkey ([EncryptionSubkey.sole]), the read
  *     comes from the whitelisted contract on chain 224422, it was made for the caller's address, and the record's key ID is that subkey's. All hold:
  *     [Verdict.PASS_FIRST_CONTACT] (no pin before) or [Verdict.PASS_CHANGED] (a different pin before, kept as `prev`), and the new pin is stored.
  *     Any one fails: [Verdict.DENY_MISMATCH], and the stored pin is left as it was.
@@ -47,7 +52,7 @@ internal object CallerKeyJudge {
     /**
      * Judges [callerEoa] for the local account [localEoa]. [store] holds the local account's pins; [rpcFor] is the transport (production: HTTP,
      * tests: a fixed answer). [epoch] is the account's clear generation read ([CallKeyStore.epochOf]) when the judgement was requested: a pin is
-     * written only while the account was not cleared since then. [route] is the route of the call when the path carries one; null when it does not.
+     * written only while the account was not cleared since then. The route is read from the chain by the judgement itself ([routeOf]).
      * [afterRead] adjusts the chain once it is read; the production path passes the identity, the vector run passes the case's source.
      */
     fun judge(
@@ -58,14 +63,14 @@ internal object CallerKeyJudge {
         config: AddressPgpConfig = AddressPgpConfig.default,
         rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
         epoch: Long,
-        route: String? = null,
         afterRead: (AddressPgpChain) -> AddressPgpChain = { it },
     ): Verdict {
-        if (route != null && route.isEmpty()) return Verdict.UNCONFIRMED
         val caller = callerEoa.lowercase()
         val chain = afterRead(AddressPgpChain.readSingle(caller, config, rpcFor))
         if (!chain.answeredRecord()) return Verdict.UNCONFIRMED
         val key = (chain.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return Verdict.DENY_MISMATCH
+        val block = chain.headBlock() ?: return Verdict.UNCONFIRMED
+        if (routeOf(config, rpcFor, caller, block) !is BeamioOwnRouteCheck.ChainRoute.Ok) return Verdict.UNCONFIRMED
         val primary = SCHEME + key.fingerprint.lowercase()
         val account = when (val r = store.read(localEoa)) {
             is CallKeyStore.Read.Ok -> r.account
@@ -103,6 +108,28 @@ internal object CallerKeyJudge {
         )
         store.writeIfCurrent(account, nowMs, epoch)
         return if (stored == null) Verdict.PASS_FIRST_CONTACT else Verdict.PASS_CHANGED
+    }
+
+    /**
+     * The caller's own route on the chain (method A): `searchKey(caller)` from the primary endpoint at [block], the block the record was read
+     * at, so the route and the record are one read. The reply is decoded by the own-route decoder; only an Ok route passes. A failed call, a missing
+     * reply and a reply that does not decode are returned as an error, never as a route.
+     */
+    internal fun routeOf(
+        config: AddressPgpConfig,
+        rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
+        caller: String,
+        block: Long,
+    ): BeamioOwnRouteCheck.ChainRoute {
+        val ep = config.endpoints.firstOrNull() ?: return BeamioOwnRouteCheck.ChainRoute.Error("endpoints")
+        return try {
+            val call = JSONObject().put("to", config.contract).put("data", BeamioOwnRouteCheck.searchKeyCallData(caller))
+            val reply = rpcFor(ep).call("eth_call", JSONArray().put(call).put("0x" + block.toString(16))) as? String
+                ?: return BeamioOwnRouteCheck.ChainRoute.Error("no_reply")
+            BeamioOwnRouteCheck.decodeSearchKeyResult(reply)
+        } catch (e: Exception) {
+            BeamioOwnRouteCheck.ChainRoute.Error("call_failed")
+        }
     }
 
     /**

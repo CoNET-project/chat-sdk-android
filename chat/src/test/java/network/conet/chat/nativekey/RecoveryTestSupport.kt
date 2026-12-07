@@ -161,6 +161,22 @@ internal object ChainFixture {
 
     fun backupHex(text: String): String = hex(word(32) + string(text))
 
+    /**
+     * The `searchKey(address)` answer: (userPgpKeyID, userPublicKeyArmored, routePgpKeyID, routePublicKeyArmored as base64, routeOnline), the ABI of
+     * the reply. Empty [routeKeyId] and [routeArmor] is "no route" on the chain; [routeArmor] is taken as text and base64-encoded.
+     */
+    fun searchKeyHex(routeKeyId: String, routeArmor: String): String {
+        val tails = listOf(string(""), string(""), string(routeKeyId), string(if (routeArmor.isEmpty()) "" else base64Of(routeArmor)))
+        val heads = mutableListOf<ByteArray>()
+        var offset = 5L * 32
+        for (t in tails) {
+            heads.add(word(offset))
+            offset += t.size
+        }
+        heads.add(word(0))
+        return hex(heads.fold(ByteArray(0)) { a, b -> a + b } + tails.fold(ByteArray(0)) { a, b -> a + b })
+    }
+
     /** The way a registration stores an armor: the strict base64 of its UTF-8 text. */
     fun base64Of(armor: String): String = java.util.Base64.getEncoder().encodeToString(armor.toByteArray(Charsets.UTF_8))
 
@@ -175,6 +191,8 @@ internal object ChainFixture {
         val record: String,
         val backup: String,
         val callFails: Boolean = false,
+        /** The `searchKey(address)` answer (see [searchKeyHex]); the default is no route. */
+        val searchKey: String = searchKeyHex("", ""),
     ) : AddressPgpRead.Rpc {
         override fun call(method: String, params: JSONArray): Any? = when (method) {
             "eth_chainId" -> chainId ?: error("down")
@@ -183,7 +201,11 @@ internal object ChainFixture {
             "eth_call" -> {
                 if (callFails) error("down")
                 val data = params.getJSONObject(0).getString("data").substring(0, 10)
-                if (data == AddressPgpRead.selector(AddressPgpRead.SIG_PGP_KEYS)) record else backup
+                when (data) {
+                    AddressPgpRead.selector(AddressPgpRead.SIG_PGP_KEYS) -> record
+                    AddressPgpRead.selector("searchKey(address)") -> searchKey
+                    else -> backup
+                }
             }
             else -> error("unexpected $method")
         }

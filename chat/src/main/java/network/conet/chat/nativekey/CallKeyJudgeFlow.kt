@@ -60,8 +60,8 @@ internal class CallKeyJudgeFlow(
             incomingWorkWith(CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)), callerEoa, localEoa, epoch)
 
         /**
-         * The judgement with its store, chain configuration and transport given. The route of the judgement is the primary endpoint of [config], the
-         * endpoint the read goes to, as the iOS judgement's primary route is. An empty route is unconfirmed, and no read is made.
+         * The judgement with its store, chain configuration and transport given. The route is the caller's own route on the chain, read by the
+         * judgement at the record's block ([CallerKeyJudge.routeOf]); [config]'s primary endpoint is where the reads go, never the route.
          */
         internal fun incomingWorkWith(
             store: CallKeyStore,
@@ -80,7 +80,6 @@ internal class CallKeyJudgeFlow(
                     config = config,
                     rpcFor = rpcFor,
                     epoch = epoch,
-                    route = config.endpoints.firstOrNull()?.url.orEmpty(),
                 )
             }
         }

@@ -40,7 +40,8 @@ class CallerKeyJudgeTest {
     private val solo = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
     private val soloEncId = solo.subKeyIds[0]
 
-    private val route = "ROUTE-SYNTHETIC"
+    /** The caller's route on the chain, present: a real route armor (the judgement decodes it). */
+    private val routeOk = ChainFixture.searchKeyHex("0A1F020087998A06", solo.armor)
     private lateinit var dir: File
 
     @Before fun setUp() {
@@ -49,18 +50,25 @@ class CallerKeyJudgeTest {
 
     private fun store() = CallKeyStore(dir)
 
-    private fun rpc(recordKeyId: String, armor: String? = fixture.armor, chainId: String? = "0x36ca6", callFails: Boolean = false): AddressPgpRead.Rpc =
+    private fun rpc(
+        recordKeyId: String,
+        armor: String? = fixture.armor,
+        chainId: String? = "0x36ca6",
+        callFails: Boolean = false,
+        searchKey: String = routeOk,
+    ): AddressPgpRead.Rpc =
         ChainFixture.Endpoint(
             chainId = chainId,
             record = ChainFixture.recordHex(armor?.let { ChainFixture.base64Of(it) }, recordKeyId),
             backup = ChainFixture.backupHex(""),
             callFails = callFails,
+            searchKey = searchKey,
         )
 
     private fun soloRpc(): AddressPgpRead.Rpc = rpc(soloEncId, armor = solo.armor)
 
-    private fun judge(rpc: AddressPgpRead.Rpc, route: String? = this.route): CallerKeyJudge.Verdict =
-        CallerKeyJudge.judge(caller, local, now, store(), rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local), route = route)
+    private fun judge(rpc: AddressPgpRead.Rpc): CallerKeyJudge.Verdict =
+        CallerKeyJudge.judge(caller, local, now, store(), rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local))
 
     private fun pinOf(): CallKeyStore.Pin? =
         (store().read(local) as? CallKeyStore.Read.Ok)?.account?.contacts?.get(caller.lowercase())
@@ -196,39 +204,27 @@ class CallerKeyJudgeTest {
         assertEquals("openpgp:$primaryFp", pinOf()!!.fp)
     }
 
-    /** An empty route is unconfirmed, and the chain is not read at all. */
-    @Test fun anEmptyRouteIsUnconfirmedAndReadsNoChain() {
-        val reads = IntArray(1)
-        val counting = AddressPgpRead.Rpc { method, params ->
-            reads[0]++
-            soloRpc().call(method, params)
-        }
-        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(counting, route = ""))
-        assertEquals(0, reads[0])
+    /**
+     * An empty route on the chain is unconfirmed, and nothing is written: the key is on the chain, the caller's route is not. (The route is the
+     * chain's own `searchKey`; the configured endpoint never stands in for it.)
+     */
+    @Test fun anEmptyRouteIsUnconfirmedAndWritesNothing() {
+        val emptyRoute = rpc(soloEncId, armor = solo.armor, searchKey = ChainFixture.searchKeyHex("", ""))
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(emptyRoute))
         assertTrue(store().read(local) is CallKeyStore.Read.Missing)
     }
 
-    /** A route that is present does not change the judgement of a single-subkey key. */
-    @Test fun aPresentRouteLeavesTheJudgementAsItIs() {
-        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(soloRpc(), route = "ROUTE-1"))
+    /** A route that does not decode is unconfirmed, and nothing is written. */
+    @Test fun aRouteThatDoesNotDecodeIsUnconfirmedAndWritesNothing() {
+        val badRoute = rpc(soloEncId, armor = solo.armor, searchKey = ChainFixture.searchKeyHex("0A1F020087998A06", "not an armor"))
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(badRoute))
+        assertTrue(store().read(local) is CallKeyStore.Read.Missing)
     }
 
     /**
-     * The production entry takes its route from the configured primary endpoint. An endpoint with no address is an empty route: unconfirmed, and no
-     * read is made, though an endpoint that has an address would answer.
+     * The production entry judges the single-subkey key from the configured primary endpoint: the record, then the route at the record's block, so the
+     * endpoint is asked at least twice.
      */
-    @Test fun theProductionEntryWithAnEmptyEndpointIsUnconfirmedAndReadsNoChain() {
-        val reads = IntArray(1)
-        val config = AddressPgpConfig(contract = AddressPgpConfig.default.contract, endpoints = listOf(RegistryEndpoint("", 1_000)))
-        val work = CallKeyJudgeFlow.incomingWorkWith(store(), caller, local, CallKeyStore.epochOf(local), config = config, rpcFor = {
-            reads[0]++
-            soloRpc()
-        })
-        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, work())
-        assertEquals(0, reads[0])
-    }
-
-    /** The production entry with the configured endpoint reads the chain once and judges the single-subkey key. */
     @Test fun theProductionEntryWithTheConfiguredEndpointJudgesTheRead() {
         val reads = IntArray(1)
         val work = CallKeyJudgeFlow.incomingWorkWith(store(), caller, local, CallKeyStore.epochOf(local), rpcFor = {
@@ -236,6 +232,6 @@ class CallerKeyJudgeTest {
             soloRpc()
         })
         assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, work())
-        assertEquals(1, reads[0])
+        assertTrue("record and route are both read", reads[0] >= 2)
     }
 }

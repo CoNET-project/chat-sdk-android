@@ -56,6 +56,7 @@ class CallKeyClearRaceTest {
             record = ChainFixture.recordHex(ChainFixture.base64Of(fixture.armor), fixture.subKeyIds[0]),
             backup = ChainFixture.backupHex(""),
             callFails = false,
+            searchKey = ChainFixture.searchKeyHex("0A1F020087998A06", fixture.armor),
         )
         val epoch = CallKeyStore.epochOf(local)
         // The clear happens while the judgement reads the chain, i.e. after the judgement started and before its pin is written.

@@ -23,8 +23,8 @@ import java.security.MessageDigest
  *   callKeyVectors.v3.test.ts       157b3089fb7102efcfb9b43e001f26b5244bbd9cea8f75a5ad4cdb9f4790d43e
  *
  * The expectations are the shared ones and are not changed here. Each case runs through the Android read and judgement: the chain record is
- * encoded from the case's own `read` values (armor, key id), and the pin from `storedVerifiedFingerprint`. The route of an ok read
- * (`routersArmoreds`) is passed to the judgement. The `source` of an ok read is passed as the read's source (chain id, contract, queried address):
+ * encoded from the case's own `read` values (armor, key id), and the pin from `storedVerifiedFingerprint`. The route of an ok read is served by the
+ * chain's `searchKey` answer (see [searchKeyOf]), which the judgement reads itself. The `source` of an ok read is passed as the read's source (chain id, contract, queried address):
  * a chain id that is not a JSON number is passed as absent, and a null source as null. The judgement checks the source.
  *
  * Every case is asserted on its verdict and its primary fingerprint. The encryption fingerprint is asserted for every case except the two whose
@@ -34,6 +34,9 @@ class CallKeyVectorsV3Test {
     private val now = System.currentTimeMillis()
     private val local = "0x" + "11".repeat(20)
     private val conetChain = "0x36ca6"
+
+    /** A real route armor for the non-empty routes of the vectors: the vector's route is a marker, and the judgement needs an armor to decode. */
+    private val routeArmor: String by lazy { SubkeyFixture.build(listOf(SubSpec(1 * 86_400_000L)), now).armor }
 
     /** The module folder holds the copies; the unit test task runs in the module directory. */
     private fun bytesOf(name: String): ByteArray = File(System.getProperty("user.dir"), "src/test/callkey-v3/$name").readBytes()
@@ -79,13 +82,11 @@ class CallKeyVectorsV3Test {
                 assertTrue(store.write(acc, now))
             }
             val rpc = endpointOf(read)
-            // The route of an ok read is the case's `routersArmoreds`; a failed read has no route to check.
-            val route = if (read.getString("kind") == "ok") read.getString("routersArmoreds") else null
             val afterRead: (AddressPgpChain) -> AddressPgpChain = { chain ->
                 if (read.getString("kind") == "ok") chain.withReadSource(sourceOf(read)) else chain
             }
             return CallerKeyJudge.judge(
-                caller, local, now, store, rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local), route = route, afterRead = afterRead,
+                caller, local, now, store, rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local), afterRead = afterRead,
             ).wire
         } finally {
             dir.deleteRecursively()
@@ -115,6 +116,7 @@ class CallKeyVectorsV3Test {
                 chainId = conetChain,
                 record = ChainFixture.recordHex(ChainFixture.base64Of(read.getString("publicArmored")), read.getString("userPgpKeyID")),
                 backup = ChainFixture.backupHex(""),
+                searchKey = searchKeyOf(read),
             )
         }
         return when {
@@ -125,6 +127,14 @@ class CallKeyVectorsV3Test {
             else -> ChainFixture.Endpoint(record = "", backup = "", callFails = true)
         }
     }
+
+    /**
+     * The chain's route for an ok case. The vector's `routersArmoreds` is a marker, not an armor: an empty marker is no route on the chain, and any
+     * other is a fixed route armor, so the judgement reads a route exactly where the case has one.
+     */
+    private fun searchKeyOf(read: JSONObject): String =
+        if (read.getString("routersArmoreds").isEmpty()) ChainFixture.searchKeyHex("", "")
+        else ChainFixture.searchKeyHex(ROUTE_KEY_ID, routeArmor)
 
     /** Cases whose primary fingerprint differs from the vector (an unparseable armor is expected to have no fingerprint). */
     private fun primaryRows(): List<String> = cases().mapNotNull { c ->
@@ -202,5 +212,7 @@ class CallKeyVectorsV3Test {
          * encryption field is not used under a deny, so these are asserted on the verdict only. The shared algorithm table records the field.
          */
         private val ENCRYPTION_NOT_ASSERTED = setOf("FC-62", "FC-63")
+
+        private const val ROUTE_KEY_ID = "0A1F020087998A06"
     }
 }
