@@ -3,16 +3,17 @@ package network.conet.chat.nativekey
 /**
  * The caller key judgement of an incoming call. The SDK judges the caller's key itself; the page does not.
  *
- * The steps, fixed:
- *  1. one read of the caller's AddressPGP record from the primary endpoint, CoNET L1 chain only. A read that fails, or a record that does not
- *     parse, is [Verdict.UNCONFIRMED] (never a verdict on the key).
- *  2. no record on the chain is [Verdict.DENY_MISMATCH].
- *  3. the encryption subkey is the one OpenPGP selects ([EncryptionSubkey]); none or an ambiguous one is [Verdict.DENY_MISMATCH].
- *  4. a pin of this contact that equals the primary fingerprint is [Verdict.PASS_SAME] (the PWA's rule; no further check).
- *  5. otherwise the chain conditions (the PWA's chainRecordTrust): the read comes from the whitelisted contract on chain 224422, it was made for
- *     the caller's address, and the record's key ID is the key ID of the encryption subkey. All hold: [Verdict.PASS_FIRST_CONTACT] (no pin before)
- *     or [Verdict.PASS_CHANGED] (a different pin before, kept as `prev`), and the new pin is stored. Any one fails: [Verdict.DENY_MISMATCH], and
- *     the stored pin is left as it was.
+ * The steps, fixed (the chain judgement of the call-key rules):
+ *  0. [route] is given and empty: unconfirmed, and the chain is not read. A path that carries no route passes null.
+ *  1. one read of the caller's AddressPGP record from the primary endpoint, CoNET L1 chain only. A read that fails, a wrong chain id, or a
+ *     malformed answer is [Verdict.UNCONFIRMED]. A read that answers is a result: no record, or a record whose armor is not a usable public key
+ *     (unparseable, or primary-only), is [Verdict.DENY_MISMATCH].
+ *  2. a pin of this contact that equals the primary fingerprint passes as [Verdict.PASS_SAME], once the encryption subkey among the subkeys
+ *     verifies ([EncryptionSubkey.selectable]). A binding that does not verify is a deny; a binding this side cannot verify is unconfirmed.
+ *  3. otherwise the chain conditions: the key holds exactly one subkey, that subkey is a valid encryption subkey ([EncryptionSubkey.sole]), the read
+ *     comes from the whitelisted contract on chain 224422, it was made for the caller's address, and the record's key ID is that subkey's. All hold:
+ *     [Verdict.PASS_FIRST_CONTACT] (no pin before) or [Verdict.PASS_CHANGED] (a different pin before, kept as `prev`), and the new pin is stored.
+ *     Any one fails: [Verdict.DENY_MISMATCH], and the stored pin is left as it was.
  *
  * Nothing is trusted on an ambiguity. A failed store write does not change a pass (the chain conditions already held); it is only the pin that is lost.
  */
@@ -33,7 +34,7 @@ internal object CallerKeyJudge {
     /**
      * Judges [callerEoa] for the local account [localEoa]. [store] holds the local account's pins; [rpcFor] is the transport (production: HTTP,
      * tests: a fixed answer). [epoch] is the account's clear generation read ([CallKeyStore.epochOf]) when the judgement was requested: a pin is
-     * written only while the account was not cleared since then.
+     * written only while the account was not cleared since then. [route] is the route of the call when the path carries one; null when it does not.
      */
     fun judge(
         callerEoa: String,
@@ -43,19 +44,31 @@ internal object CallerKeyJudge {
         config: AddressPgpConfig = AddressPgpConfig.default,
         rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
         epoch: Long,
+        route: String? = null,
     ): Verdict {
+        if (route != null && route.isEmpty()) return Verdict.UNCONFIRMED
         val caller = callerEoa.lowercase()
         val chain = AddressPgpChain.readSingle(caller, config, rpcFor)
-        if (!chain.chainReadable()) return Verdict.UNCONFIRMED
+        if (!chain.answeredRecord()) return Verdict.UNCONFIRMED
         val key = (chain.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return Verdict.DENY_MISMATCH
-        val enc = EncryptionSubkey.select(key.publicArmor, nowMs) ?: return Verdict.DENY_MISMATCH
         val primary = SCHEME + key.fingerprint.lowercase()
         val account = when (val r = store.read(localEoa)) {
             is CallKeyStore.Read.Ok -> r.account
             else -> CallKeyStore.Account(localEoa.lowercase())
         }
         val stored = account.contacts[caller]
-        if (stored != null && stored.fp == primary) return Verdict.PASS_SAME
+        if (stored != null && stored.fp == primary) {
+            return when (val r = EncryptionSubkey.selectable(key.publicArmor, nowMs)) {
+                is EncryptionSubkey.Reading.Usable -> Verdict.PASS_SAME
+                is EncryptionSubkey.Reading.Denied -> Verdict.DENY_MISMATCH
+                is EncryptionSubkey.Reading.Unverifiable -> Verdict.UNCONFIRMED
+            }
+        }
+        val enc = when (val r = EncryptionSubkey.sole(key.publicArmor, nowMs)) {
+            is EncryptionSubkey.Reading.Usable -> r.selected
+            is EncryptionSubkey.Reading.Denied -> return Verdict.DENY_MISMATCH
+            is EncryptionSubkey.Reading.Unverifiable -> return Verdict.UNCONFIRMED
+        }
         val listed = key.chainId == AddressPgpChain.CONET_CHAIN_ID && key.contract == config.contract.lowercase()
         val ownRecord = key.account == caller
         val recordId = chain.recordPgpKeyId()

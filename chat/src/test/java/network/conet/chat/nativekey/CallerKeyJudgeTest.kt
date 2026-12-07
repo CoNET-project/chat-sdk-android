@@ -1,7 +1,7 @@
 package network.conet.chat.nativekey
 
+import org.bouncycastle.bcpg.sig.KeyFlags
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
@@ -19,6 +19,8 @@ class CallerKeyJudgeTest {
     private val now = System.currentTimeMillis()
     private val local = "0x" + "11".repeat(20)
     private val caller = "0x" + "ab12".repeat(10)
+
+    /** Four subkeys. The chain conditions need exactly one encryption subkey, so this key is never a first-contact pass. */
     private val fixture = SubkeyFixture.build(
         listOf(
             SubSpec(20 * day), // A: first, valid, old (not the encryption key)
@@ -33,6 +35,12 @@ class CallerKeyJudgeTest {
     private val firstSubId = fixture.subKeyIds[0]
     private val encSubId = fixture.subKeyIds[1]
     private val expiredSubId = fixture.subKeyIds[2]
+
+    /** One encryption subkey: the first-contact and changed-pin cases pass on this key only. */
+    private val solo = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+    private val soloEncId = solo.subKeyIds[0]
+
+    private val route = "ROUTE-SYNTHETIC"
     private lateinit var dir: File
 
     @Before fun setUp() {
@@ -49,8 +57,10 @@ class CallerKeyJudgeTest {
             callFails = callFails,
         )
 
-    private fun judge(rpc: AddressPgpRead.Rpc): CallerKeyJudge.Verdict =
-        CallerKeyJudge.judge(caller, local, now, store(), rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local))
+    private fun soloRpc(): AddressPgpRead.Rpc = rpc(soloEncId, armor = solo.armor)
+
+    private fun judge(rpc: AddressPgpRead.Rpc, route: String? = this.route): CallerKeyJudge.Verdict =
+        CallerKeyJudge.judge(caller, local, now, store(), rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local), route = route)
 
     private fun pinOf(): CallKeyStore.Pin? =
         (store().read(local) as? CallKeyStore.Read.Ok)?.account?.contacts?.get(caller.lowercase())
@@ -67,11 +77,11 @@ class CallerKeyJudgeTest {
     }
 
     @Test fun encryptionSubkeyIdPassesFirstContactAndPinsThePrimary() {
-        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(rpc(encSubId)))
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(soloRpc()))
         val pin = pinOf()
         assertNotNull(pin)
-        assertEquals("openpgp:$primaryFp", pin!!.fp)
-        assertEquals(fixture.subFingerprints[1], pin.encFp)
+        assertEquals("openpgp:${solo.primaryFingerprint}", pin!!.fp)
+        assertEquals(solo.subFingerprints[0], pin.encFp)
         assertEquals("first_contact", pin.via)
         assertNull(pin.prev)
     }
@@ -97,10 +107,10 @@ class CallerKeyJudgeTest {
     @Test fun differentPinPassesWhenTheConditionsHoldAndRecordsThePrevious() {
         val old = "openpgp:" + "00".repeat(20)
         seedPin(old)
-        assertEquals(CallerKeyJudge.Verdict.PASS_CHANGED, judge(rpc(encSubId)))
+        assertEquals(CallerKeyJudge.Verdict.PASS_CHANGED, judge(soloRpc()))
         val pin = pinOf()
         assertNotNull(pin)
-        assertEquals("openpgp:$primaryFp", pin!!.fp)
+        assertEquals("openpgp:${solo.primaryFingerprint}", pin!!.fp)
         assertEquals(old, pin.prev)
         assertEquals("changed", pin.via)
     }
@@ -124,7 +134,7 @@ class CallerKeyJudgeTest {
     @Test fun corruptStoreReadsAsNoRecordAndIsKeptAsBad() {
         val garbage = "{ not json"
         File(dir, local.lowercase() + ".json").writeText(garbage, Charsets.UTF_8)
-        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(rpc(encSubId)))
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(soloRpc()))
         val bad = File(dir, local.lowercase() + ".json.bad")
         assertTrue(bad.exists())
         assertEquals(garbage, bad.readText(Charsets.UTF_8))
@@ -134,13 +144,61 @@ class CallerKeyJudgeTest {
     @Test fun unknownVersionStoreReadsAsNoRecordAndIsKeptAsBad() {
         val future = """{"v":2,"eoa":"${local.lowercase()}","contacts":{}}"""
         File(dir, local.lowercase() + ".json").writeText(future, Charsets.UTF_8)
-        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(rpc(encSubId)))
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(soloRpc()))
         assertTrue(File(dir, local.lowercase() + ".json.bad").exists())
     }
 
-    @Test fun unparseableRegisteredArmorIsUnconfirmedAsAnUnreadableChain() {
-        // The chain reader makes a record that does not parse unreadable (never absent), so no verdict is taken on the key.
-        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(rpc(encSubId, armor = "not a public key")))
+    /** A readable chain answer whose armor is not a public key is a deny: the chain was read, the key cannot be used. */
+    @Test fun unparseableRegisteredArmorIsDenied() {
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(encSubId, armor = "not a public key")))
         assertTrue(store().read(local) is CallKeyStore.Read.Missing)
+    }
+
+    /** A key with only its primary key (no subkey) is denied on first contact: the record never names a usable subkey. */
+    @Test fun primaryOnlyKeyIsDenied() {
+        val primaryOnly = SubkeyFixture.build(emptyList(), now)
+        assertEquals(
+            CallerKeyJudge.Verdict.DENY_MISMATCH,
+            judge(rpc(primaryOnly.primaryFingerprint.takeLast(16).uppercase(), armor = primaryOnly.armor)),
+        )
+        assertTrue(store().read(local) is CallKeyStore.Read.Missing)
+    }
+
+    /**
+     * Two valid encryption subkeys: the chain conditions need exactly one subkey, so the key is denied even when the record names the first of
+     * them.
+     */
+    @Test fun multipleEncryptionSubkeysAreDenied() {
+        val two = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(two.subKeyIds[0], armor = two.armor)))
+    }
+
+    /** The older encryption subkey is the record's, but a newer sign-only subkey is also present: denied (no other subkey may exist). */
+    @Test fun aSignOnlySecondSubkeyIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day, flags = KeyFlags.SIGN_DATA)), now)
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(k.subKeyIds[0], armor = k.armor)))
+    }
+
+    /** The older encryption subkey is the record's, but a newer expired subkey is also present: denied. */
+    @Test fun anExpiredSecondSubkeyIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(12 * 3_600_000L, expireSec = 3_600)), now)
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(k.subKeyIds[0], armor = k.armor)))
+    }
+
+    /** An empty route is unconfirmed, and the chain is not read at all. */
+    @Test fun anEmptyRouteIsUnconfirmedAndReadsNoChain() {
+        val reads = IntArray(1)
+        val counting = AddressPgpRead.Rpc { method, params ->
+            reads[0]++
+            soloRpc().call(method, params)
+        }
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(counting, route = ""))
+        assertEquals(0, reads[0])
+        assertTrue(store().read(local) is CallKeyStore.Read.Missing)
+    }
+
+    /** A route that is present does not change the judgement of a single-subkey key. */
+    @Test fun aPresentRouteLeavesTheJudgementAsItIs() {
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(soloRpc(), route = "ROUTE-1"))
     }
 }

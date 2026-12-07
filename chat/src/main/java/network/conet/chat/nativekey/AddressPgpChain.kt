@@ -96,6 +96,8 @@ internal class AddressPgpChain internal constructor(
     private val source: RegisteredPgpKey.Source? = null,
     /** Why the read gave no usable chain (a fixed word, for the SDK log only); null for a chain that was read. */
     private val failure: String? = null,
+    /** True when an endpoint answered the CoNET L1 chain id and the record was read, whether or not its armor parses. */
+    private val answered: Boolean = chainOk,
 ) : PgpRestoreChain {
     /**
      * Draft 第 3 节 / T-3, the absence confirmation for a registering marker (5B.2, 5B.7): the record is absent on both endpoints at this chain's block,
@@ -114,6 +116,12 @@ internal class AddressPgpChain internal constructor(
 
     /** True when a record was read from an endpoint, even if it does not parse. False when no endpoint answered (§25.52I.7). */
     fun recordKnown(): Boolean = record != null
+
+    /**
+     * True when an endpoint answered the CoNET L1 chain id and the record was read, whether or not its armor parses. The judgement uses this:
+     * a record that answered but holds no usable key is a deny, not an unreadable chain.
+     */
+    fun answeredRecord(): Boolean = answered
 
     override fun backupReadable(): Boolean = backupOk
 
@@ -271,7 +279,7 @@ internal class AddressPgpChain internal constructor(
             return AddressPgpChain(parsed, backupOk = true, record = snap.record, backup = snap.backupText,
                 reread = { readSingle(eoa, config, rpcFor) }, block = snap.block,
                 account = eoa.lowercase(), contract = config.contract.lowercase(), source = RegisteredPgpKey.Source.SINGLE,
-                failure = if (parsed) null else "armor_parse")
+                answered = true, failure = if (parsed) null else "armor_parse")
         }
     }
 }

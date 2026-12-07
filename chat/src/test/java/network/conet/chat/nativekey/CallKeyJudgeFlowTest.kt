@@ -83,6 +83,24 @@ class CallKeyJudgeFlowTest {
         assertTrue(seen[0].endsWith("|unconfirmed"))
     }
 
+    /**
+     * The page gets a frame only once the judgement has settled. While it is pending, the hand-over of the request (the `onDone` that the listen
+     * path uses for the page delivery and the receipt) has not run; it runs once, with the settled verdict.
+     */
+    @Test fun aFrameIsNotDeliveredToThePageBeforeTheJudgementSettles() {
+        val slow = CallKeyJudgeFlow(boundMs = 5_000L)
+        val gate = CountDownLatch(1)
+        val handedOver = CopyOnWriteArrayList<CallerKeyJudge.Verdict>()
+        val work = { gate.await(5, TimeUnit.SECONDS); CallerKeyJudge.Verdict.PASS_FIRST_CONTACT }
+        slow.request(local, callId, sessionId, from, later, now, work) { handedOver.add(it) }
+        Thread.sleep(150)
+        assertTrue("handed over while pending", handedOver.isEmpty())
+        gate.countDown()
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (handedOver.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals(listOf(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT), handedOver.toList())
+    }
+
     @Test fun expiredVerdictIsNotPassed() {
         assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask({ CallerKeyJudge.Verdict.PASS_SAME }, expiresAt = now + 10)))
         assertTrue(flow.passed(local, callId, sessionId, now + 10))

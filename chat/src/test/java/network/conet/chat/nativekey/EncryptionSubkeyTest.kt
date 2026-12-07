@@ -2,8 +2,10 @@ package network.conet.chat.nativekey
 
 import org.bouncycastle.bcpg.sig.KeyFlags
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The encryption subkey OpenPGP selects (the PWA's getEncryptionKey): the newest valid encryption subkey; none or a tie is ambiguous (null). */
@@ -73,5 +75,98 @@ class EncryptionSubkeyTest {
         val bad = k.binary.copyOf()
         bad[bad.size - 1] = (bad[bad.size - 1].toInt() xor 0x01).toByte()
         assertNull(EncryptionSubkey.selectBytes(bad, now))
+    }
+
+    /** The control: an untouched binding signature is usable, so the changes in the tests below are the only difference. */
+    @Test fun anUntouchedBindingSignatureIsUsable() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        assertTrue(EncryptionSubkey.soleBytes(k.binary, now) is EncryptionSubkey.Reading.Usable)
+    }
+
+    /**
+     * A one-byte flip in any segment of the binding signature (the signed part, the digest prefix, the MPIs) gives no usable key. The unhashed area
+     * is not covered by the signature, so it is not in these segments.
+     */
+    @Test fun aOneByteFlipInAnySegmentOfTheBindingSignatureIsNotUsable() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val segments = EncryptionSubkey.bindingSegments(k.binary)
+        assertEquals(1, segments.size)
+        val s = segments[0]
+        for (at in s.signed.toList() + s.prefix.toList() + s.mpi.toList()) {
+            val bad = k.binary.copyOf()
+            bad[at] = (bad[at].toInt() xor 0x01).toByte()
+            assertFalse("byte $at", EncryptionSubkey.soleBytes(bad, now) is EncryptionSubkey.Reading.Usable)
+        }
+    }
+
+    /** The digest prefix (the left 16 bits of the signed digest) is compared explicitly; a flipped prefix is a mismatch. */
+    @Test fun aFlippedDigestPrefixIsDeniedAsBindingPrefix() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        val at = EncryptionSubkey.bindingSegments(k.binary)[0].prefix.first
+        bad[at] = (bad[at].toInt() xor 0x80).toByte()
+        val reading = EncryptionSubkey.soleBytes(bad, now)
+        assertTrue(reading is EncryptionSubkey.Reading.Denied)
+        assertEquals("binding_prefix", (reading as EncryptionSubkey.Reading.Denied).reason)
+    }
+
+    /** The reading as one line, for a failure message: the kind and the reason. */
+    private fun reasonOf(r: EncryptionSubkey.Reading): String = when (r) {
+        is EncryptionSubkey.Reading.Usable -> "usable"
+        is EncryptionSubkey.Reading.Denied -> "denied:${r.reason}"
+        is EncryptionSubkey.Reading.Unverifiable -> "unverifiable:${r.reason}"
+    }
+
+    /** A binding signature hashed with something other than SHA-256, 384 or 512 is not verified on this side: unconfirmed. */
+    @Test fun anUnsupportedHashAlgorithmIsUnsupported() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 3] = 2 // the hash algorithm byte: SHA-1
+        assertEquals("unverifiable:binding_hash", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+    }
+
+    /**
+     * A binding signature by an algorithm the registry knows, which this side does not verify (Ed25519, ID 27, against the legacy EdDSA this side
+     * verifies), is unconfirmed: the packet parses, and the algorithm cannot be checked here.
+     */
+    @Test fun anUnsupportedSignatureAlgorithmIsUnsupported() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = 27 // the public-key algorithm byte: a known ID not verified here
+        assertEquals("unverifiable:sig_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+    }
+
+    /** A binding signature by an ID that is neither registered nor experimental cannot be parsed: denied. */
+    @Test fun anUnknownSignatureAlgorithmIdIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = 99 // the public-key algorithm byte: not in the registry
+        assertEquals("denied:unknown_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+    }
+
+    /** A version 6 primary key is not read here: denied by the version check (the parser reads it, the version is not 4). */
+    @Test fun aV6KeyIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        bad[EncryptionSubkey.primaryBodyStart(k.binary)] = 6
+        val reading = reasonOf(EncryptionSubkey.soleBytes(bad, now))
+        assertEquals("denied:primary_version", reading)
+    }
+
+    /**
+     * An MPI bit count must be the bit length of its value. One count off within the same byte count reads the same value to a parser that takes
+     * bytes, so BouncyCastle accepts it; it is denied here.
+     */
+    @Test fun aNonCanonicalMpiBitCountIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val at = EncryptionSubkey.bindingSegments(k.binary)[0].mpi.first
+        val bad = k.binary.copyOf()
+        val bits = ((bad[at].toInt() and 0xff) shl 8) or (bad[at + 1].toInt() and 0xff)
+        val declared = if (bits % 8 == 0) bits - 1 else bits + 1
+        bad[at] = (declared shr 8).toByte()
+        bad[at + 1] = declared.toByte()
+        val reading = EncryptionSubkey.soleBytes(bad, now)
+        assertTrue(reading is EncryptionSubkey.Reading.Denied)
+        assertEquals("binding_mpi", (reading as EncryptionSubkey.Reading.Denied).reason)
     }
 }

@@ -23,8 +23,8 @@ import java.security.MessageDigest
  *   callKeyVectors.v3.test.ts       157b3089fb7102efcfb9b43e001f26b5244bbd9cea8f75a5ad4cdb9f4790d43e
  *
  * The expectations are the shared ones and are not changed here. Each case runs through the Android read and judgement: the chain record is
- * encoded from the case's own `read` values (armor, key id), and the pin from `storedVerifiedFingerprint`. Fields the Android read path does not
- * have (`source`, the route) are not mapped, so those cases are among the recorded differences.
+ * encoded from the case's own `read` values (armor, key id), and the pin from `storedVerifiedFingerprint`. The route of an ok read
+ * (`routersArmoreds`) is passed to the judgement; the `source` field is not mapped, so the cases that depend on it are among the recorded differences.
  *
  * The recorded differences are pinned as a baseline, the way the PWA test pins its own. Each row is the case with the Android value and the vector
  * value. A row leaves the baseline only when the Android rule is brought to the vector.
@@ -78,7 +78,9 @@ class CallKeyVectorsV3Test {
                 assertTrue(store.write(acc, now))
             }
             val rpc = endpointOf(read)
-            return CallerKeyJudge.judge(caller, local, now, store, rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local)).wire
+            // The route of an ok read is the case's `routersArmoreds`; a failed read has no route to check.
+            val route = if (read.getString("kind") == "ok") read.getString("routersArmoreds") else null
+            return CallerKeyJudge.judge(caller, local, now, store, rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local), route = route).wire
         } finally {
             dir.deleteRecursively()
         }
@@ -171,16 +173,14 @@ class CallKeyVectorsV3Test {
         private const val SHA_TEST = "157b3089fb7102efcfb9b43e001f26b5244bbd9cea8f75a5ad4cdb9f4790d43e"
         private val VERDICTS = listOf("pass_same", "pass_first_contact", "pass_changed", "deny_mismatch", "unconfirmed")
 
-        /** Encryption-subkey rows that differ: ambiguous keys are null on Android, and the vector holds the subkey openpgp.js selects (FC-62, FC-63); FC-65 is the binding case below. */
+        /** Encryption-subkey rows that differ: ambiguous keys are null on Android, and the vector holds the subkey openpgp.js selects. */
         private val ENCRYPTION_BASELINE = listOf(
             "FC-62 actual=null expected=368123534e99faab98c09a2d67b44c8f83dc2ed1",
             "FC-63 actual=null expected=3dc656c034d3d29255b3115888a4a428fc113b5c",
-            "FC-65 actual=9ca3102ee828e6582469f91be0f9e24bb3bbc0b0 expected=null",
         )
 
         /** Verdict rows that differ, in case order. See the reason classes in the receipt; none of them is an expectation change. */
         private val VERDICT_BASELINE = listOf(
-            "FC-09 actual=unconfirmed expected=deny_mismatch",
             "FC-30 actual=pass_first_contact expected=deny_mismatch",
             "FC-31 actual=pass_first_contact expected=deny_mismatch",
             "FC-32 actual=pass_first_contact expected=deny_mismatch",
@@ -189,16 +189,8 @@ class CallKeyVectorsV3Test {
             "FC-35 actual=pass_first_contact expected=deny_mismatch",
             "FC-36 actual=pass_first_contact expected=deny_mismatch",
             "FC-37 actual=pass_first_contact expected=deny_mismatch",
-            "FC-43 actual=unconfirmed expected=deny_mismatch",
-            "FC-44 actual=pass_first_contact expected=unconfirmed",
             "FC-53 actual=pass_changed expected=deny_mismatch",
             "FC-55 actual=pass_changed expected=deny_mismatch",
-            "FC-60 actual=pass_first_contact expected=deny_mismatch",
-            "FC-65 actual=pass_first_contact expected=deny_mismatch",
-            "FC-66 actual=pass_first_contact expected=deny_mismatch",
-            "FC-67 actual=pass_first_contact expected=deny_mismatch",
-            "FC-68 actual=pass_first_contact expected=deny_mismatch",
-            "FC-70 actual=unconfirmed expected=deny_mismatch",
         )
     }
 }
