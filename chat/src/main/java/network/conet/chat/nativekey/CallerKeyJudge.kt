@@ -73,7 +73,7 @@ internal object CallerKeyJudge {
         }
         val stored = account.contacts[caller]
         if (stored != null && stored.fp == primary) {
-            return when (val r = EncryptionSubkey.selectable(key.publicArmor, nowMs)) {
+            return when (val r = EncryptionSubkey.pinnedChoice(key.publicArmor, nowMs)) {
                 is EncryptionSubkey.Reading.Usable -> Verdict.PASS_SAME
                 is EncryptionSubkey.Reading.Denied -> Verdict.DENY_MISMATCH
                 is EncryptionSubkey.Reading.Unverifiable -> Verdict.UNCONFIRMED

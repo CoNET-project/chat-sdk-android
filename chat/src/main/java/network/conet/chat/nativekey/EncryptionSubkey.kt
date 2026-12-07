@@ -13,8 +13,10 @@ import java.security.MessageDigest
 /**
  * The encryption subkey of an armor, under the two rules of the chain judgement.
  *
- *  - [selectable] (the step that accepts a stored primary): among several subkeys, the one created newest that is not revoked, not expired, carries an
+ *  - [selectable] (the encryption field, the sender's choice): among several subkeys, the one created newest that is not revoked, not expired, carries an
  *    encryption key flag and whose newest binding signature verifies against the primary key. Ties give no key.
+ *  - [pinnedChoice] (the same-pin pass): as [selectable], but a revoked, expired or non-verifying encryption-capable subkey denies the choice instead of
+ *    being skipped.
  *  - [sole] (the first-contact exception): the armor holds exactly one subkey, and that subkey is a valid encryption subkey. A primary-only key, or a
  *    key with several subkeys, is denied.
  *
@@ -54,7 +56,12 @@ internal object EncryptionSubkey {
     /** The same selection over the ring bytes, armored or binary. */
     internal fun selectBytes(bytes: ByteArray, nowMs: Long): Selected? = (selectableBytes(bytes, nowMs) as? Reading.Usable)?.selected
 
-    internal fun selectableBytes(bytes: ByteArray, nowMs: Long): Reading = readWith(bytes, nowMs, ::among)
+    /** The choice for a pinned contact: as [selectable], but a revoked, expired or non-verifying encryption-capable subkey denies it. */
+    fun pinnedChoice(armor: String, nowMs: Long): Reading = pinnedChoiceBytes(armor.toByteArray(Charsets.UTF_8), nowMs)
+
+    internal fun selectableBytes(bytes: ByteArray, nowMs: Long): Reading = readWith(bytes, nowMs) { r, t -> among(r, t, strict = false) }
+
+    internal fun pinnedChoiceBytes(bytes: ByteArray, nowMs: Long): Reading = readWith(bytes, nowMs) { r, t -> among(r, t, strict = true) }
 
     internal fun soleBytes(bytes: ByteArray, nowMs: Long): Reading = readWith(bytes, nowMs, ::exactlyOne)
 
@@ -100,15 +107,25 @@ internal object EncryptionSubkey {
         }
     }
 
-    private fun among(r: Ring, nowMs: Long): Reading {
+    /**
+     * The choice among the subkeys. With [strict] a revoked, expired or denied encryption-capable subkey denies the choice; without it such a subkey
+     * is skipped and the newest of the others is chosen.
+     */
+    private fun among(r: Ring, nowMs: Long, strict: Boolean): Reading {
         if (r.master.version != 4) return Reading.Denied("primary_version")
         if (r.subs.isEmpty()) return Reading.Denied("primary_only")
         val usable = ArrayList<Pair<PGPPublicKey, Selected>>()
         for ((i, sub) in r.subs.withIndex()) {
-            if (!sub.isEncryptionKey || sub.isRevoked || expired(sub, nowMs) || !encryptionFlag(sub)) continue
-            val rd = binding(r, i)
-            if (rd is Reading.Unverifiable) return rd
-            if (rd is Reading.Usable) usable.add(sub to rd.selected)
+            if (!sub.isEncryptionKey || !encryptionFlag(sub)) continue
+            if (sub.isRevoked || expired(sub, nowMs)) {
+                if (strict) return Reading.Denied(if (sub.isRevoked) "revoked" else "expired")
+                continue
+            }
+            when (val rd = binding(r, i)) {
+                is Reading.Unverifiable -> return rd
+                is Reading.Denied -> if (strict) return rd
+                is Reading.Usable -> usable.add(sub to rd.selected)
+            }
         }
         val newest = usable.maxOfOrNull { it.first.creationTime.time } ?: return Reading.Denied("no_encryption_subkey")
         val top = usable.filter { it.first.creationTime.time == newest }

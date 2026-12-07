@@ -99,9 +99,10 @@ class CallerKeyJudgeTest {
         assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(expiredSubId)))
     }
 
+    /** A pinned contact whose key holds one valid encryption subkey passes on the pin alone. */
     @Test fun samePinPassesWithoutTheChainConditions() {
-        seedPin("openpgp:$primaryFp")
-        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, judge(rpc(primaryId)))
+        seedPin("openpgp:${solo.primaryFingerprint}")
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, judge(soloRpc()))
     }
 
     @Test fun differentPinPassesWhenTheConditionsHoldAndRecordsThePrevious() {
@@ -183,6 +184,13 @@ class CallerKeyJudgeTest {
     @Test fun anExpiredSecondSubkeyIsDenied() {
         val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(12 * 3_600_000L, expireSec = 3_600)), now)
         assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(k.subKeyIds[0], armor = k.armor)))
+    }
+
+    /** A pinned contact whose key now also holds an expired subkey is denied, and the stored pin is kept. */
+    @Test fun aSamePinWithAnExpiredSiblingSubkeyIsDenied() {
+        seedPin("openpgp:$primaryFp")
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(primaryId)))
+        assertEquals("openpgp:$primaryFp", pinOf()!!.fp)
     }
 
     /** An empty route is unconfirmed, and the chain is not read at all. */

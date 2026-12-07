@@ -9,8 +9,10 @@ import org.bouncycastle.crypto.generators.X25519KeyPairGenerator
 import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
 import org.bouncycastle.crypto.params.X25519KeyGenerationParameters
 import org.bouncycastle.openpgp.PGPKeyRingGenerator
+import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.bouncycastle.openpgp.PGPSignature
+import org.bouncycastle.openpgp.PGPSignatureGenerator
 import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator
 import org.bouncycastle.openpgp.PGPUtil
 import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
@@ -75,6 +77,33 @@ internal object SubkeyFixture {
             subKeyIds = rest.map { "%016X".format(it.keyID) },
             binary = binary,
         )
+    }
+
+    /**
+     * The binary ring of [subs] with the subkey at [revokedIndex] revoked: a subkey revocation signature by the primary key is added to it. Synthetic.
+     */
+    fun revokedBinary(subs: List<SubSpec>, revokedIndex: Int, nowMs: Long, random: SecureRandom = SecureRandom()): ByteArray {
+        val ed = Ed25519KeyPairGenerator().apply { init(Ed25519KeyGenerationParameters(random)) }.generateKeyPair()
+        val master = BcPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, ed, Date(nowMs - 30 * DAY))
+        val masterHashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.CERTIFY_OTHER or KeyFlags.SIGN_DATA) }.generate()
+        val gen = PGPKeyRingGenerator(
+            PGPSignature.POSITIVE_CERTIFICATION, master, "synthetic-revoked", BcPGPDigestCalculatorProvider().get(HashAlgorithmTags.SHA1),
+            masterHashed, null, BcPGPContentSignerBuilder(master.publicKey.algorithm, HashAlgorithmTags.SHA256), null,
+        )
+        for (s in subs) {
+            val x = X25519KeyPairGenerator().apply { init(X25519KeyGenerationParameters(random)) }.generateKeyPair()
+            val hashed = PGPSignatureSubpacketGenerator().apply {
+                setKeyFlags(false, s.flags)
+                if (s.expireSec > 0) setKeyExpirationTime(false, s.expireSec)
+            }.generate()
+            gen.addSubKey(BcPGPKeyPair(PublicKeyAlgorithmTags.ECDH, x, Date(nowMs - s.ago)), hashed, null)
+        }
+        val ring = gen.generatePublicKeyRing()
+        val target = ring.publicKeys.asSequence().filter { !it.isMasterKey }.toList()[revokedIndex]
+        val sigGen = PGPSignatureGenerator(BcPGPContentSignerBuilder(master.publicKey.algorithm, HashAlgorithmTags.SHA256))
+        sigGen.init(PGPSignature.SUBKEY_REVOCATION, master.privateKey)
+        val revoked: PGPPublicKey = PGPPublicKey.addCertification(target, sigGen.generateCertification(master.publicKey, target))
+        return PGPPublicKeyRing.insertPublicKey(ring, revoked).encoded
     }
 
     private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }

@@ -160,6 +160,42 @@ class EncryptionSubkeyTest {
         assertEquals("denied:unknown_algorithm", reasonOf(EncryptionSubkey.soleBytes(above, now)))
     }
 
+    /**
+     * An expired subkey beside a valid encryption subkey denies the selection; the valid one is not chosen. Pinned contacts take the same rule as the
+     * first-contact path, which denies on any second subkey.
+     */
+    @Test fun anExpiredSiblingSubkeyDeniesTheSelection() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(12 * 3_600_000L, expireSec = 3_600)), now)
+        assertEquals("denied:expired", reasonOf(EncryptionSubkey.pinnedChoiceBytes(k.binary, now)))
+    }
+
+    /** A revoked subkey beside a valid encryption subkey denies the selection; the valid one is not chosen. */
+    @Test fun aRevokedSiblingSubkeyDeniesTheSelection() {
+        val bytes = SubkeyFixture.revokedBinary(listOf(SubSpec(2 * day), SubSpec(1 * day)), revokedIndex = 1, nowMs = now)
+        assertEquals("denied:revoked", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bytes, now)))
+    }
+
+    /** A binding signature that does not verify on a sibling subkey denies the selection; the valid subkey is not chosen. */
+    @Test fun aBindingThatFailsOnASiblingSubkeyDeniesTheSelection() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        val at = EncryptionSubkey.bindingSegments(k.binary)[1].prefix.first
+        bad[at] = (bad[at].toInt() xor 0x80).toByte()
+        assertEquals("denied:binding_prefix", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+    }
+
+    /** The only subkey expired is denied on first contact. */
+    @Test fun anExpiredOnlySubkeyIsDeniedOnFirstContact() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day, expireSec = 3_600)), now)
+        assertEquals("denied:expired", reasonOf(EncryptionSubkey.soleBytes(k.binary, now)))
+    }
+
+    /** The only subkey revoked is denied on first contact. */
+    @Test fun aRevokedOnlySubkeyIsDeniedOnFirstContact() {
+        val bytes = SubkeyFixture.revokedBinary(listOf(SubSpec(2 * day)), revokedIndex = 0, nowMs = now)
+        assertEquals("denied:revoked", reasonOf(EncryptionSubkey.soleBytes(bytes, now)))
+    }
+
     /** A version 6 primary key is not read here: denied by the version check (the parser reads it, the version is not 4). */
     @Test fun aV6KeyIsDenied() {
         val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
