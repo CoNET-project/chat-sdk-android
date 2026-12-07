@@ -66,6 +66,7 @@ class VoiceV4NonOfferAdmissionVectorTest {
                     offer.getString("callId"),
                     offer.getString("sessionId"),
                     offer.getLong("expiresAt"),
+                    localEoa,
                 )
             }
             if (case.optBoolean("callStageActive", false) && offer != null) {

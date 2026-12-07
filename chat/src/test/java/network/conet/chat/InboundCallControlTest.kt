@@ -33,7 +33,7 @@ class InboundCallControlTest {
     }
 
     private fun retain(callId: String = CALL_A, sessionId: String = SESSION_A) =
-        VoiceV4CallStage.retain(callId, sessionId, NOW + 60000)
+        VoiceV4CallStage.retain(callId, sessionId, NOW + 60000, LOCAL)
 
     private fun decide(
         plaintext: String,

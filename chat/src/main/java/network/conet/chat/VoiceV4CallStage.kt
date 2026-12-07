@@ -5,14 +5,18 @@ package network.conet.chat
  *
  * Retained entries come from an outbound offer that passed [VoiceV4OutgoingGuard], or an
  * inbound offer that passed [VoiceV4Wire.verifyOffer] / [VoiceOfferDecrypt] verification.
- * Control-frame admission requires a live retained preconnect row for the same callId/sessionId.
+ * Control-frame admission requires a live retained preconnect row for the same callId/sessionId and the same account
+ * (owner, lower-case EOA). A row of another account is never admitted; the lock (UI lock) does not clear rows.
  */
 object VoiceV4CallStage {
     private val sid = Regex("^[0-9a-f]{32}$")
     private val active = HashSet<String>()
     private val ended = LinkedHashSet<String>()
-    /** callId:sessionId → offer expiresAt (ms). Insertion order for cap eviction. */
-    private val retained = LinkedHashMap<String, Long>()
+    /** A retained row: the offer expiresAt (ms) and the account (lower-case EOA) it was retained for. */
+    private class Retained(val expiresAt: Long, val owner: String)
+
+    /** callId:sessionId → retained row. Insertion order for cap eviction. */
+    private val retained = LinkedHashMap<String, Retained>()
 
     private const val MAX_RETAINED = 1000
     private const val MAX_ENDED = 1000
@@ -20,11 +24,12 @@ object VoiceV4CallStage {
     private fun key(callId: String, sessionId: String): String? =
         if (sid.matches(callId) && sid.matches(sessionId)) "$callId:$sessionId" else null
 
-    @Synchronized fun retain(callId: String, sessionId: String, expiresAt: Long) {
+    /** [owner] is the account the call was retained for; the admission gate matches it with [hasRetainedFor]. */
+    @Synchronized fun retain(callId: String, sessionId: String, expiresAt: Long, owner: String) {
         val k = key(callId, sessionId) ?: return
         if (k in ended) return
         retained.remove(k)
-        retained[k] = expiresAt
+        retained[k] = Retained(expiresAt, owner.lowercase())
         while (retained.size > MAX_RETAINED) {
             val first = retained.entries.iterator().next()
             retained.remove(first.key)
@@ -34,12 +39,19 @@ object VoiceV4CallStage {
     /** True when this call/session is retained and its offer expiresAt has not passed. */
     @Synchronized fun hasRetained(callId: String, sessionId: String, nowMs: Long): Boolean {
         val k = key(callId, sessionId) ?: return false
-        val expiresAt = retained[k] ?: return false
-        if (nowMs > expiresAt) {
+        val row = retained[k] ?: return false
+        if (nowMs > row.expiresAt) {
             retained.remove(k)
             return false
         }
         return true
+    }
+
+    /** [hasRetained] and the row belongs to [owner] (case-insensitive). An empty owner never matches. */
+    @Synchronized fun hasRetainedFor(owner: String, callId: String, sessionId: String, nowMs: Long): Boolean {
+        if (owner.isEmpty() || !hasRetained(callId, sessionId, nowMs)) return false
+        val k = key(callId, sessionId) ?: return false
+        return retained[k]?.owner == owner.lowercase()
     }
 
     /**

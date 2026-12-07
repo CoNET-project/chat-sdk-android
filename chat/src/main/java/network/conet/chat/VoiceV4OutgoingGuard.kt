@@ -29,7 +29,7 @@ internal object VoiceV4OutgoingGuard {
                         else -> null
                     }
                     if (expiresAt != null) {
-                        VoiceV4CallStage.retain(signal.callId, signal.sessionId, expiresAt)
+                        VoiceV4CallStage.retain(signal.callId, signal.sessionId, expiresAt, localEoa)
                     }
                 }
                 ok

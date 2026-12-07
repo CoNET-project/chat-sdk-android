@@ -34,7 +34,7 @@ class InboundPipelineVectorTest {
             VoiceV4CallStage.clear()
             if (!case.isNull("retain")) {
                 val r = case.getJSONObject("retain")
-                VoiceV4CallStage.retain(r.getString("callId"), r.getString("sessionId"), r.getLong("expiresAt"))
+                VoiceV4CallStage.retain(r.getString("callId"), r.getString("sessionId"), r.getLong("expiresAt"), case.getString("localEoa"))
             }
             val outcome = InboundCallControl.decide(
                 case.getString("plaintext"), case.getString("recoveredSigner"), "vector-$id", CallControlGate.ReplayGuard(),

@@ -60,7 +60,7 @@ class VoiceV4InboundAdmissionTest {
         val dialer = offer.getString("from")
         val callee = offer.getString("to")
         val now = 1796256001000L
-        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"))
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"), dialer)
         VoiceV4CallStage.markActive(offer.getString("callId"), offer.getString("sessionId"))
         val end = JSONObject()
             .put("type", "voice_end_v1")
@@ -81,7 +81,7 @@ class VoiceV4InboundAdmissionTest {
         for (i in 0 until 1001) {
             val callId = "%032x".format(i)
             val sessionId = "%032x".format(i + 1)
-            VoiceV4CallStage.retain(callId, sessionId, now + 60_000)
+            VoiceV4CallStage.retain(callId, sessionId, now + 60_000, "0x2222222222222222222222222222222222222222")
         }
         // Cap is 1000: oldest retained row is gone; newest remains (product APIs only).
         assertFalse(VoiceV4CallStage.hasRetained("%032x".format(0), "%032x".format(1), now))
@@ -133,7 +133,7 @@ class VoiceV4InboundAdmissionTest {
     fun retainExpiresWithOfferExpiresAt() {
         val callId = "a".repeat(32)
         val sessionId = "b".repeat(32)
-        VoiceV4CallStage.retain(callId, sessionId, 1000L)
+        VoiceV4CallStage.retain(callId, sessionId, 1000L, "0x2222222222222222222222222222222222222222")
         assertTrue(VoiceV4CallStage.hasRetained(callId, sessionId, 999L))
         assertFalse(VoiceV4CallStage.hasRetained(callId, sessionId, 1001L))
     }
@@ -199,7 +199,7 @@ class VoiceV4InboundAdmissionTest {
     fun checksumOuterSignerAdmitsEachControlFrameWithLowerCaseInner() {
         val offer = fixture.getJSONObject("offer")
         val now = 1796256001000L
-        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"))
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"), callerLower)
         for (type in controlTypes) {
             assertNull(
                 type,
@@ -213,7 +213,7 @@ class VoiceV4InboundAdmissionTest {
         val offer = fixture.getJSONObject("offer")
         val accept = fixture.getJSONObject("accept")
         val now = 1796256001000L
-        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"))
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"), callerLower)
         assertEquals("inner_from_mismatch", VoiceV4InboundAdmission.admit(offer, otherChecksum, calleeLower, now))
         assertEquals("inner_from_mismatch", VoiceV4InboundAdmission.admit(accept, otherChecksum, callerLower, now))
         for (type in controlTypes) {
@@ -230,7 +230,7 @@ class VoiceV4InboundAdmissionTest {
         val offer = fixture.getJSONObject("offer")
         val accept = fixture.getJSONObject("accept")
         val now = 1796256001000L
-        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"))
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"), callerLower)
         // Inner `from` in checksum form: the case-insensitive compare passes, the lower-case EOA rule refuses it.
         val offerChecksumInner = JSONObject(offer.toString()).put("from", callerChecksum)
         assertEquals("identity", VoiceV4InboundAdmission.admit(offerChecksumInner, callerChecksum, calleeLower, now))

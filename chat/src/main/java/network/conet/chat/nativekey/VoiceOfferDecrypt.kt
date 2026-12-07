@@ -118,7 +118,7 @@ object VoiceOfferDecrypt {
             is Number -> v.toLong()
             else -> null
         }
-        if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt)
+        if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt, localEoa)
         return V4Result.Verified(offer, callId, sessionId, sender)
     }
 
