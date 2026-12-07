@@ -24,7 +24,7 @@ private const val RESOURCE_REL = "vectors/wire/inbound-pipeline-shared.json"
 
 /**
  * Generator and freeze check for inbound-pipeline-shared.json. The expectations are written by hand here, not derived from the product code.
- * Without the regen property the test checks the on-disk file against its SHA256SUMS line. With `-Pvoice.v4.regen=true` it rewrites the file and
+ * Without the regen property the test checks the on-disk file against its line in SHA256SUMS.package (package-owned; the authority SHA256SUMS does not list package extras). With `-Pvoice.v4.regen=true` it rewrites the file and
  * its SHA256SUMS line.
  */
 class InboundPipelineVectorGenTest {
@@ -119,7 +119,7 @@ class InboundPipelineVectorGenTest {
             val bytes = (escapeNonAscii(shared.toString(2)) + "\n").toByteArray(Charsets.US_ASCII)
             file.parentFile.mkdirs()
             file.writeBytes(bytes)
-            val sums = File(root, "SHA256SUMS")
+            val sums = File(root, "SHA256SUMS.package")
             val line = "${sha256Hex(bytes)}  vectors/wire/inbound-pipeline-shared.json"
             val kept = sums.readLines(Charsets.UTF_8).filterNot { it.endsWith("vectors/wire/inbound-pipeline-shared.json") }
             val at = kept.indexOfFirst { it.endsWith("vectors/wire/non-offer-admission-shared.json") }
@@ -127,7 +127,7 @@ class InboundPipelineVectorGenTest {
             sums.writeText(out.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
         }
         val bytes = file.readBytes()
-        val sumsLine = File(root, "SHA256SUMS").readLines(Charsets.UTF_8).first { it.endsWith("vectors/wire/inbound-pipeline-shared.json") }
+        val sumsLine = File(root, "SHA256SUMS.package").readLines(Charsets.UTF_8).first { it.endsWith("vectors/wire/inbound-pipeline-shared.json") }
         assertTrue("SHA256SUMS line matches the file", sumsLine.startsWith(sha256Hex(bytes)))
         assertEquals(18, JSONObject(String(bytes, Charsets.UTF_8)).getJSONArray("cases").length())
     }

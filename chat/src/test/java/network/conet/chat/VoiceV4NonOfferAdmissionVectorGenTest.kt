@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import network.conet.chat.nativekey.Eip191Signer
 import java.io.File
 import java.security.MessageDigest
 
@@ -40,7 +41,7 @@ private val ASCII_WHITESPACE_CASE_IDS = listOf(
  * Freeze checker / optional regenerator for non-offer-admission-shared.json.
  *
  * Default: assert every case has `layer`, case count is 32 (16 admission + 16 discard-layer), the hard cap is 32,
- * and SHA256SUMS matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file from its own
+ * and SHA256SUMS.package matches on-disk bytes. Set `-Pvoice.v4.regen=true` to rewrite the shared file from its own
  * payload: it derives the checksum-outer case and the depth-rule cases, then rewrites layer annotations and SHA256SUMS.
  */
 class VoiceV4NonOfferAdmissionVectorGenTest {
@@ -112,7 +113,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         assertEquals("accept", checksumCase.getString("expect"))
         val digest = sha256Hex(bytes)
         val sumsLine = javaClass.classLoader!!
-            .getResource("voice-v4/SHA256SUMS")!!
+            .getResource("voice-v4/SHA256SUMS.package")!!
             .readText()
             .lineSequence()
             .first { it.contains("non-offer-admission-shared.json") }
@@ -385,6 +386,29 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         }
     }
 
+    /**
+     * B6 (protocol §2, CONTRACT-V4 r6): an accept's ev and eV channels carry a `relay`, and the accept signature covers it.
+     * Every accept case gets the test relay labels (the same values as the authority relay-announce vector) and its accept
+     * signature is recomputed over the new canonical text with the test-only key of the signer the case names: the callee
+     * key for every accept, except reject_accept_signer_not_callee, which keeps a non-callee signer. Channel auth signatures
+     * do not cover relay and are left as they are. Test-only keys (testOnlyKeys of the shared file); idempotent.
+     */
+    private fun addRelayToAcceptCases(cases: JSONArray) {
+        val calleeKey = ByteArray(32) { 0x22 }
+        val callerKey = ByteArray(32) { 0x11 }
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            if (!c.has("accept")) continue
+            val accept = c.getJSONObject("accept")
+            val offer = c.getJSONObject("offer")
+            accept.getJSONObject("ev").put("relay", "TESTRELAY3")
+            accept.getJSONObject("eV").put("relay", "TESTRELAY4")
+            val key = if (c.getString("id") == "reject_accept_signer_not_callee") callerKey else calleeKey
+            val text = VoiceV4Wire.acceptCanonical(offer, accept)
+            accept.put("sig", Eip191Signer.sign(key, text.toByteArray(Charsets.UTF_8)))
+        }
+    }
+
     /** EIP-55 checksum form of a lower-case 0x address, using the SDK keccak256 (tests compare against ethers literals). */
     private fun eip55(lowerEoa: String): String {
         val hex = lowerEoa.removePrefix("0x").lowercase()
@@ -409,6 +433,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         addBomCases(cases)
         addBase64Cases(cases)
         addAsciiWhitespaceCases(cases)
+        addRelayToAcceptCases(cases)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
@@ -423,7 +448,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         val bytes = text.toByteArray(Charsets.UTF_8)
         jsonFile.writeBytes(bytes)
         val digest = sha256Hex(bytes)
-        val sums = File(root, "SHA256SUMS")
+        val sums = File(root, "SHA256SUMS.package")
         val out = ArrayList<String>()
         var found = false
         for (line in sums.readLines()) {
