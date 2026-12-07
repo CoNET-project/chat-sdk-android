@@ -11,7 +11,7 @@ import java.io.IOException
  * `{v, eoa, updatedAt, contacts:{<contact>:{fp, encFp, recordKeyId, chainId, pinnedAt, via, prev?}}, pendingNotes:[…]}`.
  *
  * A file with an unknown `v`, or that does not parse, reads as "no record" ([Read.Unreadable]). Before a write would replace such a file it is
- * renamed to `.bad` (never silently overwritten). Contacts are capped at [MAX_CONTACTS] (the oldest pin is dropped), pending notes at [MAX_NOTES].
+ * renamed to `.bad` (never silently overwritten). Contacts are capped at [MAX_CONTACTS] (the oldest pin is dropped), pending notes at [MAX_NOTES], and awaiting entries (denies waiting for their offer) at [MAX_AWAITING], counted apart.
  */
 internal class CallKeyStore(val dir: File) {
     companion object {
@@ -19,6 +19,9 @@ internal class CallKeyStore(val dir: File) {
         const val VERSION = 1
         const val MAX_CONTACTS = 2048
         const val MAX_NOTES = 50
+
+        /** The cap of the awaiting entries (denies waiting for their offer), separate from [MAX_NOTES]: the oldest awaiting entry is dropped. */
+        const val MAX_AWAITING = 32
         const val MAX_SENT_NOTES = 200
         private const val SCHEME = "openpgp:"
 
@@ -71,8 +74,13 @@ internal class CallKeyStore(val dir: File) {
             val sid = entry.optString("sendId", "")
             if (sid.isEmpty() || notes.any { it.optString("sendId", "") == sid }) return false
             notes.add(entry)
-            while (notes.size > MAX_NOTES) notes.removeAt(0)
+            trimTo(MAX_NOTES) { !it.has("awaitKey") }
             return true
+        }
+
+        /** Drops the oldest entries that match [which] while there are more than [max] of them. Entries that do not match are not counted. */
+        private fun trimTo(max: Int, which: (JSONObject) -> Boolean) {
+            while (notes.count(which) > max) notes.removeAt(notes.indexOfFirst(which))
         }
 
         fun removeNote(sendId: String): Boolean = notes.removeAll { it.optString("sendId", "") == sendId }
@@ -84,7 +92,7 @@ internal class CallKeyStore(val dir: File) {
         fun addAwaiting(key: String, peer: String, untilMs: Long): Boolean {
             if (notes.any { it.optString("awaitKey", "") == key }) return false
             notes.add(JSONObject().put("awaitKey", key).put("peer", peer).put("until", untilMs))
-            while (notes.size > MAX_NOTES) notes.removeAt(0)
+            trimTo(MAX_AWAITING) { it.has("awaitKey") }
             return true
         }
 

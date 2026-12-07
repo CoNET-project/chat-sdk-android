@@ -178,6 +178,34 @@ class CallKeyNotesTest {
         assertEquals(0, awaitingCount())
     }
 
+    /** The awaiting entries (denies waiting for their offer) are capped at 32 per account: the oldest is evicted, the newest kept. */
+    @Test fun anAwaitingEntryIsCappedAt32AndTheOldestIsEvicted() {
+        val sink = KeyedSink()
+        for (i in 0 until 33) {
+            val cid = "%02x".format(i).repeat(16)
+            CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, null, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 1_000L, sink) { it() }
+        }
+        assertEquals(32, awaitingCount())
+        val keys = (store().read(local) as CallKeyStore.Read.Ok).account.notes.map { it.getString("awaitKey") }
+        assertFalse(keys.contains("${"%02x".format(0).repeat(16)}:$sessionId"))
+        assertTrue(keys.contains("${"%02x".format(32).repeat(16)}:$sessionId"))
+        assertEquals(0, sink.appendCalls)
+    }
+
+    /** The awaiting cap is separate: 32 awaiting entries do not evict the notes that already hold a createdAt, which keep their own cap of 50. */
+    @Test fun notesWithACreatedAtKeepTheirOwnCapBesideAwaitingEntries() {
+        val sink = FakeSink(isReady = false)
+        for (i in 0 until 32) {
+            CallKeyNotes.firstVerdictNote(store(), local, "%02x".format(i).repeat(16), sessionId, peer, null, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 1_000L, sink) { it() }
+        }
+        for (i in 0 until 50) {
+            val cid = "%02x".format(100 + i).repeat(16)
+            CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, 1_000L + i, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 1_000L, sink) { it() }
+        }
+        assertEquals(32, awaitingCount())
+        assertEquals(50, pendingCount() - awaitingCount())
+    }
+
     @Test fun aReplayedJudgementAfterARestartLeavesOneEntry() {
         val cid = "c5".repeat(16)
         val sink = KeyedSink()
