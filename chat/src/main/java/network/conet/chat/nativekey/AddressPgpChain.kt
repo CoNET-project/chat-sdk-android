@@ -76,6 +76,12 @@ internal object RegisteredArmor {
 }
 
 /**
+ * Where a record was read from: the chain id the read answered, the contract it was read from, and the address it was queried for. The judgement
+ * checks them against the whitelisted contract on the CoNET L1 chain and the caller's address. A null field is not valid.
+ */
+internal class ReadSource(val chainId: Long?, val contract: String?, val queriedAddress: String?)
+
+/**
  * The restore's view of the chain (§25.30.2 steps 2 and 3, §25.36.2): one read of the public record and the backup, at one
  * block, from the first endpoint that answers. Read-only. A read that fails is "unreadable", never "no record" or "no backup".
  * It has no version counter: AddressPGP does not expose one, and the CAS version belongs to the replacement path, which is not
@@ -98,6 +104,8 @@ internal class AddressPgpChain internal constructor(
     private val failure: String? = null,
     /** True when an endpoint answered the CoNET L1 chain id and the record was read, whether or not its armor parses. */
     private val answered: Boolean = chainOk,
+    /** Where the record was read from; null when the read has no source. */
+    private val readSrc: ReadSource? = null,
 ) : PgpRestoreChain {
     /**
      * Draft 第 3 节 / T-3, the absence confirmation for a registering marker (5B.2, 5B.7): the record is absent on both endpoints at this chain's block,
@@ -122,6 +130,15 @@ internal class AddressPgpChain internal constructor(
      * a record that answered but holds no usable key is a deny, not an unreadable chain.
      */
     fun answeredRecord(): Boolean = answered
+
+    /** The source of the record as the read reports it; null when the read has none. */
+    fun readSource(): ReadSource? = readSrc
+
+    /** The same chain with another read source. The vector run uses it to feed the case's source; the production read never does. */
+    internal fun withReadSource(s: ReadSource?): AddressPgpChain = AddressPgpChain(
+        chainOk = chainOk, backupOk = backupOk, record = record, backup = backup, reread = reread, block = block,
+        account = account, contract = contract, source = source, failure = failure, answered = answered, readSrc = s,
+    )
 
     override fun backupReadable(): Boolean = backupOk
 
@@ -279,7 +296,8 @@ internal class AddressPgpChain internal constructor(
             return AddressPgpChain(parsed, backupOk = true, record = snap.record, backup = snap.backupText,
                 reread = { readSingle(eoa, config, rpcFor) }, block = snap.block,
                 account = eoa.lowercase(), contract = config.contract.lowercase(), source = RegisteredPgpKey.Source.SINGLE,
-                answered = true, failure = if (parsed) null else "armor_parse")
+                answered = true, readSrc = ReadSource(CONET_CHAIN_ID, config.contract.lowercase(), eoa.lowercase()),
+                failure = if (parsed) null else "armor_parse")
         }
     }
 }

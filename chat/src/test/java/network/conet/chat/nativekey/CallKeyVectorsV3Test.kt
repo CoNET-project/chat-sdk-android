@@ -24,10 +24,11 @@ import java.security.MessageDigest
  *
  * The expectations are the shared ones and are not changed here. Each case runs through the Android read and judgement: the chain record is
  * encoded from the case's own `read` values (armor, key id), and the pin from `storedVerifiedFingerprint`. The route of an ok read
- * (`routersArmoreds`) is passed to the judgement; the `source` field is not mapped, so the cases that depend on it are among the recorded differences.
+ * (`routersArmoreds`) is passed to the judgement. The `source` of an ok read is passed as the read's source (chain id, contract, queried address):
+ * a chain id that is not a JSON number is passed as absent, and a null source as null. The judgement checks the source.
  *
- * The recorded differences are pinned as a baseline, the way the PWA test pins its own. Each row is the case with the Android value and the vector
- * value. A row leaves the baseline only when the Android rule is brought to the vector.
+ * Every case is asserted on its verdict and its primary fingerprint. The encryption fingerprint of the two cases whose subkeys tie on creation time
+ * is pinned as a recorded difference: the vector names the subkey another implementation selects, and this side selects none on a tie.
  */
 class CallKeyVectorsV3Test {
     private val now = System.currentTimeMillis()
@@ -80,11 +81,32 @@ class CallKeyVectorsV3Test {
             val rpc = endpointOf(read)
             // The route of an ok read is the case's `routersArmoreds`; a failed read has no route to check.
             val route = if (read.getString("kind") == "ok") read.getString("routersArmoreds") else null
-            return CallerKeyJudge.judge(caller, local, now, store, rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local), route = route).wire
+            val afterRead: (AddressPgpChain) -> AddressPgpChain = { chain ->
+                if (read.getString("kind") == "ok") chain.withReadSource(sourceOf(read)) else chain
+            }
+            return CallerKeyJudge.judge(
+                caller, local, now, store, rpcFor = { rpc }, epoch = CallKeyStore.epochOf(local), route = route, afterRead = afterRead,
+            ).wire
         } finally {
             dir.deleteRecursively()
         }
     }
+
+    /**
+     * The source of an ok read as the vector gives it. The chain id is taken only as a JSON number: any other value (a string, for one) is passed
+     * as null, which the judgement does not pass. A null `source` is null.
+     */
+    private fun sourceOf(read: JSONObject): ReadSource? {
+        if (read.isNull("source")) return null
+        val s = read.getJSONObject("source")
+        return ReadSource(
+            chainId = (s.opt("chainId") as? Number)?.toLong(),
+            contract = s.stringOrNull("contract"),
+            queriedAddress = s.stringOrNull("queriedAddress"),
+        )
+    }
+
+    private fun JSONObject.stringOrNull(name: String): String? = if (has(name) && !isNull(name)) getString(name) else null
 
     /** The chain answer for one case. A `fail` read is the matching failure of the Android read: no record, or a failed call. */
     private fun endpointOf(read: JSONObject): AddressPgpRead.Rpc {
@@ -156,8 +178,8 @@ class CallKeyVectorsV3Test {
         assertEquals(ENCRYPTION_BASELINE, encryptionRows())
     }
 
-    @Test fun theVerdictsMatchTheVectorsExceptTheRecordedDifferences() {
-        assertEquals(VERDICT_BASELINE, verdictRows())
+    @Test fun theVerdictsMatchTheVectors() {
+        assertEquals(emptyList<String>(), verdictRows())
     }
 
     @Test fun fc74RsaPrimaryAndRsaSubkeyIsFirstContact() {
@@ -173,24 +195,10 @@ class CallKeyVectorsV3Test {
         private const val SHA_TEST = "157b3089fb7102efcfb9b43e001f26b5244bbd9cea8f75a5ad4cdb9f4790d43e"
         private val VERDICTS = listOf("pass_same", "pass_first_contact", "pass_changed", "deny_mismatch", "unconfirmed")
 
-        /** Encryption-subkey rows that differ: ambiguous keys are null on Android, and the vector holds the subkey openpgp.js selects. */
+        /** Encryption-subkey rows that differ: ambiguous keys are null on Android, and the vector holds the subkey another implementation selects. */
         private val ENCRYPTION_BASELINE = listOf(
             "FC-62 actual=null expected=368123534e99faab98c09a2d67b44c8f83dc2ed1",
             "FC-63 actual=null expected=3dc656c034d3d29255b3115888a4a428fc113b5c",
-        )
-
-        /** Verdict rows that differ, in case order. See the reason classes in the receipt; none of them is an expectation change. */
-        private val VERDICT_BASELINE = listOf(
-            "FC-30 actual=pass_first_contact expected=deny_mismatch",
-            "FC-31 actual=pass_first_contact expected=deny_mismatch",
-            "FC-32 actual=pass_first_contact expected=deny_mismatch",
-            "FC-33 actual=pass_first_contact expected=deny_mismatch",
-            "FC-34 actual=pass_first_contact expected=deny_mismatch",
-            "FC-35 actual=pass_first_contact expected=deny_mismatch",
-            "FC-36 actual=pass_first_contact expected=deny_mismatch",
-            "FC-37 actual=pass_first_contact expected=deny_mismatch",
-            "FC-53 actual=pass_changed expected=deny_mismatch",
-            "FC-55 actual=pass_changed expected=deny_mismatch",
         )
     }
 }

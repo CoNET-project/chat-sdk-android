@@ -31,10 +31,24 @@ internal object CallerKeyJudge {
     private const val SCHEME = "openpgp:"
     private val HEX = Regex("^[0-9a-f]+$")
 
+    /** The whitelisted AddressPGP contract on CoNET L1, in lower case. */
+    private const val WHITELIST = "0x684b0ac760cee9c9b85de36d69746420648cf9e2"
+
+    /**
+     * The read's source is the whitelisted contract on chain 224422, queried for the caller: the three conditions of the PWA's chainRecordTrusted.
+     * A null source, a chain id that is not the number 224422, another contract, or another queried address does not pass.
+     */
+    internal fun sourceTrusted(source: ReadSource?, caller: String): Boolean {
+        val s = source ?: return false
+        return caller.isNotEmpty() && s.chainId == AddressPgpChain.CONET_CHAIN_ID &&
+            s.contract?.lowercase() == WHITELIST && s.queriedAddress?.lowercase() == caller
+    }
+
     /**
      * Judges [callerEoa] for the local account [localEoa]. [store] holds the local account's pins; [rpcFor] is the transport (production: HTTP,
      * tests: a fixed answer). [epoch] is the account's clear generation read ([CallKeyStore.epochOf]) when the judgement was requested: a pin is
      * written only while the account was not cleared since then. [route] is the route of the call when the path carries one; null when it does not.
+     * [afterRead] adjusts the chain once it is read; the production path passes the identity, the vector run passes the case's source.
      */
     fun judge(
         callerEoa: String,
@@ -45,10 +59,11 @@ internal object CallerKeyJudge {
         rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
         epoch: Long,
         route: String? = null,
+        afterRead: (AddressPgpChain) -> AddressPgpChain = { it },
     ): Verdict {
         if (route != null && route.isEmpty()) return Verdict.UNCONFIRMED
         val caller = callerEoa.lowercase()
-        val chain = AddressPgpChain.readSingle(caller, config, rpcFor)
+        val chain = afterRead(AddressPgpChain.readSingle(caller, config, rpcFor))
         if (!chain.answeredRecord()) return Verdict.UNCONFIRMED
         val key = (chain.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return Verdict.DENY_MISMATCH
         val primary = SCHEME + key.fingerprint.lowercase()
@@ -69,10 +84,11 @@ internal object CallerKeyJudge {
             is EncryptionSubkey.Reading.Denied -> return Verdict.DENY_MISMATCH
             is EncryptionSubkey.Reading.Unverifiable -> return Verdict.UNCONFIRMED
         }
-        val listed = key.chainId == AddressPgpChain.CONET_CHAIN_ID && key.contract == config.contract.lowercase()
+        val listed = key.chainId == AddressPgpChain.CONET_CHAIN_ID && key.contract == WHITELIST
         val ownRecord = key.account == caller
         val recordId = chain.recordPgpKeyId()
-        if (!(listed && ownRecord && keyIdMatchesFingerprint(recordId, enc.fingerprint))) return Verdict.DENY_MISMATCH
+        val sourced = sourceTrusted(chain.readSource(), caller)
+        if (!(listed && ownRecord && sourced && keyIdMatchesFingerprint(recordId, enc.fingerprint))) return Verdict.DENY_MISMATCH
         account.pin(
             caller,
             CallKeyStore.Pin(
