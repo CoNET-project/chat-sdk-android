@@ -67,13 +67,16 @@ class PendingStartGuardTest {
      * strip-qa B4 (2026-12-06): the pin moved from 08e6ba5d to 15db8dad, for the six DiagTiming lines removed from handleInit and one blank
      * line left in their place. Independent review a20f215b: conditional pass (review record,
      * sha 7db6cc21).
+     * Init account change (fix/sdk-android-n48-20261207, the init no longer reads the request's account and the session account is the one the
+     * phrase derives): the pin moved from 15db8dad0069aaaf0fac477c49fcbc136342b5ca3e66f33640761ee63e9bb1dd to
+     * 3656222d2a541eb9fed5f270dd86a2641ddb0ef16572b03e6636b04e3aa9ed88 (measured on the comment-stripped body).
      */
     @Test
     fun theInitBodyIsPinnedBySha256() {
         val hex = java.security.MessageDigest.getInstance("SHA-256")
             .digest(fn("handleInit").toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        assertEquals("15db8dad0069aaaf0fac477c49fcbc136342b5ca3e66f33640761ee63e9bb1dd", hex)
+        assertEquals("3656222d2a541eb9fed5f270dd86a2641ddb0ef16572b03e6636b04e3aa9ed88", hex)
     }
 
     @Test

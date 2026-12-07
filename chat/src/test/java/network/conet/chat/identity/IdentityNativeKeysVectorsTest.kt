@@ -56,6 +56,14 @@ class IdentityNativeKeysVectorsTest {
         assertEquals((0 until allowed.length()).map { allowed.getString(it) }.toSet(), IdentityProvisionContract.RESPONSE_KEYS)
     }
 
+    /**
+     * Init cases whose vector expectation still states the result of the account the request carried. Under the current rule an init does
+     * not read that account: it is accepted and carries no EOA, and the session account is the one the phrase derives (asserted in
+     * NativeKeyOnlyInitRestoreTest). The vector file is updated in its next version; until then these two cases are asserted here under the
+     * current rule and the vector file is left unchanged.
+     */
+    private val INIT_ACCOUNT_NOT_READ_CASES = setOf("accept-init-identity-nested", "reject-init-top-level-public-fields")
+
     @Test
     fun everyRequestCaseMatchesItsExpectedResult() {
         val cases = v.getJSONArray("requestCases")
@@ -67,7 +75,10 @@ class IdentityNativeKeysVectorsTest {
             val name = c.getString("name")
             val expect = c.getJSONObject("expect")
             val got = IdentityProvisionContract.validate(commandOf(c.getString("command")), c.getJSONObject("input"))
-            if (expect.getBoolean("ok")) {
+            if (name in INIT_ACCOUNT_NOT_READ_CASES) {
+                assertTrue("$name should be accepted under the current rule, got $got", got is Result.Accept)
+                assertEquals(name, "", (got as Result.Accept).eoa)
+            } else if (expect.getBoolean("ok")) {
                 assertTrue("$name should be accepted, got $got", got is Result.Accept)
                 assertEquals(name, identityEoa(c), (got as Result.Accept).eoa)
             } else {
