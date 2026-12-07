@@ -15,8 +15,8 @@ import java.security.MessageDigest
  *
  *  - [selectable] (the encryption field, the sender's choice): among several subkeys, the one created newest that is not revoked, not expired, carries an
  *    encryption key flag and whose newest binding signature verifies against the primary key. Ties give no key.
- *  - [pinnedChoice] (the same-pin pass): as [selectable], but a revoked, expired or non-verifying encryption-capable subkey denies the choice instead of
- *    being skipped.
+ *  - [pinnedChoice] (the same-pin pass): as [selectable], but the binding of every subkey must verify (a sibling binding that fails denies the choice);
+ *    a revoked or expired encryption-capable subkey is still skipped, and the choice needs one usable encryption subkey.
  *  - [sole] (the first-contact exception): the armor holds exactly one subkey, and that subkey is a valid encryption subkey. A primary-only key, or a
  *    key with several subkeys, is denied.
  *
@@ -112,22 +112,26 @@ internal object EncryptionSubkey {
     }
 
     /**
-     * The choice among the subkeys. With [strict] a revoked, expired or denied encryption-capable subkey denies the choice; without it such a subkey
-     * is skipped and the newest of the others is chosen.
+     * The choice among the subkeys. With [strict] (the pinned path) every subkey's binding must verify: a binding that does not, or cannot be
+     * verified, denies the choice, and so does a subkey without one. A revoked or expired encryption-capable subkey is skipped in both modes; only the
+     * encryption-capable subkeys decide expiry and revocation, and at least one usable one is enough.
      */
     private fun among(r: Ring, nowMs: Long, strict: Boolean): Reading {
         if (r.master.version != 4) return Reading.Denied("primary_version")
         if (r.subs.isEmpty()) return Reading.Denied("primary_only")
+        if (strict) {
+            for (i in r.subs.indices) {
+                val rd = binding(r, i)
+                if (rd !is Reading.Usable) return rd
+            }
+        }
         val usable = ArrayList<Pair<PGPPublicKey, Selected>>()
         for ((i, sub) in r.subs.withIndex()) {
             if (!sub.isEncryptionKey || !encryptionFlag(sub)) continue
-            if (sub.isRevoked || expired(sub, nowMs)) {
-                if (strict) return Reading.Denied(if (sub.isRevoked) "revoked" else "expired")
-                continue
-            }
+            if (sub.isRevoked || expired(sub, nowMs)) continue
             when (val rd = binding(r, i)) {
                 is Reading.Unverifiable -> return rd
-                is Reading.Denied -> if (strict) return rd
+                is Reading.Denied -> continue
                 is Reading.Usable -> usable.add(sub to rd.selected)
             }
         }

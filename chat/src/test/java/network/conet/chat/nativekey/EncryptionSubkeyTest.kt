@@ -160,19 +160,33 @@ class EncryptionSubkeyTest {
         assertEquals("denied:unknown_algorithm", reasonOf(EncryptionSubkey.soleBytes(above, now)))
     }
 
-    /**
-     * An expired subkey beside a valid encryption subkey denies the selection; the valid one is not chosen. Pinned contacts take the same rule as the
-     * first-contact path, which denies on any second subkey.
-     */
-    @Test fun anExpiredSiblingSubkeyDeniesTheSelection() {
-        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(12 * 3_600_000L, expireSec = 3_600)), now)
-        assertEquals("denied:expired", reasonOf(EncryptionSubkey.pinnedChoiceBytes(k.binary, now)))
+    /** A pinned primary whose old encryption subkey has passed its expiry still chooses the new encryption subkey, which is valid (pass_same). */
+    @Test fun aPinnedPrimaryWithAnExpiredOldSubkeyAndAValidNewSubkeyPassesSame() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day, expireSec = 3_600), SubSpec(1 * day)), now)
+        val r = EncryptionSubkey.pinnedChoiceBytes(k.binary, now)
+        assertTrue(reasonOf(r), r is EncryptionSubkey.Reading.Usable)
+        assertEquals(k.subFingerprints[1], (r as EncryptionSubkey.Reading.Usable).selected.fingerprint)
     }
 
-    /** A revoked subkey beside a valid encryption subkey denies the selection; the valid one is not chosen. */
-    @Test fun aRevokedSiblingSubkeyDeniesTheSelection() {
-        val bytes = SubkeyFixture.revokedBinary(listOf(SubSpec(2 * day), SubSpec(1 * day)), revokedIndex = 1, nowMs = now)
-        assertEquals("denied:revoked", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bytes, now)))
+    /** A pinned primary whose old encryption subkey is revoked still chooses the new encryption subkey, which is valid (pass_same). */
+    @Test fun aPinnedPrimaryWithARevokedOldSubkeyAndAValidNewSubkeyPassesSame() {
+        val bytes = SubkeyFixture.revokedBinary(listOf(SubSpec(2 * day), SubSpec(1 * day)), revokedIndex = 0, nowMs = now)
+        assertTrue(reasonOf(EncryptionSubkey.pinnedChoiceBytes(bytes, now)), EncryptionSubkey.pinnedChoiceBytes(bytes, now) is EncryptionSubkey.Reading.Usable)
+    }
+
+    /** An expired subkey that is not for encryption does not count: the pinned primary is judged on its encryption subkey (pass_same). */
+    @Test fun aPinnedPrimaryWithAnExpiredSignOnlySubkeyAndAValidEncryptionSubkeyPassesSame() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day, flags = KeyFlags.SIGN_DATA, expireSec = 3_600), SubSpec(1 * day)), now)
+        assertTrue(reasonOf(EncryptionSubkey.pinnedChoiceBytes(k.binary, now)), EncryptionSubkey.pinnedChoiceBytes(k.binary, now) is EncryptionSubkey.Reading.Usable)
+    }
+
+    /** A binding signature that does not verify on a sign-only subkey denies the pinned choice: a binding is checked on every subkey. */
+    @Test fun aBindingThatFailsOnASignOnlySubkeyDeniesThePinnedChoice() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day, flags = KeyFlags.SIGN_DATA), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        val at = EncryptionSubkey.bindingSegments(k.binary)[0].prefix.first
+        bad[at] = (bad[at].toInt() xor 0x80).toByte()
+        assertEquals("denied:binding_prefix", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
     }
 
     /** A binding signature that does not verify on a sibling subkey denies the selection; the valid subkey is not chosen. */

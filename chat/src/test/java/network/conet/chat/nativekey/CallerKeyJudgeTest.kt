@@ -186,10 +186,13 @@ class CallerKeyJudgeTest {
         assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(k.subKeyIds[0], armor = k.armor)))
     }
 
-    /** A pinned contact whose key now also holds an expired subkey is denied, and the stored pin is kept. */
-    @Test fun aSamePinWithAnExpiredSiblingSubkeyIsDenied() {
+    /**
+     * A pinned primary whose key holds expired subkeys beside a valid newest encryption subkey passes the same pin (pass_same), and the stored pin
+     * is kept.
+     */
+    @Test fun aPinnedPrimaryWithAnExpiredOldSubkeyAndAValidNewSubkeyPassesSame() {
         seedPin("openpgp:$primaryFp")
-        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judge(rpc(primaryId)))
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, judge(rpc(primaryId)))
         assertEquals("openpgp:$primaryFp", pinOf()!!.fp)
     }
 
