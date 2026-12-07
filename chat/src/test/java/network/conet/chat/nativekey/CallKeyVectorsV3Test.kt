@@ -182,7 +182,7 @@ class CallKeyVectorsV3Test {
         assertEquals(emptyList<String>(), verdictRows())
     }
 
-    @Test fun fc74RsaPrimaryAndRsaSubkeyIsFirstContact() {
+    @Test fun aRsaPrimaryAndRsaSubkeyIsFirstContact() {
         assertEquals("pass_first_contact", judged(cases().first { it.getString("id") == "FC-74" }))
     }
 
