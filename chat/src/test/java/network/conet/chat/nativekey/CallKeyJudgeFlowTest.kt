@@ -117,6 +117,20 @@ class CallKeyJudgeFlowTest {
         assertFalse(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
     }
 
+    /**
+     * A locked-screen offer rings first (the call is retained), then a deny closes the system call: the observer is told the deny at once, and the
+     * call ends, so no later accept can pass it.
+     */
+    @Test fun aLockScreenRingThenDenyClosesTheSystemCall() {
+        VoiceV4CallStage.retain(callId, sessionId, later)
+        assertTrue(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
+        flow.request(local, callId, sessionId, from, later, now, { CallerKeyJudge.Verdict.DENY_MISMATCH }) { }
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (seen.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals(listOf("$callId|$sessionId|$from|deny_mismatch"), seen.toList())
+        assertFalse(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
+    }
+
     @Test fun expiredVerdictIsNotPassed() {
         assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask({ CallerKeyJudge.Verdict.PASS_SAME }, expiresAt = now + 10)))
         assertTrue(flow.passed(local, callId, sessionId, now + 10))
