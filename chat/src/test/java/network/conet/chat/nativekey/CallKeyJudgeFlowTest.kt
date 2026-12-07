@@ -159,6 +159,22 @@ class CallKeyJudgeFlowTest {
         assertEquals("callkey-judge", where?.name)
     }
 
+    /** The verdict is kept from the offer's createdAt plus the replay window, not from the judgement time. */
+    @Test fun aVerdictIsKeptFromTheOffersCreatedAtNotFromTheClock() {
+        assertEquals(now + 600_000L, CallKeyJudgeFlow.keepUntil(now - 600_000L, null, now))
+    }
+
+    /** The offer's own expiry extends the keep when it is later than the replay window from the createdAt. */
+    @Test fun theOffersExpiryExtendsTheKeepWhenItIsLater() {
+        assertEquals(now + 5_000_000L, CallKeyJudgeFlow.keepUntil(now, now + 5_000_000L, now))
+        assertEquals(now + CallKeyJudgeFlow.REPLAY_WINDOW_MS, CallKeyJudgeFlow.keepUntil(now, now + 10L, now))
+    }
+
+    /** Without a createdAt the base is the judgement time: the cold-start open item, kept as the iOS side keeps it. */
+    @Test fun withoutACreatedAtTheJudgementTimeIsTheBase() {
+        assertEquals(now + CallKeyJudgeFlow.REPLAY_WINDOW_MS, CallKeyJudgeFlow.keepUntil(null, null, now))
+    }
+
     @Test fun theCacheKeyIsTheCallIdAndTheSessionId() {
         val runs = AtomicInteger(0)
         val work = { runs.incrementAndGet(); CallerKeyJudge.Verdict.PASS_SAME }

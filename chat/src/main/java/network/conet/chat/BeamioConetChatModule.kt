@@ -3417,7 +3417,7 @@ object BeamioConetChatModule {
         val epoch = network.conet.chat.nativekey.CallKeyStore.epochOf(s.eoa)
         network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
             s.eoa, callId, sessionId, callerEoa,
-            now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
+            network.conet.chat.nativekey.CallKeyJudgeFlow.keepUntil(null, null, now), now,
             network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, callerEoa, s.eoa, epoch),
             onFirst = { v ->
                 // The shell hands over no offer, so no createdAt is known here. A deny waits in the pending notes until the offer is seen.
@@ -4435,14 +4435,18 @@ object BeamioConetChatModule {
                     // A verdict that does not pass ends the call inside the flow (and the shell is told); nothing reaches the page.
                     val now = System.currentTimeMillis()
                     // The admitted offer's own createdAt: the note time of its history entry (the same frame decide admitted).
-                    val offerCreatedAt = network.conet.chat.nativekey.CallKeyNotes.offerCreatedAt(CallControlGate.signedSignal(plaintext)?.signalJson)
+                    val signalJson = CallControlGate.signedSignal(plaintext)?.signalJson
+                    val offerCreatedAt = network.conet.chat.nativekey.CallKeyNotes.offerCreatedAt(signalJson)
                     val epoch = network.conet.chat.nativekey.CallKeyStore.epochOf(s.eoa)
                     offerCreatedAt?.let {
                         network.conet.chat.nativekey.CallKeyNotes.offerSeen(ctx, s.eoa, d.callId, d.sessionId, it, now, epoch) { keyNoteSinkFor(s.eoa) }
                     }
                     network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
                         s.eoa, d.callId, d.sessionId, d.from,
-                        now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
+                        network.conet.chat.nativekey.CallKeyJudgeFlow.keepUntil(
+                            offerCreatedAt, network.conet.chat.nativekey.CallKeyNotes.offerExpiresAt(signalJson), now,
+                        ),
+                        now,
                         network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa, epoch),
                         onFirst = { v ->
                             network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, offerCreatedAt, epoch, v, now) {

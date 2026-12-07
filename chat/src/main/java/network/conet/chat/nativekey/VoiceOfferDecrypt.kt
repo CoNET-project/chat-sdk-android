@@ -79,8 +79,11 @@ object VoiceOfferDecrypt {
         if (verified is V4Result.Verified) {
             // The caller key judgement starts once the offer is verified. The flow tells the shell the verdict, and a verdict that does not
             // pass ends the call; the accept gate refuses until a pass.
-            val expiresAt = (verified.offer.opt("expiresAt") as? Number)?.toLong()
-                ?: (nowMs + CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS)
+            val expiresAt = CallKeyJudgeFlow.keepUntil(
+                (verified.offer.opt("createdAt") as? Number)?.toLong(),
+                (verified.offer.opt("expiresAt") as? Number)?.toLong(),
+                nowMs,
+            )
             val epoch = CallKeyStore.epochOf(localEoa)
             (verified.offer.opt("createdAt") as? Number)?.toLong()?.let { createdAt ->
                 CallKeyNotes.offerSeen(app, localEoa, verified.callId, verified.sessionId, createdAt, nowMs, epoch) {

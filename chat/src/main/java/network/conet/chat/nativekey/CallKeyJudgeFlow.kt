@@ -28,8 +28,17 @@ internal class CallKeyJudgeFlow(
         /** The bound of one judgement: the iOS chain-read timeout (8 seconds). */
         const val BOUND_MS = 8_000L
 
-        /** The lifetime of a verdict when the offer's expiry is not known here: the replay window (20 minutes). */
-        const val UNKNOWN_EXPIRY_TTL_MS = 1_200_000L
+        /** The replay window of an offer, 20 minutes: the same length as the iOS replay window (1200 seconds). */
+        const val REPLAY_WINDOW_MS = 1_200_000L
+
+        /**
+         * The end of the window a verdict is kept: the offer's createdAt plus the replay window, or the offer's expiry when that is later. Without the
+         * createdAt the base is the judgement time: the cold start of the shell's handover, an open item on both platforms.
+         */
+        internal fun keepUntil(offerCreatedAt: Long?, offerExpiresAt: Long?, nowMs: Long): Long {
+            val base = offerCreatedAt ?: nowMs
+            return maxOf(base + REPLAY_WINDOW_MS, offerExpiresAt ?: base)
+        }
 
         /** The ring window of an incoming call (60 seconds, the shell's ring timeout): a verdict held for longer is not given to an observer. */
         const val RING_WINDOW_MS = 60_000L

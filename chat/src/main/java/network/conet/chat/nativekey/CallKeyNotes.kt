@@ -53,6 +53,17 @@ internal object CallKeyNotes {
         return entryFor(callId, sessionId, peer, createdAt)
     }
 
+    /** The expiry of an offer signal's JSON, or null when it is absent, not a number, or not JSON. */
+    fun offerExpiresAt(signalJson: String?): Long? {
+        if (signalJson == null) return null
+        val offer = try {
+            JSONObject(signalJson)
+        } catch (_: Exception) {
+            return null
+        }
+        return (offer.opt("expiresAt") as? Number)?.toLong()
+    }
+
     /** The createdAt of an offer signal's JSON, or null when it is absent, not a number, or not JSON. */
     fun offerCreatedAt(signalJson: String?): Long? {
         if (signalJson == null) return null
@@ -134,7 +145,7 @@ internal object CallKeyNotes {
 
     /**
      * The store part of [onFirstVerdict]. A known createdAt (the offer's, or one seen earlier on this device) gives the note now. Without one the
-     * deny waits as an awaiting entry in the pending notes, to be completed by [offerSeenNote] or dropped at its time.
+     * deny waits as an awaiting entry in the pending notes until [offerSeenNote] completes it.
      */
     fun firstVerdictNote(
         store: CallKeyStore, localEoa: String, callId: String, sessionId: String, peer: String, createdAt: Long?, epoch: Long,
@@ -174,7 +185,8 @@ internal object CallKeyNotes {
     private fun awaitOffer(store: CallKeyStore, localEoa: String, callId: String, sessionId: String, peer: String, nowMs: Long, epoch: Long) {
         val account = (store.read(localEoa) as? CallKeyStore.Read.Ok)?.account ?: CallKeyStore.Account(localEoa.lowercase())
         account.dropExpiredAwaiting(nowMs)
-        val until = nowMs + CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS
+        // No time stands in for an offer that is not seen: the awaiting entry waits for that offer, as the iOS hint does.
+        val until = Long.MAX_VALUE
         if (account.addAwaiting(awaitKeyOf(callId, sessionId), peer.lowercase(), until)) store.writeIfCurrent(account, nowMs, epoch)
     }
 

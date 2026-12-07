@@ -156,13 +156,14 @@ class CallKeyNotesTest {
         assertEquals(0, awaitingCount())
     }
 
-    @Test fun aDenyWithoutAnOfferIsDroppedWhenItsTimeHasPassed() {
+    /** A deny whose offer is not seen waits for that offer: no time stands in for it, however late the offer comes. */
+    @Test fun aDenyWithoutAnOfferWaitsForItsOfferHoweverLateItComes() {
         val cid = "c2".repeat(16)
         val sink = KeyedSink()
         CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, null, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 1_000L, sink) { it() }
-        val late = 1_000L + CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS + 1
+        val late = 1_000L + 10 * 1_200_000L
         CallKeyNotes.offerSeenNote(store(), local, cid, sessionId, 1_700_000_000_000L, late, epoch(), sink) { it() }
-        assertEquals(0, sink.appendCalls)
+        assertEquals(1, sink.appendCalls)
         assertEquals(0, awaitingCount())
         assertEquals(0, pendingCount())
     }
