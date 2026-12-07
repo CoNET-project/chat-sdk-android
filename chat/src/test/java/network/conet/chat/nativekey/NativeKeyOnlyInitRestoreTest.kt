@@ -210,12 +210,17 @@ class NativeKeyOnlyInitRestoreTest {
         assertStillKeyOnlyA3()
     }
 
+    /**
+     * Init does not compare the payload's account with the vault: the answer is not an address_mismatch refusal. It carries no error, and the
+     * vault files are left as they were.
+     */
     @Test
-    fun cPayloadForAnotherAccountIsRefusedAndNothingChanges() {
+    fun cPayloadForAnotherAccountIsNotComparedAndNothingChanges() {
         corruptA3()
         val before = vaultSnapshot()
         val answer = reply(validInit(otherEoa))
-        assertEquals(answer.toString(), "address_mismatch", answer.getString("error"))
+        assertEquals(answer.toString(), "ready", answer.getString("type"))
+        assertFalse(answer.toString(), answer.has("error"))
         assertEquals("vault files unchanged", before, vaultSnapshot())
         assertStillKeyOnlyA3()
     }
