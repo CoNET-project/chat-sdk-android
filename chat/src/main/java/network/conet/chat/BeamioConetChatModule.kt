@@ -876,6 +876,7 @@ object BeamioConetChatModule {
                 appContext?.let { app ->
                     network.conet.chat.nativekey.CallKeyStore(File(app.noBackupFilesDir, network.conet.chat.nativekey.CallKeyStore.DIRECTORY)).clear(running.eoa)
                 }
+                network.conet.chat.nativekey.CallKeyJudgeFlow.shared.forget(running.eoa)
             }
             // The native unlock persists across a UI lock and a hot restore (supplement 2026-11-20). Only a different account clears it.
             val nativeEoa = NativeSessionState.readyEoa()
@@ -1756,6 +1757,7 @@ object BeamioConetChatModule {
             // The SDK's contact key pins of this account (callkeys_v1) go with the identity, unless the clear was refused.
             if (code != IdentityClearCode.UNREGISTER_REFUSED && eoa != null) {
                 network.conet.chat.nativekey.CallKeyStore(File(ctx.noBackupFilesDir, network.conet.chat.nativekey.CallKeyStore.DIRECTORY)).clear(eoa)
+                network.conet.chat.nativekey.CallKeyJudgeFlow.shared.forget(eoa)
             }
             main.post { finishClearIdentity(reqId, code, reason) }
         }

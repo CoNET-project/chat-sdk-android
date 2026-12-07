@@ -95,4 +95,23 @@ class CallKeyJudgeFlowTest {
         assertFalse(flow.passed("0x" + "22".repeat(20), callId, sessionId, now))
         assertNull(flow.verdict("0x" + "22".repeat(20), callId, sessionId, now))
     }
+
+    @Test fun passedIsFalseAfterTheAccountIsCleared() {
+        flow.settleNow(local, callId, sessionId, from, later, CallerKeyJudge.Verdict.PASS_SAME)
+        assertTrue(flow.passed(local, callId, sessionId, now))
+        flow.forget(local)
+        assertFalse(flow.passed(local, callId, sessionId, now))
+        assertNull(flow.verdict(local, callId, sessionId, now))
+    }
+
+    @Test fun aJudgementThatFinishesAfterTheClearDoesNotPass() {
+        val gate = CountDownLatch(1)
+        val work = { gate.await(5, TimeUnit.SECONDS); CallerKeyJudge.Verdict.PASS_FIRST_CONTACT }
+        val q = ask(work)
+        flow.forget(local)
+        gate.countDown()
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, next(q))
+        assertFalse(flow.passed(local, callId, sessionId, now))
+        assertEquals(0, seen.size)
+    }
 }

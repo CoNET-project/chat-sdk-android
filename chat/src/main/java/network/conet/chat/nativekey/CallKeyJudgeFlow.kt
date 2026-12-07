@@ -59,6 +59,8 @@ internal class CallKeyJudgeFlow(
     }
 
     private class Pending(
+        val eoa: String,
+        val gen: Long,
         val callId: String,
         val sessionId: String,
         val from: String,
@@ -71,7 +73,10 @@ internal class CallKeyJudgeFlow(
     private val settled = LinkedHashMap<String, Settled>()
     private val waiting = HashMap<String, MutableList<(CallerKeyJudge.Verdict) -> Unit>>()
 
-    private class Held(val callId: String, val sessionId: String, val from: String, val wire: String)
+    /** Per account, the number of clears so far. A judgement records its verdict only while the account was not cleared since it started. */
+    private val generation = HashMap<String, Long>()
+
+    private class Held(val eoa: String, val callId: String, val sessionId: String, val from: String, val wire: String)
     private val held = LinkedHashMap<String, Held>()
     private var droppedHeld = 0
     private var observerRef: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)? = null
@@ -101,14 +106,14 @@ internal class CallKeyJudgeFlow(
     internal val droppedUndelivered: Int get() = synchronized(lock) { droppedHeld }
 
     /** Gives one verdict to the observer, or holds it while none is registered. Called under [lock]. */
-    private fun deliverLocked(callId: String, sessionId: String, from: String, wire: String) {
+    private fun deliverLocked(eoa: String, callId: String, sessionId: String, from: String, wire: String) {
         val o = observerRef
         if (o != null) {
             o(callId, sessionId, from, wire)
             return
         }
         if (held.containsKey(callId)) return
-        held[callId] = Held(callId, sessionId, from, wire)
+        held[callId] = Held(eoa, callId, sessionId, from, wire)
         while (held.size > MAX_HELD) {
             held.remove(held.keys.first())
             droppedHeld++
@@ -129,8 +134,10 @@ internal class CallKeyJudgeFlow(
         onDone: (CallerKeyJudge.Verdict) -> Unit,
     ) {
         val key = keyOf(localEoa, callId, sessionId)
+        val eoa = localEoa.lowercase()
         var known: CallerKeyJudge.Verdict? = null
         var start = false
+        var gen = 0L
         synchronized(lock) {
             val s = settled[key]
             if (s != null && nowMs <= s.expiresAt) {
@@ -143,12 +150,13 @@ internal class CallKeyJudgeFlow(
                 } else {
                     waiting[key] = mutableListOf(onDone)
                     start = true
+                    gen = generation[eoa] ?: 0L
                 }
             }
         }
         known?.let { onDone(it); return }
         if (!start) return
-        val pending = Pending(callId, sessionId, from, expiresAt, onFirst)
+        val pending = Pending(eoa, gen, callId, sessionId, from, expiresAt, onFirst)
         timer.schedule({ settle(key, pending, CallerKeyJudge.Verdict.UNCONFIRMED) }, boundMs, TimeUnit.MILLISECONDS)
         worker.execute {
             val verdict = try {
@@ -169,6 +177,9 @@ internal class CallKeyJudgeFlow(
             val existing = settled[key]
             if (existing != null) {
                 final = existing.verdict
+            } else if ((generation[pending.eoa] ?: 0L) != pending.gen) {
+                // The account was cleared while this judgement ran: the result is not recorded and does not pass.
+                final = CallerKeyJudge.Verdict.UNCONFIRMED
             } else {
                 first = true
                 settled[key] = Settled(verdict, pending.expiresAt)
@@ -178,7 +189,7 @@ internal class CallKeyJudgeFlow(
         }
         if (first) {
             if (!final.passed) VoiceV4CallStage.markEnded(pending.callId, pending.sessionId)
-            synchronized(lock) { deliverLocked(pending.callId, pending.sessionId, pending.from, final.wire) }
+            synchronized(lock) { deliverLocked(pending.eoa, pending.callId, pending.sessionId, pending.from, final.wire) }
             pending.onFirst?.invoke(final)
         }
         waiters.forEach { it(final) }
@@ -197,7 +208,22 @@ internal class CallKeyJudgeFlow(
 
     /** Records [verdict] for a call now, without a judgement. Used where the verdict is already known (a seeded pass in tests). */
     internal fun settleNow(localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, verdict: CallerKeyJudge.Verdict) {
-        settle(keyOf(localEoa, callId, sessionId), Pending(callId, sessionId, from, expiresAt, null), verdict)
+        val eoa = localEoa.lowercase()
+        val gen = synchronized(lock) { generation[eoa] ?: 0L }
+        settle(keyOf(localEoa, callId, sessionId), Pending(eoa, gen, callId, sessionId, from, expiresAt, null), verdict)
+    }
+
+    /**
+     * Clears everything this flow holds for [localEoa]: its verdicts (kept until their expiry otherwise), the verdicts held for an observer, and any
+     * judgement still running for it, whose result will not be recorded. Called when the account's call keys are cleared.
+     */
+    fun forget(localEoa: String) {
+        val eoa = localEoa.lowercase()
+        synchronized(lock) {
+            generation[eoa] = (generation[eoa] ?: 0L) + 1
+            settled.keys.removeAll { it.startsWith("$eoa|") }
+            held.values.removeAll { it.eoa == eoa }
+        }
     }
 
     /** The verdict of this call while it is not expired, or null when none is known. */

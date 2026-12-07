@@ -56,6 +56,16 @@ class CallKeyVerdictQueueTest {
         assertEquals(1, seen.size)
     }
 
+    @Test fun aClearedAccountsHeldVerdictsAreNotDelivered() {
+        val other = "0x" + "22".repeat(20)
+        settle(id(6), id(106), CallerKeyJudge.Verdict.DENY_MISMATCH)
+        flow.settleNow(other, id(7), id(107), from, later, CallerKeyJudge.Verdict.PASS_SAME)
+        flow.forget(local)
+        assertEquals(1, flow.undeliveredCount)
+        register()
+        assertEquals(listOf("${id(7)}|${id(107)}|$from|pass_same"), seen.toList())
+    }
+
     @Test fun theQueueKeepsTheNewestFiftyAndCountsTheDropped() {
         for (i in 1..51) settle(id(i), id(i + 1000), CallerKeyJudge.Verdict.DENY_MISMATCH)
         assertEquals(50, flow.undeliveredCount)
