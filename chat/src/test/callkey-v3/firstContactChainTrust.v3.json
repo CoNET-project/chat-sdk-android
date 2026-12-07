@@ -1,0 +1,1346 @@
+{
+  "cases": [
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Normal account key (PWA generation parameters): the record names its only encryption subkey; no pin: first contact",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-01",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-01"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Second normal account key, same rule",
+      "expect": {
+        "encryptionFingerprint": "f219cd5dc3f6de26629452d139ea99f7dbfd05df",
+        "fingerprint": "309c7f9482584eec86f22fe9ab47016b3d8c11f2",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-02",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEah4dABYJKwYBBAHaRw8BAQdA8HpxsGA+0H4FDtH1I1vxD+44oV7xrH4i\ngheVuEfTLI7NEHZlY3RvciBhY2NvdW50IELCwBMEExYKAIUFgmoeHQADCwkH\nCRCrRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JnINtTiZqU15PE5MmVwPMQJn3YYzs2J/UXRW+YOiTceygFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBDCcf5SCWE7shvIv6atHAWs9jBHyAABs5QD/YDgtODwW\nUb43C+csWd/iu2i89v2xAbb+Wqrjx5o1RL8A/RkVzv7fDGUXtaNiZd/l8uAK\n6mf7+4by6Cn/YG2YtR4EzjgEah4dABIKKwYBBAGXVQEFAQEHQHPg3nYw/3ZZ\nICXMIvieNTLUS8xgvLSAz5SWPX3gLB4ZAwEIB8K+BBgWCgBwBYJqHh0ACRCr\nRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\ne0VXXxKiHBPeF+oKApU0cO+N/V4SaSIE/fFLsiTvrowCmwwWIQQwnH+UglhO\n7IbyL+mrRwFrPYwR8gAAIK8A+waQESWr2EQBBflg9XQK4CzzL9e9M+uTYk1s\nMiIPzeaLAP4k9tBzvtm6AyTuzLzXfkCckmCKEAKazJ7U+IUTbr+QBA==\n=18J2\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "39EA99F7DBFD05DF"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-02"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Third normal account key, same rule",
+      "expect": {
+        "encryptionFingerprint": "ce7fe457a75c08735ccb6f7a86f50b759f71796c",
+        "fingerprint": "88e52213cf26402a864278696b015387a1d833f2",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-03",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEah9ugBYJKwYBBAHaRw8BAQdADk1UK1oCeTB/8CPILgguLqojVXjsBpvX\n/VdylAiU2GTNEHZlY3RvciBhY2NvdW50IEPCwBMEExYKAIUFgmofboADCwkH\nCRBrAVOHodgz8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3Jn+SqKoRfrQFUgkAlfXz+WfbVc5F+BJ8xT6e4PrvAnZe8FFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBIjlIhPPJkAqhkJ4aWsBU4eh2DPyAAC37gD+PTUAtb/O\nFDqZZhPGHom9pajhpli2boQHcwaqrTnqjWgA/j2eg/m+7VQ66tDmud1I6PXm\nx9kGzImUL29zdUvWgRIMzjgEah9ugBIKKwYBBAGXVQEFAQEHQE/O628iyaWw\n/tBjxff6nJ0LBt+z35f0cs7ZZECS2XYsAwEIB8K+BBgWCgBwBYJqH26ACRBr\nAVOHodgz8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n3kqEXrrvB2sJcrG748dSCZtv1yDkQTKUujiKmESRgxwCmwwWIQSI5SITzyZA\nKoZCeGlrAVOHodgz8gAAP7sA/00nPnF3xxSpvw8/W6f2CLQjs/JShJ1SlXY8\n7Hq14DUDAQCHZquCKR63VqDeMOShnE7tf9F88G8tCqlinU0TZExlAg==\n=S3LG\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "86F50B759F71796C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-03"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Record id in lower case, with 0x and spaces around it",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-04",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "  0xc4e1357119874f5c  "
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-04"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Contract address in lower case",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-05",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cee9c9b85de36d69746420648cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-05"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Queried address in upper case (after 0x)",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-06",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xAB12AB12AB12AB12AB12AB12AB12AB12AB12AB12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-06"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Record carries the full encryption-subkey fingerprint",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-08",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "7AD554D3086D9AF4E4DC6AB9C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-08"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "No encryption subkey; the primary (RSA, flags certify and sign) cannot encrypt. The v2 \"primary encrypts\" rule is withdrawn: deny",
+      "expect": {
+        "encryptionFingerprint": "",
+        "fingerprint": "ba54aafcc26fa9e2845b0018a2c135d2a8aa3123",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-09",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxsBNBGocy4ABCADGUOFnZmoy2gUAnWgnndHZ9CJgHfC6CxB6uoSRMHezmwy8\nXvnOq6ZMdrLcjQZFjjwDpzc4tH2tulnKaNst67IOp0suRHV+Z9XUWraol7uC\nsBmP2EvpanWiEru8gnc0QInXki3MeP7XCFXoatxqd3Qexp078zuDpjofUa0c\n2Vrc/bsyINTJzJStNXq5vgUm8jLeF4p9dZqQRoVCN/qEwyKeVmN2VMZPUJfB\nJaeJn27Hd45futypjPfApo8HuQWmS3Npr8x2UmE/wshFgiSFvVWgtcgZsz/P\nnZHfSKoGudx3FS0kCBGwxpWHANRUai2xhglml5OHKkCG0lFPXRyd9YjvABEB\nAAHND3ZlY3RvciByc2Egb25secLA0QQTAQoAhQWCahzLgAMLCQcJEKLBNdKo\nqjEjRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5vcmccWryK\nPwoS0PcfOkf/sTbD5Z3x5+lEdNK46SJjuaFQaQUVCggODAQWAAIBAhkBApsD\nAh4BFiEEulSq/MJvqeKEWwAYosE10qiqMSMAABnQB/oDkJ3dobBFZO3eEFPd\n98p4g7dTmcpeCsXGAgBOAUosR/0FLyYtaBddZlcxygzDnrqMoHNkXptrMbue\n6yLXEUYL3D2lKjmzPlQz+2k+ksj5k0GbTJdMu3shwXmPcJ2LwVHTv8fO6ZxL\nGgGvIcpPhy95EgFs9/kjACJE2yxT0r9Cc3P1r2UniYlnIpZxeqDI0vmK9QH2\nrMa+oHDuwBf2gqCwgA0BSNcxKiFnRIc70YQZ8EynwZ4SA/4XaMO2l6zzZ2Hx\nFC3jLBrR5SND2x6HtOl3pYhbwOlUvrnuIhUeSPbAwJAW1/kCD0ni5Im8vOLJ\nIbY9SRt8XIeSuJ88+Vrqr0NO\n=9rHd\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "A2C135D2A8AA3123"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-09"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Regression 0.53.55: the record carries the PRIMARY key id; the key that encrypts is the subkey",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-10",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "4C6FBFA13F1D80DA"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-10"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Record id is the high 64 bits of the primary fingerprint",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-11",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "F89C4E7EC9E1CD11"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-11"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Record id belongs to another account's subkey",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-12",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "39EA99F7DBFD05DF"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-12"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "8-hex record id (tail of the subkey fingerprint)",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-14",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "19874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-14"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "17-hex record id (last 17 hex of the subkey fingerprint)",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-15",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "9C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-15"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "8-hex record id (head of the subkey fingerprint)",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-16",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "7AD554D3"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-16"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "A 64-hex record id against a 40-hex (v4) subkey fingerprint",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-18",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-18"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Record id missing",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-20",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": ""
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-20"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Record id not hexadecimal",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-21",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "ZZZZZZZZZZZZZZZZ"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-21"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "No source (the record did not come from the chain reader)",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-30",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": null,
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-30"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Source contract not on the whitelist",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-31",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x4444444444444444444444444444444444444444",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-31"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Whitelisted contract address on another chain (8453): source not whitelisted",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-32",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 8453,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-32"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Chain id as the string \"224422\", not the number",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-33",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": "224422",
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-33"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "The read was made for another address",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-34",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0x3333333333333333333333333333333333333333"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-34"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "No queried address",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-35",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": ""
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-35"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Source reports Ethereum mainnet (chain 1): not whitelisted",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-36",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 1,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-36"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Source reports chain 224166 (near miss of 224422): not whitelisted",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-37",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224166,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-37"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Control: correct chain, correct record: first contact",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-38",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-38"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Chain read failed (network error): unconfirmed, never trusted",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "unconfirmed"
+      },
+      "id": "FC-40",
+      "read": {
+        "code": "network_error",
+        "kind": "fail",
+        "reason": "network"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-40"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Chain read timed out: unconfirmed",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "unconfirmed"
+      },
+      "id": "FC-41",
+      "read": {
+        "code": "network_error",
+        "kind": "fail",
+        "reason": "timeout"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-41"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "No record on the chain: deny",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-42",
+      "read": {
+        "code": "recipient_no_record",
+        "kind": "fail"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-42"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "The key on the chain is not a readable key: deny",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-43",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nAAAA\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "0000000000000001"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-43"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Key present, route empty: network error, unconfirmed",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "unconfirmed"
+      },
+      "id": "FC-44",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Runtime chain id check failed (eth_chainId not 224422): network error, unconfirmed",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "unconfirmed"
+      },
+      "id": "FC-45",
+      "read": {
+        "code": "network_error",
+        "kind": "fail",
+        "reason": "chain_id_mismatch"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Fault inside this client: unconfirmed",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "unconfirmed"
+      },
+      "id": "FC-46",
+      "read": {
+        "code": "internal_error",
+        "kind": "fail",
+        "reason": "internal"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, same key: pass_same",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_same"
+      },
+      "id": "FC-50",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+      "v2": "FC-50"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, chain key differs, chain record trusted: pass_changed (v2 expected fingerprint_changed)",
+      "expect": {
+        "encryptionFingerprint": "f219cd5dc3f6de26629452d139ea99f7dbfd05df",
+        "fingerprint": "309c7f9482584eec86f22fe9ab47016b3d8c11f2",
+        "firstPin": true,
+        "replacesPin": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "sendDecision": "send",
+        "verdict": "pass_changed"
+      },
+      "id": "FC-51",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEah4dABYJKwYBBAHaRw8BAQdA8HpxsGA+0H4FDtH1I1vxD+44oV7xrH4i\ngheVuEfTLI7NEHZlY3RvciBhY2NvdW50IELCwBMEExYKAIUFgmoeHQADCwkH\nCRCrRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JnINtTiZqU15PE5MmVwPMQJn3YYzs2J/UXRW+YOiTceygFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBDCcf5SCWE7shvIv6atHAWs9jBHyAABs5QD/YDgtODwW\nUb43C+csWd/iu2i89v2xAbb+Wqrjx5o1RL8A/RkVzv7fDGUXtaNiZd/l8uAK\n6mf7+4by6Cn/YG2YtR4EzjgEah4dABIKKwYBBAGXVQEFAQEHQHPg3nYw/3ZZ\nICXMIvieNTLUS8xgvLSAz5SWPX3gLB4ZAwEIB8K+BBgWCgBwBYJqHh0ACRCr\nRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\ne0VXXxKiHBPeF+oKApU0cO+N/V4SaSIE/fFLsiTvrowCmwwWIQQwnH+UglhO\n7IbyL+mrRwFrPYwR8gAAIK8A+waQESWr2EQBBflg9XQK4CzzL9e9M+uTYk1s\nMiIPzeaLAP4k9tBzvtm6AyTuzLzXfkCckmCKEAKazJ7U+IUTbr+QBA==\n=18J2\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "39EA99F7DBFD05DF"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+      "v2": "FC-51"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, same key, unknown source: pass_same (the pin is the anchor)",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_same"
+      },
+      "id": "FC-52",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": null,
+        "userPgpKeyID": "C4E1357119874F5C"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+      "v2": "FC-52"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, key differs, unknown source: deny",
+      "expect": {
+        "encryptionFingerprint": "f219cd5dc3f6de26629452d139ea99f7dbfd05df",
+        "fingerprint": "309c7f9482584eec86f22fe9ab47016b3d8c11f2",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-53",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEah4dABYJKwYBBAHaRw8BAQdA8HpxsGA+0H4FDtH1I1vxD+44oV7xrH4i\ngheVuEfTLI7NEHZlY3RvciBhY2NvdW50IELCwBMEExYKAIUFgmoeHQADCwkH\nCRCrRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JnINtTiZqU15PE5MmVwPMQJn3YYzs2J/UXRW+YOiTceygFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBDCcf5SCWE7shvIv6atHAWs9jBHyAABs5QD/YDgtODwW\nUb43C+csWd/iu2i89v2xAbb+Wqrjx5o1RL8A/RkVzv7fDGUXtaNiZd/l8uAK\n6mf7+4by6Cn/YG2YtR4EzjgEah4dABIKKwYBBAGXVQEFAQEHQHPg3nYw/3ZZ\nICXMIvieNTLUS8xgvLSAz5SWPX3gLB4ZAwEIB8K+BBgWCgBwBYJqHh0ACRCr\nRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\ne0VXXxKiHBPeF+oKApU0cO+N/V4SaSIE/fFLsiTvrowCmwwWIQQwnH+UglhO\n7IbyL+mrRwFrPYwR8gAAIK8A+waQESWr2EQBBflg9XQK4CzzL9e9M+uTYk1s\nMiIPzeaLAP4k9tBzvtm6AyTuzLzXfkCckmCKEAKazJ7U+IUTbr+QBA==\n=18J2\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": null,
+        "userPgpKeyID": "39EA99F7DBFD05DF"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+      "v2": "FC-53"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, same key, record names the primary: pass_same",
+      "expect": {
+        "encryptionFingerprint": "7ad554d3086d9af4e4dc6ab9c4e1357119874f5c",
+        "fingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_same"
+      },
+      "id": "FC-54",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA5z4nLLeazkkcTWB6jSuqlCk+lYNmGMSX\ndsx12ZafPu7NEHZlY3RvciBhY2NvdW50IEHCwBMEExYKAIUFgmocy4ADCwkH\nCRBMb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JniXgWSI7lZu8Yue0Do3XQYLz7uA3y28lXhe6qfT0PLwIFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBPicTn7J4c0RLKPa5kxvv6E/HYDaAAClzgD9G8HOmUqJ\nGdkR3VfmQEU55w+/adij15uIq8t6rY0H14QBAJ/KY08ly4zuGxO1GuIr0IRe\nJJDqQCICa7MKobVqbdcGzjgEahzLgBIKKwYBBAGXVQEFAQEHQDLd4MW+ewBF\nFMLYw18WqTKR5RucNsaytjA1KMgdCqM8AwEIB8K+BBgWCgBwBYJqHMuACRBM\nb7+hPx2A2kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\n/+PKShwrx0RBfZcpOrDQV40jmp70iW3SpiTgL2B6JqACmwwWIQT4nE5+yeHN\nESyj2uZMb7+hPx2A2gAAqmUA/j1cuFErmI2p11hDjSvBieIs1ZPHa+BQ1mWW\nq4FSF/PmAQC7bgbcV+YLnjCfWJJcUPbZJQNjySM3wm7slFWUry0yBA==\n=5zSy\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "4C6FBFA13F1D80DA"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da",
+      "v2": "FC-54"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, key differs, chain exception fails (source not whitelisted): deny",
+      "expect": {
+        "encryptionFingerprint": "f219cd5dc3f6de26629452d139ea99f7dbfd05df",
+        "fingerprint": "309c7f9482584eec86f22fe9ab47016b3d8c11f2",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-55",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEah4dABYJKwYBBAHaRw8BAQdA8HpxsGA+0H4FDtH1I1vxD+44oV7xrH4i\ngheVuEfTLI7NEHZlY3RvciBhY2NvdW50IELCwBMEExYKAIUFgmoeHQADCwkH\nCRCrRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JnINtTiZqU15PE5MmVwPMQJn3YYzs2J/UXRW+YOiTceygFFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBDCcf5SCWE7shvIv6atHAWs9jBHyAABs5QD/YDgtODwW\nUb43C+csWd/iu2i89v2xAbb+Wqrjx5o1RL8A/RkVzv7fDGUXtaNiZd/l8uAK\n6mf7+4by6Cn/YG2YtR4EzjgEah4dABIKKwYBBAGXVQEFAQEHQHPg3nYw/3ZZ\nICXMIvieNTLUS8xgvLSAz5SWPX3gLB4ZAwEIB8K+BBgWCgBwBYJqHh0ACRCr\nRwFrPYwR8kUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3Jn\ne0VXXxKiHBPeF+oKApU0cO+N/V4SaSIE/fFLsiTvrowCmwwWIQQwnH+UglhO\n7IbyL+mrRwFrPYwR8gAAIK8A+waQESWr2EQBBflg9XQK4CzzL9e9M+uTYk1s\nMiIPzeaLAP4k9tBzvtm6AyTuzLzXfkCckmCKEAKazJ7U+IUTbr+QBA==\n=18J2\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x4444444444444444444444444444444444444444",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "39EA99F7DBFD05DF"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, chain read failed: unconfirmed",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "unconfirmed"
+      },
+      "id": "FC-57",
+      "read": {
+        "code": "network_error",
+        "kind": "fail",
+        "reason": "network"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, no record on the chain: deny",
+      "expect": {
+        "encryptionFingerprint": null,
+        "fingerprint": null,
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-58",
+      "read": {
+        "code": "recipient_no_record",
+        "kind": "fail"
+      },
+      "storedVerifiedFingerprint": "f89c4e7ec9e1cd112ca3dae64c6fbfa13f1d80da"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Two valid encryption subkeys, different creation times; record names the newest: deny (ambiguity)",
+      "expect": {
+        "encryptionFingerprint": "d5c1893f1501c5f7198dcec7351ff66e91293ba4",
+        "fingerprint": "834b30eade557c748142d22da3adcb380aff7d16",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-60",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEXCqtgBYJKwYBBAHaRw8BAQdA1k+vkUh68J+4SHWu5kOYRnBpRadFjnIk\nY0FOwOqL3QfNEnZlY3RvciBtdWx0aSBuZXdlcsLAEwQTFgoAhQWCXCqtgAML\nCQcJEKOtyzgK/30WRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmdM+rwlDqdtw6gruzGPfIrH3jq1IuDfcvThifKuDveO4AUVCggODAQW\nAAIBAhkBApsDAh4BFiEEg0sw6t5VfHSBQtIto63LOAr/fRYAAMVoAP9c2j0b\nJ4JiNC8/vX7VdQPcWJWui53cTcr27dSRyffkKQD+NfXJcRkiwjO3Kfdsaia+\nbCWIUeev7g2uBBO6I+R79wbOOARcKq2AEgorBgEEAZdVAQUBAQdAPgcLEocV\neu0XwwwwvHofe4qnjvvmHmGgVsxyaQTfTD0DAQgHwr4EGBYKAHAFglwqrYAJ\nEKOtyzgK/30WRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5v\ncmfxg8GnY+R0QCUkxLa9kmKbTRu9FGBOEZntdlIfmN4e0wKbDBYhBINLMOre\nVXx0gULSLaOtyzgK/30WAAC/2wEAncnirJFFNqE+vUTy+GcczORfyohI365v\nzzt0Y/GDkmcA/3znGwBXWVBhTzY19wBN8KE8yQIvTh/jOOC1f/53y40LzjgE\nahzLgBIKKwYBBAGXVQEFAQEHQNyaRSHuTUc7uq/CF8b7Bb2LVPE1UjuTCVxJ\n4vRpR8F2AwEIB8K+BBgWCgBwBYJqHMuACRCjrcs4Cv99FkUUAAAAAAAcACBz\nYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnOpD1U5GYGIfj2Td4pSegEEVf\nQ/pZzM+BwPU6OIcE9pECmwwWIQSDSzDq3lV8dIFC0i2jrcs4Cv99FgAA+vAA\n/iCsI+vyb46Sylb4Kq1wCSZbuBJqC8lebbMKStnUE9JRAP44E5mMQtGP1EIq\nWIW8R0yZ09tEDQZmqPRUjdCMoPHKDQ==\n=MiTT\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "351FF66E91293BA4"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Two valid encryption subkeys, different creation times; record names the older: deny (ambiguity)",
+      "expect": {
+        "encryptionFingerprint": "d5c1893f1501c5f7198dcec7351ff66e91293ba4",
+        "fingerprint": "834b30eade557c748142d22da3adcb380aff7d16",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-61",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEXCqtgBYJKwYBBAHaRw8BAQdA1k+vkUh68J+4SHWu5kOYRnBpRadFjnIk\nY0FOwOqL3QfNEnZlY3RvciBtdWx0aSBuZXdlcsLAEwQTFgoAhQWCXCqtgAML\nCQcJEKOtyzgK/30WRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmdM+rwlDqdtw6gruzGPfIrH3jq1IuDfcvThifKuDveO4AUVCggODAQW\nAAIBAhkBApsDAh4BFiEEg0sw6t5VfHSBQtIto63LOAr/fRYAAMVoAP9c2j0b\nJ4JiNC8/vX7VdQPcWJWui53cTcr27dSRyffkKQD+NfXJcRkiwjO3Kfdsaia+\nbCWIUeev7g2uBBO6I+R79wbOOARcKq2AEgorBgEEAZdVAQUBAQdAPgcLEocV\neu0XwwwwvHofe4qnjvvmHmGgVsxyaQTfTD0DAQgHwr4EGBYKAHAFglwqrYAJ\nEKOtyzgK/30WRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5v\ncmfxg8GnY+R0QCUkxLa9kmKbTRu9FGBOEZntdlIfmN4e0wKbDBYhBINLMOre\nVXx0gULSLaOtyzgK/30WAAC/2wEAncnirJFFNqE+vUTy+GcczORfyohI365v\nzzt0Y/GDkmcA/3znGwBXWVBhTzY19wBN8KE8yQIvTh/jOOC1f/53y40LzjgE\nahzLgBIKKwYBBAGXVQEFAQEHQNyaRSHuTUc7uq/CF8b7Bb2LVPE1UjuTCVxJ\n4vRpR8F2AwEIB8K+BBgWCgBwBYJqHMuACRCjrcs4Cv99FkUUAAAAAAAcACBz\nYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnOpD1U5GYGIfj2Td4pSegEEVf\nQ/pZzM+BwPU6OIcE9pECmwwWIQSDSzDq3lV8dIFC0i2jrcs4Cv99FgAA+vAA\n/iCsI+vyb46Sylb4Kq1wCSZbuBJqC8lebbMKStnUE9JRAP44E5mMQtGP1EIq\nWIW8R0yZ09tEDQZmqPRUjdCMoPHKDQ==\n=MiTT\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "D0652FAB56F4E8A2"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Two usable subkeys, same creation time and algorithm, packet order A; record names the first: deny (ambiguity)",
+      "expect": {
+        "encryptionFingerprint": "368123534e99faab98c09a2d67b44c8f83dc2ed1",
+        "fingerprint": "ec0a5a2ef0e1e76f0ccac216a8735a0c17277079",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-62",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdAtNPcO5R4+W97Ss6kiFBDgOGI5k9IAG+7\nFrv+VZXMtaLNEXZlY3RvciBtdWx0aSBzYW1lwsATBBMWCgCFBYJqHMuAAwsJ\nBwkQqHNaDBcncHlFFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpz\nLm9yZ5XQPnHqGgNr3OzTQlWKANahb60W8adTn/CpUJK1VpLrBRUKCA4MBBYA\nAgECGQECmwMCHgEWIQTsClou8OHnbwzKwhaoc1oMFydweQAAKq8BALApsE1U\n5wt2+0bOvQY4V5c/9RevEUWjKpdnF2wKdBjxAP9P7yC5P/yS5icptPZwIfMF\n6eF64bImBVmR3yXbQYxNBs44BGocy4ASCisGAQQBl1UBBQEBB0AjNK2qBhkC\n41J/iFMidWHMLt7ujwSRuMP6+Iuq6cWYfgMBCAfCvgQYFgoAcAWCahzLgAkQ\nqHNaDBcncHlFFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9y\nZxdD3omKK5d+WDS6mby/Ozdo+DKAjLXJL9CMtVUImSzMApsMFiEE7ApaLvDh\n528MysIWqHNaDBcncHkAAB5UAQDNw9waRbUaLK4IhVwzYLX1KFr3LSmDCWBU\ne32rCrcagQD/TSo0s23Vy+aCD0RO0KjGg3yZECCLX+2/DbQi41za6gDOOARq\nHMuAEgorBgEEAZdVAQUBAQdA7wqOKqHxV1FFux9AhuG15noC7xat/KzTYwYD\n2FnjakUDAQgHwr4EGBYKAHAFgmocy4AJEKhzWgwXJ3B5RRQAAAAAABwAIHNh\nbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5vcmfw/RXKWwVch3zhh45b6Vfys8JG\nYeIKMK6yjHp++SEB9wKbDBYhBOwKWi7w4edvDMrCFqhzWgwXJ3B5AADcgAD/\neTcBXrthaDY5YvAW6R3o2R/suAk6pV+i3Q+HNmS0sBIA/iFoeZvRk/cpZMMy\nBe7Mx4z6u4uGAiTUG6pDrueYo70K\n=seyK\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "67B44C8F83DC2ED1"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Same two subkeys, packet order B; record names the first in B: deny (ambiguity)",
+      "expect": {
+        "encryptionFingerprint": "3dc656c034d3d29255b3115888a4a428fc113b5c",
+        "fingerprint": "ec0a5a2ef0e1e76f0ccac216a8735a0c17277079",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-63",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdAtNPcO5R4+W97Ss6kiFBDgOGI5k9IAG+7\nFrv+VZXMtaLNEXZlY3RvciBtdWx0aSBzYW1lwsATBBMWCgCFBYJqHMuAAwsJ\nBwkQqHNaDBcncHlFFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpz\nLm9yZ5XQPnHqGgNr3OzTQlWKANahb60W8adTn/CpUJK1VpLrBRUKCA4MBBYA\nAgECGQECmwMCHgEWIQTsClou8OHnbwzKwhaoc1oMFydweQAAKq8BALApsE1U\n5wt2+0bOvQY4V5c/9RevEUWjKpdnF2wKdBjxAP9P7yC5P/yS5icptPZwIfMF\n6eF64bImBVmR3yXbQYxNBs44BGocy4ASCisGAQQBl1UBBQEBB0DvCo4qofFX\nUUW7H0CG4bXmegLvFq38rNNjBgPYWeNqRQMBCAfCvgQYFgoAcAWCahzLgAkQ\nqHNaDBcncHlFFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9y\nZ/D9FcpbBVyHfOGHjlvpV/KzwkZh4gowrrKMen75IQH3ApsMFiEE7ApaLvDh\n528MysIWqHNaDBcncHkAANyAAP95NwFeu2FoNjli8BbpHejZH+y4CTqlX6Ld\nD4c2ZLSwEgD+IWh5m9GT9ylkwzIF7szHjPq7i4YCJNQbqkOu55ijvQrOOARq\nHMuAEgorBgEEAZdVAQUBAQdAIzStqgYZAuNSf4hTInVhzC7e7o8EkbjD+viL\nqunFmH4DAQgHwr4EGBYKAHAFgmocy4AJEKhzWgwXJ3B5RRQAAAAAABwAIHNh\nbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5vcmcXQ96JiiuXflg0upm8vzs3aPgy\ngIy1yS/QjLVVCJkszAKbDBYhBOwKWi7w4edvDMrCFqhzWgwXJ3B5AAAeVAEA\nzcPcGkW1GiyuCIVcM2C19Sha9y0pgwlgVHt9qwq3GoEA/00qNLNt1cvmgg9E\nTtCoxoN8mRAgi1/tvw20IuNc2uoA\n=bkhP\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "88A4A428FC113B5C"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Encryption subkey packet spliced from another key: binding signature invalid, no encryption key readable: deny",
+      "expect": {
+        "encryptionFingerprint": "",
+        "fingerprint": "825c7c1fc3c64202aceb0cd57572ff4523244440",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-64",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdAE1XX6ah2iUcwvT/WieLGok6xUSlbk4J8\nSR+2AEMw2Q/NFnZlY3RvciBzcGxpY2VkIHByaW1hcnnCwBMEExYKAIUFgmoc\ny4ADCwkHCRB1cv9FIyREQEUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVu\ncGdwanMub3JnzVeSJD+7MsoikBGeD7JjAz+unNSWQktXs8oazxhmtkwFFQoI\nDgwEFgACAQIZAQKbAwIeARYhBIJcfB/DxkICrOsM1XVy/0UjJERAAADbpwEA\n2KD02NH5vg7lsdYIxHjHGB5zCcNPTXnfa1agE92/TjwBANddU8lVNcodZ/RY\n0Lst6WR0uP4HwbOoKuix6gHiKEwEzjgEahzLgBIKKwYBBAGXVQEFAQEHQPTJ\n6KHIozjVnHheh2Y2Ve7hZHsJ4aAgdHDMhXncs3ozAwEIB8K+BBgWCgBwBYJq\nHMuACRAvLaA+iCcHb0UUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdw\nanMub3Jn4jiTqO+IyFSY3bX4UVvsbyweDWuOa+fYoi14VhHZu5kCmwwWIQQ7\nC5fWavsbpuz1hWIvLaA+iCcHbwAA4GgA/A0KF4fvH5Ha6sbCtlBoAJZ9iCn1\nHKTI2ZwFByFatWClAQCwvmlicjXIVllShIXVR6jVhPydvJsHYCQjg+tW9oox\nAQ==\n=adN8\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "D4221DB4551A563A"
+      },
+      "storedVerifiedFingerprint": null,
+      "v2": "FC-22"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Encryption subkey binding signature with one byte flipped: deny",
+      "expect": {
+        "encryptionFingerprint": "",
+        "fingerprint": "ae2de584403569f1a0eee855ea36878ce10631e2",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-65",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdAEHoZZrARuLNWrDDIZJkF3SyPnyilcE1v\nkiZAoGNEYHzND3ZlY3RvciB0YW1wZXJlZMLAEwQTFgoAhQWCahzLgAMLCQcJ\nEOo2h4zhBjHiRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5v\ncmczLw/t5roFdN80aHAKH/lnD+IXkD3OeWkzmsYbjHI7+QUVCggODAQWAAIB\nAhkBApsDAh4BFiEEri3lhEA1afGg7uhV6jaHjOEGMeIAADdiAP9OwytXXCSM\nD1hewBZ9g1GAfTyAWPlutxTkN/5HDTiWXAD/ftlZ+TSrFK+Yu3q5Nb2BMNhm\nZ3spdZN2Okbdc3XHygHOOARqHMuAEgorBgEEAZdVAQUBAQdAsbiyoNT4zIaH\nvxMjrWJx6PXkMpoMO6oR6d+sQVm7ShcDAQgHwr4EGBYKAHAFgmocy4AJEOo2\nh4zhBjHiRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5vcmcX\nghFjSZGvfLUe0jg9q+Z0zCmAjs7N4Aj5CX4ML/OYUwKbDBYhBK4t5YRANWnx\noO7oVeo2h4zhBjHiAADW5gD/bosQRCWcI6p4yrVjwkbGRmYDMOMaNh+jWACt\ndsugLtsBAJdGz9/b46BkAHCiuyWyndu7LbzgKJbgx7b3MayhEOcC\n=ZAgg\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "E0F9E24BB3BBC0B0"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Newest encryption subkey revoked, record names the older valid one: deny (revoked is ambiguity)",
+      "expect": {
+        "encryptionFingerprint": "9867619d7073ea8b6d86f8fcee17f3fc9e27adb3",
+        "fingerprint": "dd9631b0ad884a762607d73e93be18b5c7ec1412",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-66",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA3u3Z3AgShYYKAH/OZrOlWdxqte2Q3ahu\ng3X8oMF1W7zNFXZlY3RvciByZXZva2VkIG5ld2VzdMLAEwQTFgoAhQWCahzL\ngAMLCQcJEJO+GLXH7BQSRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5w\nZ3Bqcy5vcmfiYyIQEzaJUA+obaIM8xI6jTtMDeSWHhO8qiIt1vNLeAUVCggO\nDAQWAAIBAhkBApsDAh4BFiEE3ZYxsK2ISnYmB9c+k74YtcfsFBIAAFssAQDF\nLT+5RZiFg48FSBsgPo02kpgLHQbN4S3YCSwMPUvlVQEAgS5kK+u6tShb192A\ngq4Y1J1dnWuvxODHusntLs+akgjOOARqHMuAEgorBgEEAZdVAQUBAQdAaXm7\nI+nZ4fC916Y3SpZqOhfFvw+aJ4l9eHBlXTFUQmkDAQgHwr4EGBYKAHAFgmoc\ny4AJEJO+GLXH7BQSRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmdYTsNvJHOrD54L1zsSiOPFL4urtP+w8R37BSSKWk3AtwKbDBYhBN2W\nMbCtiEp2JgfXPpO+GLXH7BQSAAAGRQD/cjgFXc5PhTMn6cgiT5QQFLGp7QKf\nEWbd3BXaFkyog2gBANlN6MbKF1vYaszIofl3x0ZUZEwCeIgBeTLr3qIUBSIK\nzjgEah4dABIKKwYBBAGXVQEFAQEHQAN83bv0lfh6XOwedaHPdv0xXF9/167A\n8L74UEtZbvQBAwEIB8K+BCgWCgBwBYJqIMAACRCTvhi1x+wUEkUUAAAAAAAc\nACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnG0NQayBcWE7F4l88YZ5G\ncKDKGsnoTlYMUdNx/f59A8wCnQAWIQTdljGwrYhKdiYH1z6Tvhi1x+wUEgAA\npBsBANhLBb4YhYDflxHFddOXfECtKQ5I3hjSjF5lbwZWXCBVAP9kQy6l1uvR\njK6un+s/Z4hJJiFtIObJQUJu0wqiX9nKBMK+BBgWCgBwBYJqHh0ACRCTvhi1\nx+wUEkUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnS+Cf\nSjzuqpK5BbI3yGpSDByI93ug5qWz+5bOPWVqYq8CmwwWIQTdljGwrYhKdiYH\n1z6Tvhi1x+wUEgAAQMwBANKw98uuXZsClPMM+1XxKwOe0xJHtpV3iOEY+TvS\nB/kKAQCXv+oe07xBe5aQxBv3d9MLTULxnsowuqUTaUhyQ809CA==\n=/D0n\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "EE17F3FC9E27ADB3"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Newest encryption subkey expired, record names the older valid one: deny (expired is ambiguity)",
+      "expect": {
+        "encryptionFingerprint": "a66c3f1a8c52448b36887280b70c3aa76d40e9b1",
+        "fingerprint": "3723fea893b88402dbb07d3020eecd7f5fb68788",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-67",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEXCqtgBYJKwYBBAHaRw8BAQdAs5XHepjj60f4Ub85OYsYzLGRwwuZqerw\nCyck0O+J0snNFXZlY3RvciBleHBpcmVkIG5ld2VzdMLAEwQTFgoAhQWCXCqt\ngAMLCQcJECDuzX9ftoeIRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5w\nZ3Bqcy5vcmerclfLrb3YO+aKZQGQFHjkHQS114rX+SrmH0WgAIVzUQUVCggO\nDAQWAAIBAhkBApsDAh4BFiEENyP+qJO4hALbsH0wIO7Nf1+2h4gAAFvQAQCM\n17YJIsHVbAGQFvWQ49qhbKM+XvyrNMlm0CxSrZSmEwD/fQe9eKnTtGaUrrqX\n8nz80TQfFnb33LjqRQ/53Aw7Cg7OOARcKq2AEgorBgEEAZdVAQUBAQdAJQ+J\n6iXJa8/80ovIH/qdcP/9wiZAjcIqcnSn1ffnnksDAQgHwr4EGBYKAHAFglwq\nrYAJECDuzX9ftoeIRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmcycaqcueg3UpyYx8p3f+19FPmNvvx1InoUVGqVaBCW8AKbDBYhBDcj\n/qiTuIQC27B9MCDuzX9ftoeIAABflQD/SfmJllz80RxWd5IsSo6nKmwpQowm\nIq3RSoTdXfRM29cBAJ6BVBGXwZ9IVFDNtwf+UhYd1jpTGZgxI2YmbEIfmmAM\nzjgEXgvhABIKKwYBBAGXVQEFAQEHQMzfWPA6kA0YMnszNL0ZIh1Vce9TGorE\nYOfXkBryX9IoAwEIB8LABAQYFgoAdgWCXgvhAAWJAAFRgAkQIO7Nf1+2h4hF\nFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZ8cJyBxn+ntS\n+ekvEhROjNyRtLbGq09/knjdRGe8yQ7cApsMFiEENyP+qJO4hALbsH0wIO7N\nf1+2h4gAAEkfAQC2HBheMWnewCmaG+Fnyfd04uNsERC+rTL0B/7UYvM6TAD9\nFX9iWiYwHvjBEfaazFOl2iaXay4GH5B6TXoJQuPt7Ao=\n=imO7\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "B70C3AA76D40E9B1"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Newest subkey can only sign, record names the older encryption subkey: deny (sign-only is ambiguity)",
+      "expect": {
+        "encryptionFingerprint": "d5edb350203b354dfc0fab7f3bd52785b2f23909",
+        "fingerprint": "2e01e8678ba8085b3c272f07fabb8794928a132e",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-68",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdAWjIFOAcDTPGVGDD9cIDOjW9lQ1o127Hy\nCqJT+Y/DBRLNEnZlY3RvciBzaWduIG5ld2VzdMLAEwQTFgoAhQWCahzLgAML\nCQcJEPq7h5SSihMuRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmfmP+TXybbryvjUQhj69PZoq8kHrDO/RcB8e2eeb/RxvQUVCggODAQW\nAAIBAhkBApsDAh4BFiEELgHoZ4uoCFs8Jy8H+ruHlJKKEy4AAJEMAQCv8gvG\n7H02P+P20gYjYneDMSBZaep1gt0YgJYmQzHdywD/ZiD9d7Dxn/Ns4w1HzVid\nwnCbuu7N+1X2W6TeuJW4PwjOOARqHMuAEgorBgEEAZdVAQUBAQdA2hjBd7j6\nWz7gEpTkrJDJHgXvLOWj05DE5VleceiBtkcDAQgHwr4EGBYKAHAFgmocy4AJ\nEPq7h5SSihMuRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5v\ncmck8wwvaceLuRVjkiTL0S39zEWxGVj0uCf16LVPAfRdOwKbDBYhBC4B6GeL\nqAhbPCcvB/q7h5SSihMuAAAeSAD/d3mFELUnI72HsrluoCrDzeeUG1Z0c/xx\ndQCBSt3bMXIA/05KJBN9OOlPxgIUEIp5J2UugEGcmqYXdHD90Z73m68BzjME\nah4dABYJKwYBBAHaRw8BAQdA0FLb+ZM6YgJW+99NXn9HRddns2IN1f4Qho4u\njgPIS4rCwLsEGBYKAS0FgmoeHQAJEPq7h5SSihMuRRQAAAAAABwAIHNhbHRA\nbm90YXRpb25zLm9wZW5wZ3Bqcy5vcmejnYSxR8fI4tGKFelPBuYhlEXxP5Sy\np8kH5Wbk7itrwwKbArygBBkWCgBtBYJqHh0ACRDef2KEKdD6XEUUAAAAAAAc\nACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JndiZLBIt8W7ob8kLm8tTH\nszVahISe08u4k5SiT3dyIbwWIQSbulPWzsH4lwWX3jXef2KEKdD6XAAAMzQA\n/i7/Qmsphphncz0mQbNJda6pUuuQFVov/Ut+q1K9LbxCAQDTkf9RnlHT+Lf5\nI0oxg1b6CDbpEvPrQfVcxf7v1IPgARYhBC4B6GeLqAhbPCcvB/q7h5SSihMu\nAABlZQD+K3uOLU2EXO9EFg/wXTFVyuwfaa77bR2FX+QN635PuG0BAK6Hd8Va\n3lY4LA+FvBjnO67zgxvu3bTibKR8wINnp4oG\n=FgyN\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "3BD52785B2F23909"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Only subkey can only sign (no encryption subkey): deny",
+      "expect": {
+        "encryptionFingerprint": "",
+        "fingerprint": "cd0ce6560e2cf7c13e666bc05271131578e7a050",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-69",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdATOmQSUghBXTfU+JqhEtrBknJGkwzpTmw\nN8lQBZn7jS3NEHZlY3RvciBzaWduIG9ubHnCwBMEExYKAIUFgmocy4ADCwkH\nCRBScRMVeOegUEUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3Jn+YlP1gqRlWlWW9T95tPJvWQWnrQYw1ZntELCAtoc8D8FFQoIDgwEFgAC\nAQIZAQKbAwIeARYhBM0M5lYOLPfBPmZrwFJxExV456BQAADmQQD/T9jtFUk8\ncbW/Qan/KNmgH0pCSyoBUwLb6qnllKgoZAEBAI7pgwelg6kVzLGBjVep9YzJ\nSN00BB8abvfu9mdL7XQCzjMEahzLgBYJKwYBBAHaRw8BAQdAB7t1wNvq6l6H\nOEOgMrY5dmJe7k3r1aTRbiixiqYdZp/CwLsEGBYKAS0Fgmocy4AJEFJxExV4\n56BQRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5vcmdFmhIc\nmS06HGnB7OipWbtNcLURE1Q9RodZ9gYM4Z/r4wKbArygBBkWCgBtBYJqHMuA\nCRAt0h2rcMkyekUUAAAAAAAcACBzYWx0QG5vdGF0aW9ucy5vcGVucGdwanMu\nb3JnKNxy8EqD0iC8cWmd5CG3edZCwFYl6PmECo+9EtAVmvAWIQSC0q324x9n\nj8fNQYQt0h2rcMkyegAAHMcA/34T6RgkGZWO7KQOXOjTrtsObwrADfyog0E2\nj/8WwPanAQDIJkR98RYdJPNkY0sp4ElY9dtijpQfag3KfRnqBMR2CxYhBM0M\n5lYOLPfBPmZrwFJxExV456BQAAA2uAD+JkBGFYIQh6O/RDZSPfIE5HN/kvpK\nS2ofyqSRTnQhezoBAMn0Mn2CrYWbleDxkWw8B4c4c3kwN5RXhTpnSTK59u0M\n=VMPQ\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "2DD21DAB70C9327A"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Primary only, Ed25519 primary cannot encrypt: deny",
+      "expect": {
+        "encryptionFingerprint": "",
+        "fingerprint": "586b9cc4050ecd5ed0ee2e89ee65fc91526768bc",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
+      },
+      "id": "FC-70",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEahzLgBYJKwYBBAHaRw8BAQdA0KZrF/BWwvAm2BtjNILkXl/1/yzZg6Yh\nvqkDywVb0HHNDnZlY3RvciBlZCBvbmx5wsATBBMWCgCFBYJqHMuAAwsJBwkQ\n7mX8kVJnaLxFFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9y\nZ4ajn/CipEV+zhyV0ZPZRnBhF2ViLDqg/f60nNCgONXwBRUKCA4MBBYAAgEC\nGQECmwMCHgEWIQRYa5zEBQ7NXtDuLonuZfyRUmdovAAAYgwBAL+CF5OXeCKM\nx2Fe/5hWt5TeKvJcI80oTMGFN9IdR6bPAQDDLt9iNZE1yropWn4Xi2L3PyQX\nQiCUMl1e/OZHbX9PBw==\n=YP0D\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "EE65FC91526768BC"
+      },
+      "storedVerifiedFingerprint": null
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "Pinned, same key with two encryption subkeys: pass_same (equal pin, exception not consulted)",
+      "expect": {
+        "encryptionFingerprint": "d5c1893f1501c5f7198dcec7351ff66e91293ba4",
+        "fingerprint": "834b30eade557c748142d22da3adcb380aff7d16",
+        "firstPin": false,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_same"
+      },
+      "id": "FC-73",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEXCqtgBYJKwYBBAHaRw8BAQdA1k+vkUh68J+4SHWu5kOYRnBpRadFjnIk\nY0FOwOqL3QfNEnZlY3RvciBtdWx0aSBuZXdlcsLAEwQTFgoAhQWCXCqtgAML\nCQcJEKOtyzgK/30WRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmdM+rwlDqdtw6gruzGPfIrH3jq1IuDfcvThifKuDveO4AUVCggODAQW\nAAIBAhkBApsDAh4BFiEEg0sw6t5VfHSBQtIto63LOAr/fRYAAMVoAP9c2j0b\nJ4JiNC8/vX7VdQPcWJWui53cTcr27dSRyffkKQD+NfXJcRkiwjO3Kfdsaia+\nbCWIUeev7g2uBBO6I+R79wbOOARcKq2AEgorBgEEAZdVAQUBAQdAPgcLEocV\neu0XwwwwvHofe4qnjvvmHmGgVsxyaQTfTD0DAQgHwr4EGBYKAHAFglwqrYAJ\nEKOtyzgK/30WRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5v\ncmfxg8GnY+R0QCUkxLa9kmKbTRu9FGBOEZntdlIfmN4e0wKbDBYhBINLMOre\nVXx0gULSLaOtyzgK/30WAAC/2wEAncnirJFFNqE+vUTy+GcczORfyohI365v\nzzt0Y/GDkmcA/3znGwBXWVBhTzY19wBN8KE8yQIvTh/jOOC1f/53y40LzjgE\nahzLgBIKKwYBBAGXVQEFAQEHQNyaRSHuTUc7uq/CF8b7Bb2LVPE1UjuTCVxJ\n4vRpR8F2AwEIB8K+BBgWCgBwBYJqHMuACRCjrcs4Cv99FkUUAAAAAAAcACBz\nYWx0QG5vdGF0aW9ucy5vcGVucGdwanMub3JnOpD1U5GYGIfj2Td4pSegEEVf\nQ/pZzM+BwPU6OIcE9pECmwwWIQSDSzDq3lV8dIFC0i2jrcs4Cv99FgAA+vAA\n/iCsI+vyb46Sylb4Kq1wCSZbuBJqC8lebbMKStnUE9JRAP44E5mMQtGP1EIq\nWIW8R0yZ09tEDQZmqPRUjdCMoPHKDQ==\n=MiTT\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "351FF66E91293BA4"
+      },
+      "storedVerifiedFingerprint": "834b30eade557c748142d22da3adcb380aff7d16"
+    },
+    {
+      "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "description": "RSA-2048 primary with one RSA-2048 encryption subkey (non-Ed25519 algorithms); the record names the subkey: first contact. Algorithm support: see rule",
+      "expect": {
+        "encryptionFingerprint": "c7ab15ea8f2f3d2b9d5767d195f4052c35b73480",
+        "fingerprint": "5935db3ef2bb4e082f35c3eea60dcd0b897eb163",
+        "firstPin": true,
+        "replacesPin": null,
+        "sendDecision": "send",
+        "verdict": "pass_first_contact"
+      },
+      "id": "FC-74",
+      "read": {
+        "kind": "ok",
+        "publicArmored": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxsBNBGocy4ABCADC/86r7r5hZqM39MtrliWnUSStI7Upml+XF4SDkW1/tvLA\n/+kfGAj1HW3i694mYFeENPb71NOFicgwo0sTyZLXV4kd/ms072gP/LDzVpkb\nqHv6tAUbGNNMZLYTxwWiOm30HIu/7WP997z+es2hDU3AdggqiKMsUo1Oap1A\neiFww9Ab+6LAYKBqx4Pbk0+jn7SOXXjxOvPMpc0lqLnmNMW1qpnaTanveJno\nM6p4xNv++Pv8tX9V8apbYXdASqljA5+Pf0e/8BxND6kJ3cpGJcggUJGe1k2N\nIYcuRN6AZlbv66/LtVO/BXtrp08K+8++KNy31f5xjsx5/7BW/EAwPrbFABEB\nAAHNEXZlY3RvciByc2Egc3Via2V5wsDRBBMBCgCFBYJqHMuAAwsJBwkQpg3N\nC4l+sWNFFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZz1C\njwvU96LuX+K6LyqAr5NugwpsDgc4w7Xj45t5pDGeBRUKCA4MBBYAAgECGQEC\nmwMCHgEWIQRZNds+8rtOCC81w+6mDc0LiX6xYwAA/IIH/jjRDjrr2/ZIB7xB\n3J2DAf5YzK9QeyE+zny/vfDu373g/OLkAT+RXHKYtPEr2AVCS8EpcfDFq3fu\nlgJbrUhkKvp0nDJ5TuBtFb960FvdT4+QF9u5ECknlI5muUEnhyPy6rAutrfj\nB381JJUCxZTCZtFn0nEOJu+yzCo91jdxhcJr+nu5xmGMWWJiyw6LJTjWAfRb\njZc900CXI1U029dI1lW1mTL1Qfg7US/5FRnbUH9ArjOVvhICfdCPEFLg9G+9\nA9RdqG8sCQ9bZempUB4NvktyznZSIcaafxD948/DtfiOiXuQCol97jyRqx46\ndnfODUoRKkmfMil921XtL03wScHOwE0EahzLgAEIANUzOXmLxFuHlMgb9LwQ\nSVdevsEySQ5oYxjFsofMpsuiv/tuKkLwj/HbP+wh+zFpFSeOJzejiKRRxk/V\nD3zeLCYfFaARaAeR50S5wOIM5qcYMEEwtKkbguKMg/0gHcxV+aB9xWW7XFT3\nzlr3EFlEeozFaL0i5kWSbieB6QVQvjg6ezUb80hRFbuMvyamuNomAGQStOIa\nblVKLoIK2ceDM2wcPw5OLkuDLZRxUBi1k9JH2+4pG9YK4ikHz4FNVcdz3/rb\nLC9O20Hqa77VJ67/smUP/9ZPVtUlxd4tTuhWhk6ukEq3E9hoNI337r1sxp5i\n5infpu8Tkj7A7cfCxo8/LEkAEQEAAcLAvAQYAQoAcAWCahzLgAkQpg3NC4l+\nsWNFFAAAAAAAHAAgc2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZxulifwT\nSp0NRMdDs5bIulyrRezL+m8jy5Ibtv3gKPpHApsMFiEEWTXbPvK7TggvNcPu\npg3NC4l+sWMAAJlBCACSvhrzvp9DBFxnHhvkf44aGK7D1Xaq/KyFTIyLOPSZ\nZdFLS7daD3UpXvSqDHtTJWjjSz4EqX4QxJFoYSTA2/bFS5Fuffw8bCd7dA9n\ndid6KvCObzJ2Uq91kvizrJ1EJxiBKguV4XGFdZlisSSll3ZFwsdE6/7qEM1i\n4ZoUtzToELhSF6H21E7WIiyXvQmOJyIjEs706o6aud17XkiIV/9+x1OsFfkF\nw3PV4aKX5FVVfEpL1Y0yVYZ7AkT6nZgvlTmNwPppGzNBQoZtc80d8WV53ahA\nJSzgrOe7cnxhZE8VfBG8S8kFQFcfIKKdaYSCf8WLfVyivhs/nHx/zS0slKzD\n=DQKR\n-----END PGP PUBLIC KEY BLOCK-----\n",
+        "routersArmoreds": "ROUTE-SYNTHETIC-1",
+        "source": {
+          "chainId": 224422,
+          "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
+          "queriedAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+        },
+        "userPgpKeyID": "95F4052C35B73480"
+      },
+      "storedVerifiedFingerprint": null
+    }
+  ],
+  "decision": "Call-key verdict for a contact key, one rule for the PWA and both native SDKs. verdict: pass_same | pass_first_contact | pass_changed | deny_mismatch | unconfirmed. sendDecision: send | hold. No sdkStricter field: all clients expect the same verdict.",
+  "generator": "scripts/gen-call-key-vectors.js",
+  "keysFile": "callKeyVectorKeys.v3.json",
+  "referenceDate": "2026-12-07T00:00:00.000Z",
+  "rule": "A read that reaches a result is judged on its key. (a) A stored pin equal to the key primary fingerprint is pass_same; the record is not consulted. (b) Otherwise the key must be exactly one valid encryption subkey (not revoked, not expired, binding signature valid, no other subkey), and the record must come from the whitelisted AddressPGP contract on its chain, for this contact address, with its id naming that subkey: pass_first_contact (no pin) or pass_changed (the pin differs; replacesPin is the old pin). (c) Any other read that reached a result is deny_mismatch (no record, unreadable key, ambiguity, failed exception). A record read from a source whose chain id does not match the whitelisted chain (FC-32, FC-33, FC-36, FC-37) is deny_mismatch: the read reached a result. A read that did not reach a result (network error, timeout, runtime eth_chainId not 224422 (FC-45), internal fault, empty route) is unconfirmed. The signature or key algorithm is not implemented by this client (the packet parses, the algorithm ID is known or in the experimental range, but this end cannot verify it) → unconfirmed. A packet that does not parse is unreadable → deny_mismatch. Algorithms: the vectors cover Curve25519 account keys and one RSA-2048 primary with an RSA-2048 encryption subkey (FC-74). Support for these algorithms in the three clients is not yet compared.",
+  "schema": "beamio.firstContactChainTrust.v3",
+  "whitelist": [
+    {
+      "chainId": 224422,
+      "contract": "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2"
+    }
+  ]
+}
