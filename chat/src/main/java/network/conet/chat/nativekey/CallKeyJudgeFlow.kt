@@ -47,16 +47,31 @@ internal class CallKeyJudgeFlow(
          * A malformed caller address cannot be judged and is [CallerKeyJudge.Verdict.UNCONFIRMED]. [epoch] is the local account's clear generation
          * read when the call was requested: a pin is not written if the account was cleared since.
          */
-        fun incomingWork(app: Context, callerEoa: String, localEoa: String, epoch: Long): () -> CallerKeyJudge.Verdict = {
+        fun incomingWork(app: Context, callerEoa: String, localEoa: String, epoch: Long): () -> CallerKeyJudge.Verdict =
+            incomingWorkWith(CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)), callerEoa, localEoa, epoch)
+
+        /**
+         * The judgement with its store, chain configuration and transport given. The route of the judgement is the primary endpoint of [config], the
+         * endpoint the read goes to, as the iOS judgement's primary route is. An empty route is unconfirmed, and no read is made.
+         */
+        internal fun incomingWorkWith(
+            store: CallKeyStore,
+            callerEoa: String,
+            localEoa: String,
+            epoch: Long,
+            config: AddressPgpConfig = AddressPgpConfig.default,
+            rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
+        ): () -> CallerKeyJudge.Verdict = {
             val caller = callerEoa.lowercase()
             if (!EOA.matches(caller)) {
                 CallerKeyJudge.Verdict.UNCONFIRMED
             } else {
                 CallerKeyJudge.judge(
-                    caller, localEoa, System.currentTimeMillis(),
-                    CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)),
-                    rpcFor = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
+                    caller, localEoa, System.currentTimeMillis(), store,
+                    config = config,
+                    rpcFor = rpcFor,
                     epoch = epoch,
+                    route = config.endpoints.firstOrNull()?.url.orEmpty(),
                 )
             }
         }

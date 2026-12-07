@@ -201,4 +201,30 @@ class CallerKeyJudgeTest {
     @Test fun aPresentRouteLeavesTheJudgementAsItIs() {
         assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(soloRpc(), route = "ROUTE-1"))
     }
+
+    /**
+     * The production entry takes its route from the configured primary endpoint. An endpoint with no address is an empty route: unconfirmed, and no
+     * read is made, though an endpoint that has an address would answer.
+     */
+    @Test fun theProductionEntryWithAnEmptyEndpointIsUnconfirmedAndReadsNoChain() {
+        val reads = IntArray(1)
+        val config = AddressPgpConfig(contract = AddressPgpConfig.default.contract, endpoints = listOf(RegistryEndpoint("", 1_000)))
+        val work = CallKeyJudgeFlow.incomingWorkWith(store(), caller, local, CallKeyStore.epochOf(local), config = config, rpcFor = {
+            reads[0]++
+            soloRpc()
+        })
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, work())
+        assertEquals(0, reads[0])
+    }
+
+    /** The production entry with the configured endpoint reads the chain once and judges the single-subkey key. */
+    @Test fun theProductionEntryWithTheConfiguredEndpointJudgesTheRead() {
+        val reads = IntArray(1)
+        val work = CallKeyJudgeFlow.incomingWorkWith(store(), caller, local, CallKeyStore.epochOf(local), rpcFor = {
+            reads[0]++
+            soloRpc()
+        })
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, work())
+        assertEquals(1, reads[0])
+    }
 }
