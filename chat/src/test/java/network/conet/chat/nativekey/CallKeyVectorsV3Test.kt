@@ -182,8 +182,10 @@ class CallKeyVectorsV3Test {
         assertEquals(emptyList<String>(), verdictRows())
     }
 
+    /** The case is found by its read's user key ID, the RSA primary with an RSA encryption subkey in the shared vectors. */
     @Test fun aRsaPrimaryAndRsaSubkeyIsFirstContact() {
-        assertEquals("pass_first_contact", judged(cases().first { it.getString("id") == "FC-74" }))
+        val rsaCase = cases().single { it.optJSONObject("read")?.optString("userPgpKeyID") == "95F4052C35B73480" }
+        assertEquals("pass_first_contact", judged(rsaCase))
     }
 
     companion object {
