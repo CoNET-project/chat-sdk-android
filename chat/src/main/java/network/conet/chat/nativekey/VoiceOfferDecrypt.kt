@@ -81,13 +81,14 @@ object VoiceOfferDecrypt {
             // pass ends the call; the accept gate refuses until a pass.
             val expiresAt = (verified.offer.opt("expiresAt") as? Number)?.toLong()
                 ?: (nowMs + CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS)
+            val epoch = CallKeyStore.epochOf(localEoa)
             CallKeyJudgeFlow.shared.request(
                 localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
-                CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa),
+                CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa, epoch),
                 onFirst = { v ->
                     CallKeyNotes.onFirstVerdict(
                         app, localEoa, verified.callId, verified.sessionId, verified.from,
-                        (verified.offer.opt("createdAt") as? Number)?.toLong(), v, nowMs,
+                        (verified.offer.opt("createdAt") as? Number)?.toLong(), epoch, v, nowMs,
                     ) {
                         network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
                     }

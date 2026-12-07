@@ -3412,14 +3412,15 @@ object BeamioConetChatModule {
         val ctx = appContext ?: return
         val s = currentSession() ?: return
         val now = System.currentTimeMillis()
+        val epoch = network.conet.chat.nativekey.CallKeyStore.epochOf(s.eoa)
         network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
             s.eoa, callId, sessionId, callerEoa,
             now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
-            network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, callerEoa, s.eoa),
+            network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, callerEoa, s.eoa, epoch),
             onFirst = { v ->
                 // The shell hands over no offer, so no createdAt is known here: the request time stands in as before (stuck item, see receipt).
                 network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(
-                    ctx, s.eoa, callId, sessionId, callerEoa, now, v, now,
+                    ctx, s.eoa, callId, sessionId, callerEoa, now, epoch, v, now,
                 ) { keyNoteSinkFor(s.eoa) }
             },
         ) { }
@@ -4433,12 +4434,13 @@ object BeamioConetChatModule {
                     val now = System.currentTimeMillis()
                     // The admitted offer's own createdAt: the note time of its history entry (the same frame decide admitted).
                     val offerCreatedAt = network.conet.chat.nativekey.CallKeyNotes.offerCreatedAt(CallControlGate.signedSignal(plaintext)?.signalJson)
+                    val epoch = network.conet.chat.nativekey.CallKeyStore.epochOf(s.eoa)
                     network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
                         s.eoa, d.callId, d.sessionId, d.from,
                         now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
-                        network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa),
+                        network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa, epoch),
                         onFirst = { v ->
-                            network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, offerCreatedAt, v, now) {
+                            network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, offerCreatedAt, epoch, v, now) {
                                 keyNoteSinkFor(s.eoa)
                             }
                         },

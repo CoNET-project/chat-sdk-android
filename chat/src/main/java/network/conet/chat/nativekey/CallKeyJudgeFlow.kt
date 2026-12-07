@@ -40,9 +40,10 @@ internal class CallKeyJudgeFlow(
 
         /**
          * The judgement of one incoming call on the device: the production transport, the account store under the device's no-backup directory.
-         * A malformed caller address cannot be judged and is [CallerKeyJudge.Verdict.UNCONFIRMED].
+         * A malformed caller address cannot be judged and is [CallerKeyJudge.Verdict.UNCONFIRMED]. [epoch] is the local account's clear generation
+         * read when the call was requested: a pin is not written if the account was cleared since.
          */
-        fun incomingWork(app: Context, callerEoa: String, localEoa: String): () -> CallerKeyJudge.Verdict = {
+        fun incomingWork(app: Context, callerEoa: String, localEoa: String, epoch: Long): () -> CallerKeyJudge.Verdict = {
             val caller = callerEoa.lowercase()
             if (!EOA.matches(caller)) {
                 CallerKeyJudge.Verdict.UNCONFIRMED
@@ -51,6 +52,7 @@ internal class CallKeyJudgeFlow(
                     caller, localEoa, System.currentTimeMillis(),
                     CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)),
                     rpcFor = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
+                    epoch = epoch,
                 )
             }
         }

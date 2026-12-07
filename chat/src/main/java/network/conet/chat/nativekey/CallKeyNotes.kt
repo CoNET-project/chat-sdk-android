@@ -64,54 +64,64 @@ internal object CallKeyNotes {
         return (offer.opt("createdAt") as? Number)?.toLong()
     }
 
-    /** Queues [entry] for [localEoa]. A note with the same sendId is not queued twice. True when the queue changed. */
-    fun enqueue(store: CallKeyStore, localEoa: String, entry: JSONObject, nowMs: Long): Boolean {
+    /**
+     * Queues [entry] for [localEoa]. A note with the same sendId is not queued twice. True when the queue changed. The write is refused when the
+     * account was cleared since [epoch] (see [CallKeyStore.writeIfCurrent]).
+     */
+    fun enqueue(
+        store: CallKeyStore, localEoa: String, entry: JSONObject, nowMs: Long,
+        epoch: Long = CallKeyStore.epochOf(localEoa),
+    ): Boolean {
         val account = (store.read(localEoa) as? CallKeyStore.Read.Ok)?.account ?: CallKeyStore.Account(localEoa.lowercase())
         if (!account.addNote(entry)) return false
-        return store.write(account, nowMs)
+        return store.writeIfCurrent(account, nowMs, epoch)
     }
 
     /**
      * Appends the queued notes of [localEoa] while [sink] is ready. A note leaves the queue only after its append succeeds; the removal goes through
      * [hop], which runs it on the judge's thread.
      */
-    fun drain(store: CallKeyStore, localEoa: String, nowMs: Long, sink: Sink, hop: (() -> Unit) -> Unit) {
+    fun drain(
+        store: CallKeyStore, localEoa: String, nowMs: Long, sink: Sink,
+        epoch: Long = CallKeyStore.epochOf(localEoa), hop: (() -> Unit) -> Unit,
+    ) {
         if (!sink.ready()) return
         val account = (store.read(localEoa) as? CallKeyStore.Read.Ok)?.account ?: return
         for (entry in account.notes.toList()) {
             val sendId = entry.optString("sendId", "")
             if (sendId.isEmpty()) continue
             sink.append(entry) { ok ->
-                if (ok) hop { removeSent(store, localEoa, sendId, nowMs) }
+                if (ok) hop { removeSent(store, localEoa, sendId, nowMs, epoch) }
             }
         }
     }
 
-    private fun removeSent(store: CallKeyStore, localEoa: String, sendId: String, nowMs: Long) {
+    private fun removeSent(store: CallKeyStore, localEoa: String, sendId: String, nowMs: Long, epoch: Long) {
         val account = (store.read(localEoa) as? CallKeyStore.Read.Ok)?.account ?: return
-        if (account.removeNote(sendId)) store.write(account, nowMs)
+        if (account.removeNote(sendId)) store.writeIfCurrent(account, nowMs, epoch)
     }
 
     /**
      * The first verdict of a call. A denial queues its note and tries to write the queue now. Called once per call by the judgement flow, so a second
-     * request path for the same call writes nothing more.
+     * request path for the same call writes nothing more. [epoch] is the account's clear generation read when the call was requested.
      */
     fun onFirstVerdict(
-        app: Context, localEoa: String, callId: String, sessionId: String, peer: String, createdAt: Long?,
+        app: Context, localEoa: String, callId: String, sessionId: String, peer: String, createdAt: Long?, epoch: Long,
         verdict: CallerKeyJudge.Verdict, nowMs: Long, sinkOf: () -> Sink?,
     ) {
         val note = noteEntry(verdict, callId, sessionId, peer, createdAt) ?: return
         CallKeyJudgeFlow.shared.serial {
             val store = storeOf(app)
-            enqueue(store, localEoa, note, nowMs)
-            sinkOf()?.let { drain(store, localEoa, nowMs, it) { step -> CallKeyJudgeFlow.shared.serial(step) } }
+            enqueue(store, localEoa, note, nowMs, epoch)
+            sinkOf()?.let { drain(store, localEoa, nowMs, it, epoch) { step -> CallKeyJudgeFlow.shared.serial(step) } }
         }
     }
 
     /** The history of [localEoa] adopted a head: the queued notes of that account are written now. */
     fun drainOnAdoption(app: Context, localEoa: String, sink: Sink) {
+        val epoch = CallKeyStore.epochOf(localEoa)
         CallKeyJudgeFlow.shared.serial {
-            drain(storeOf(app), localEoa, System.currentTimeMillis(), sink) { step -> CallKeyJudgeFlow.shared.serial(step) }
+            drain(storeOf(app), localEoa, System.currentTimeMillis(), sink, epoch) { step -> CallKeyJudgeFlow.shared.serial(step) }
         }
     }
 

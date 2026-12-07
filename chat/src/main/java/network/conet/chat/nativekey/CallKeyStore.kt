@@ -20,6 +20,13 @@ internal class CallKeyStore(val dir: File) {
         const val MAX_CONTACTS = 2048
         const val MAX_NOTES = 50
         private const val SCHEME = "openpgp:"
+
+        /** Guards the file of every account against a clear racing a write: both take this lock. */
+        private val LOCK = Any()
+        private val clearEpochs = HashMap<String, Long>()
+
+        /** The clear generation of [eoa]. A clear raises it; a write started at an older generation is refused. */
+        fun epochOf(eoa: String): Long = synchronized(LOCK) { clearEpochs[eoa.lowercase()] ?: 0L }
     }
 
     class Pin(
@@ -117,10 +124,20 @@ internal class CallKeyStore(val dir: File) {
         }
     }
 
-    /** Removes the file of [eoa]. True when no file is left. */
-    fun clear(eoa: String): Boolean {
+    /**
+     * [write] only when the account was not cleared since [epoch] was read ([epochOf]). The check and the write are one step under the store lock,
+     * so a write that started before a clear cannot recreate the file. False when refused or when the write fails.
+     */
+    fun writeIfCurrent(account: Account, nowMs: Long, epoch: Long): Boolean = synchronized(LOCK) {
+        if ((clearEpochs[account.eoa.lowercase()] ?: 0L) != epoch) false else write(account, nowMs)
+    }
+
+    /** Removes the file of [eoa] and starts a new clear generation for it. True when no file is left. */
+    fun clear(eoa: String): Boolean = synchronized(LOCK) {
+        val key = eoa.lowercase()
+        clearEpochs[key] = (clearEpochs[key] ?: 0L) + 1
         val f = fileOf(eoa)
-        return !f.exists() || f.delete()
+        !f.exists() || f.delete()
     }
 
     private fun moveAsideBad(f: File, nowMs: Long): Boolean {
