@@ -24,7 +24,7 @@ object VoiceV4AcceptFactory {
         return VoiceV4Wire.verifyAccept(retainedOffer, accept, callerEoa, nowMs)
     }
 
-    /** [evRelay] and [eVRelay] are the callee's receiving nodes for ev and eV (B6); they are signed inside the accept. */
+    /** [evRelay] and [eVRelay] are the callee's receiving nodes for ev and eV ; they are signed inside the accept. */
     fun create(
         offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject, evRelay: String, eVRelay: String,
         calleeEoa: String, nowMs: Long, notAfter: Long, maxBytes: Long, maxSeconds: Long,

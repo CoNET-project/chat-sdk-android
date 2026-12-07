@@ -9,9 +9,9 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 
-/** B6 relay announcement on the Android SDK: accept ev/eV carry a signed `relay`; offer cv/cV must not. */
-class VoiceV4B6RelayTest {
-    private val r4 by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/native-bridge-r4.json")!!.readText()) }
+/** Relay announcement on the Android SDK: accept ev/eV carry a signed `relay`; offer cv/cV must not. */
+class VoiceV4RelayAnnounceTest {
+    private val bridgeVector by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/native-bridge-r4.json")!!.readText()) }
     private val relayVector by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/relay-announce.json")!!.readText()) }
     private val canonical by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/crypto/canonical.json")!!.readText()) }
     private val offerAccept by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText()) }
@@ -21,8 +21,8 @@ class VoiceV4B6RelayTest {
     private fun prepared(sample: JSONObject, role: String) =
         JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth"); it.remove("relay") }
 
-    private val offer by lazy { r4.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer") }
-    private val sample by lazy { r4.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept") }
+    private val offer by lazy { bridgeVector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer") }
+    private val sample by lazy { bridgeVector.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept") }
 
     @Before fun seedPassVerdict() {
         CallKeyJudgeFlow.shared.settleNow(offer.getString("to"), offer.getString("callId"), offer.getString("sessionId"),
