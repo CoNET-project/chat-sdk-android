@@ -82,6 +82,11 @@ object VoiceOfferDecrypt {
             val expiresAt = (verified.offer.opt("expiresAt") as? Number)?.toLong()
                 ?: (nowMs + CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS)
             val epoch = CallKeyStore.epochOf(localEoa)
+            (verified.offer.opt("createdAt") as? Number)?.toLong()?.let { createdAt ->
+                CallKeyNotes.offerSeen(app, localEoa, verified.callId, verified.sessionId, createdAt, nowMs, epoch) {
+                    network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
+                }
+            }
             CallKeyJudgeFlow.shared.request(
                 localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
                 CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa, epoch),

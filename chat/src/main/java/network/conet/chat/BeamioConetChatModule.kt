@@ -3418,9 +3418,9 @@ object BeamioConetChatModule {
             now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,
             network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, callerEoa, s.eoa, epoch),
             onFirst = { v ->
-                // The shell hands over no offer, so no createdAt is known here: the request time stands in as before (stuck item, see receipt).
+                // The shell hands over no offer, so no createdAt is known here. A deny waits in the pending notes until the offer is seen.
                 network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(
-                    ctx, s.eoa, callId, sessionId, callerEoa, now, epoch, v, now,
+                    ctx, s.eoa, callId, sessionId, callerEoa, null, epoch, v, now,
                 ) { keyNoteSinkFor(s.eoa) }
             },
         ) { }
@@ -4435,6 +4435,9 @@ object BeamioConetChatModule {
                     // The admitted offer's own createdAt: the note time of its history entry (the same frame decide admitted).
                     val offerCreatedAt = network.conet.chat.nativekey.CallKeyNotes.offerCreatedAt(CallControlGate.signedSignal(plaintext)?.signalJson)
                     val epoch = network.conet.chat.nativekey.CallKeyStore.epochOf(s.eoa)
+                    offerCreatedAt?.let {
+                        network.conet.chat.nativekey.CallKeyNotes.offerSeen(ctx, s.eoa, d.callId, d.sessionId, it, now, epoch) { keyNoteSinkFor(s.eoa) }
+                    }
                     network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
                         s.eoa, d.callId, d.sessionId, d.from,
                         now + network.conet.chat.nativekey.CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS, now,

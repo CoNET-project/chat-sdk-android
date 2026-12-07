@@ -91,8 +91,10 @@ class CallKeyNotesTest {
     /** A history-like sink: an entry is stored once per writer key (sendId, peer, dir, ts, body), as the history store keeps it. */
     private class KeyedSink : CallKeyNotes.Sink {
         val stored = LinkedHashMap<String, JSONObject>()
+        var appendCalls = 0
         override fun ready(): Boolean = true
         override fun append(entry: JSONObject, completion: (Boolean) -> Unit) {
+            appendCalls++
             val key = listOf(
                 entry.getString("sendId"), entry.getString("peer"), entry.getString("dir"),
                 entry.getLong("ts").toString(), entry.getString("body"),
@@ -135,5 +137,55 @@ class CallKeyNotesTest {
         assertNull(CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.UNCONFIRMED, callId, sessionId, peer, 1_000L))
         assertNull(CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.PASS_SAME, callId, sessionId, peer, 1_000L))
         assertNull(CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.DENY_MISMATCH, callId, sessionId, peer, null))
+    }
+
+    private fun epoch(): Long = CallKeyStore.epochOf(local)
+    private fun awaitingCount(): Int = (store().read(local) as? CallKeyStore.Read.Ok)?.account?.notes?.count { it.has("awaitKey") } ?: 0
+
+    @Test fun aDenyWithoutAnOfferWaitsInPendingNotesAndIsWrittenWhenTheOfferIsSeen() {
+        val cid = "c1".repeat(16)
+        val sink = KeyedSink()
+        CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, null, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 1_000L, sink) { it() }
+        assertEquals(0, sink.appendCalls)
+        assertEquals(1, awaitingCount())
+        val waiting = (store().read(local) as CallKeyStore.Read.Ok).account.notes.single { it.has("awaitKey") }
+        assertEquals("$cid:$sessionId", waiting.getString("awaitKey"))
+        CallKeyNotes.offerSeenNote(store(), local, cid, sessionId, 1_700_000_000_000L, 2_000L, epoch(), sink) { it() }
+        assertEquals(1, sink.appendCalls)
+        assertEquals(1_700_000_000_000L, sink.stored.values.single().getLong("ts"))
+        assertEquals(0, awaitingCount())
+    }
+
+    @Test fun aDenyWithoutAnOfferIsDroppedWhenItsTimeHasPassed() {
+        val cid = "c2".repeat(16)
+        val sink = KeyedSink()
+        CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, null, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 1_000L, sink) { it() }
+        val late = 1_000L + CallKeyJudgeFlow.UNKNOWN_EXPIRY_TTL_MS + 1
+        CallKeyNotes.offerSeenNote(store(), local, cid, sessionId, 1_700_000_000_000L, late, epoch(), sink) { it() }
+        assertEquals(0, sink.appendCalls)
+        assertEquals(0, awaitingCount())
+        assertEquals(0, pendingCount())
+    }
+
+    @Test fun anOfferSeenBeforeTheVerdictIsUsedForIt() {
+        val cid = "c4".repeat(16)
+        val sink = KeyedSink()
+        CallKeyNotes.offerSeenNote(store(), local, cid, sessionId, 1_700_000_000_000L, 2_000L, epoch(), sink) { it() }
+        CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, null, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 2_000L, sink) { it() }
+        assertEquals(1, sink.appendCalls)
+        assertEquals(1_700_000_000_000L, sink.stored.values.single().getLong("ts"))
+        assertEquals(0, awaitingCount())
+    }
+
+    @Test fun aReplayedJudgementAfterARestartLeavesOneEntry() {
+        val cid = "c5".repeat(16)
+        val sink = KeyedSink()
+        CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, 1_000L, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 1_000L, sink) { it() }
+        assertEquals(1, sink.appendCalls)
+        // A restart: a new store over the same directory replays the same judgement of the same offer.
+        CallKeyNotes.firstVerdictNote(store(), local, cid, sessionId, peer, 1_000L, epoch(), CallerKeyJudge.Verdict.DENY_MISMATCH, 9_000L, sink) { it() }
+        assertEquals(1, sink.appendCalls)
+        assertEquals(1, sink.stored.size)
+        assertEquals(0, pendingCount())
     }
 }

@@ -19,6 +19,7 @@ internal class CallKeyStore(val dir: File) {
         const val VERSION = 1
         const val MAX_CONTACTS = 2048
         const val MAX_NOTES = 50
+        const val MAX_SENT_NOTES = 200
         private const val SCHEME = "openpgp:"
 
         /** Guards the file of every account against a clear racing a write: both take this lock. */
@@ -43,6 +44,18 @@ internal class CallKeyStore(val dir: File) {
         val contacts: LinkedHashMap<String, Pin> = LinkedHashMap()
         val notes: MutableList<JSONObject> = ArrayList()
 
+        /** The sendIds of the notes already appended to the history (bounded by [MAX_SENT_NOTES]). A note whose sendId is here is not queued again. */
+        val sentNoteIds: LinkedHashSet<String> = LinkedHashSet()
+
+        fun wasSent(sendId: String): Boolean = sendId.isNotEmpty() && sendId in sentNoteIds
+
+        fun markSent(sendId: String) {
+            if (sendId.isEmpty()) return
+            sentNoteIds.remove(sendId)
+            sentNoteIds.add(sendId)
+            while (sentNoteIds.size > MAX_SENT_NOTES) sentNoteIds.remove(sentNoteIds.first())
+        }
+
         /** Sets the pin of [address] (lower case key); the newest pin goes last. Beyond [MAX_CONTACTS] the oldest pin is dropped. */
         fun pin(address: String, pin: Pin) {
             val key = address.lowercase()
@@ -63,6 +76,26 @@ internal class CallKeyStore(val dir: File) {
         }
 
         fun removeNote(sendId: String): Boolean = notes.removeAll { it.optString("sendId", "") == sendId }
+
+        /**
+         * Queues a deny whose offer (and so its createdAt) is not known yet: an awaiting entry in the pending notes, keyed `callId:sessionId`, valid
+         * until [untilMs]. An awaiting entry has no sendId, so the drain never writes it. A second one for the same key is not added.
+         */
+        fun addAwaiting(key: String, peer: String, untilMs: Long): Boolean {
+            if (notes.any { it.optString("awaitKey", "") == key }) return false
+            notes.add(JSONObject().put("awaitKey", key).put("peer", peer).put("until", untilMs))
+            while (notes.size > MAX_NOTES) notes.removeAt(0)
+            return true
+        }
+
+        /** Removes and returns the awaiting entry of [key], or null when there is none. */
+        fun takeAwaiting(key: String): JSONObject? {
+            val i = notes.indexOfFirst { it.optString("awaitKey", "") == key }
+            return if (i < 0) null else notes.removeAt(i)
+        }
+
+        /** Drops the awaiting entries whose time has passed: an offer that comes after that is not written. True when any was dropped. */
+        fun dropExpiredAwaiting(nowMs: Long): Boolean = notes.removeAll { it.has("awaitKey") && it.optLong("until", 0L) < nowMs }
     }
 
     sealed class Read {
@@ -99,6 +132,11 @@ internal class CallKeyStore(val dir: File) {
         for (i in 0 until notes.length()) {
             account.notes.add(notes.optJSONObject(i) ?: return Read.Unreadable)
         }
+        val sent = o.optJSONArray("sentNoteIds") ?: JSONArray()
+        for (i in 0 until sent.length()) {
+            val sid = sent.optString(i, "")
+            if (sid.isNotEmpty()) account.sentNoteIds.add(sid)
+        }
         return Read.Ok(account)
     }
 
@@ -115,8 +153,10 @@ internal class CallKeyStore(val dir: File) {
             for ((addr, pin) in account.contacts) contacts.put(addr, pinJson(pin))
             val notes = JSONArray()
             for (n in account.notes) notes.put(n)
+            val sent = JSONArray()
+            for (sid in account.sentNoteIds) sent.put(sid)
             val json = JSONObject().put("v", VERSION).put("eoa", account.eoa).put("updatedAt", nowMs)
-                .put("contacts", contacts).put("pendingNotes", notes)
+                .put("contacts", contacts).put("pendingNotes", notes).put("sentNoteIds", sent)
             MnemonicSetStore.writeVerified(f, json.toString())
             true
         } catch (_: Exception) {
