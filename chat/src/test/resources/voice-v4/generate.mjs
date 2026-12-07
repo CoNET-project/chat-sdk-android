@@ -43,9 +43,11 @@ for (const [i, role] of roles.entries()) {
   channels[role] = {sid, key:bytes32(i + 1), wk:bytes32(i + 5), temp, tempPgpFpr:f.fingerprint, tempPgpArmor:f.publicKey, auth:{from:low(owner),validUntil,sig}};
   authVectors[role] = {canonical,canonicalUtf8Hex:Buffer.from(canonical).toString('hex'),canonicalSha256:sha(canonical),sig,recovered:verifyMessage(canonical,sig).toLowerCase()};
 }
-const channelLine = role => {const c=channels[role]; return `role:${role} sid:${c.sid} key:${c.key} wk:${c.wk} temp:${c.temp} tempPgpFpr:${c.tempPgpFpr} armorSha256:${sha(c.tempPgpArmor)}`};
-const offerChansText = lines(...roles.slice(0,2).map(channelLine));
-const acceptChansText = lines(...roles.slice(2).map(channelLine));
+// Test relay labels (fixture values only; no sample node names are defined)
+const relayLabel = {cv:'TESTRELAY1', cV:'TESTRELAY2', ev:'TESTRELAY3', eV:'TESTRELAY4'};
+const channelLine = (role, withRelay = false) => {const c=channels[role]; return `role:${role} sid:${c.sid} key:${c.key} wk:${c.wk} temp:${c.temp} tempPgpFpr:${c.tempPgpFpr} armorSha256:${sha(c.tempPgpArmor)}${withRelay ? ` relay:${relayLabel[role]}` : ''}`};
+const offerChansText = lines(...roles.slice(0,2).map(role => channelLine(role)));
+const acceptChansText = lines(...roles.slice(2).map(role => channelLine(role, true)));
 const offerText = lines('CoNET voice_call_offer_v4',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(caller)}`,`to:${low(callee)}`,`createdAt:${createdAt}`,`expiresAt:${expiresAt}`,`timestamp:${createdAt}`,'codec:opus',`chansDigest:${sha(offerChansText)}`);
 const offer = {type:'voice_call_offer_v1',proto:4,callId,sessionId,from:low(caller),to:low(callee),codec:'opus',createdAt,expiresAt,timestamp:createdAt,cv:channels.cv,cV:channels.cV,sig:await caller.signMessage(offerText)};
 const pay = {}, payVectors = {};
@@ -60,10 +62,21 @@ for (const role of roles) {
 }
 const payText=lines(...roles.map(role=>{const p=pay[`${role}_pay`];return `role:${role} temp:${p.temp} notAfter:${p.notAfter} maxBytes:${p.maxBytes} maxSeconds:${p.maxSeconds} sig:${p.sig}`}));
 const acceptText=lines('CoNET voice_call_accept_v4',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(callee)}`,`to:${low(caller)}`,`offerSigSha256:${sha(offer.sig)}`,`chansDigest:${sha(acceptChansText)}`,`payDigest:${sha(payText)}`,`createdAt:${createdAt+1000}`,`expiresAt:${expiresAt}`);
-const accept={type:'voice_call_accept_v1',proto:4,callId,sessionId,from:low(callee),to:low(caller),createdAt:createdAt+1000,expiresAt,ev:channels.ev,eV:channels.eV,...pay,sig:await callee.signMessage(acceptText)};
-const nativeAcceptInner = JSON.parse(fs.readFileSync(path.join(root, 'fixtures/native-accept-inner.json'), 'utf8'));
-const nativeMessage = await openpgp.readMessage({armoredMessage:nativeAcceptInner.armor});
-const nativePlaintext = (await openpgp.decrypt({message:nativeMessage,decryptionKeys:await openpgp.readPrivateKey({armoredKey:keys.get('cv').privateKey}),format:'utf8'})).data;
+const accept={type:'voice_call_accept_v1',proto:4,callId,sessionId,from:low(callee),to:low(caller),createdAt:createdAt+1000,expiresAt,ev:{...channels.ev,relay:relayLabel.ev},eV:{...channels.eV,relay:relayLabel.eV},...pay,sig:await callee.signMessage(acceptText)};
+const nativeFixturePath = path.join(root, 'fixtures/native-accept-inner.json');
+let nativeAcceptInner = JSON.parse(fs.readFileSync(nativeFixturePath, 'utf8'));
+const cvPrivateKey = await openpgp.readPrivateKey({armoredKey:keys.get('cv').privateKey});
+let nativeMessage = await openpgp.readMessage({armoredMessage:nativeAcceptInner.armor});
+let nativePlaintext = (await openpgp.decrypt({message:nativeMessage,decryptionKeys:cvPrivateKey,format:'utf8'})).data;
+if (nativePlaintext !== JSON.stringify(accept)) {
+  if (check) throw new Error('Native inner fixture is stale; run node generate.mjs');
+  // Re-encrypt only when the plaintext changed; later runs keep the file, so output stays byte-identical.
+  const armor = await openpgp.encrypt({message:await openpgp.createMessage({text:JSON.stringify(accept)}),encryptionKeys:await openpgp.readKey({armoredKey:keys.get('cv').publicKey}),format:'armored'});
+  nativeAcceptInner = {...nativeAcceptInner, armor};
+  fs.writeFileSync(nativeFixturePath, JSON.stringify(nativeAcceptInner, null, 2) + '\n');
+  nativeMessage = await openpgp.readMessage({armoredMessage:nativeAcceptInner.armor});
+  nativePlaintext = (await openpgp.decrypt({message:nativeMessage,decryptionKeys:cvPrivateKey,format:'utf8'})).data;
+}
 if (nativePlaintext !== JSON.stringify(accept)) throw new Error('Native inner fixture must decrypt to the complete signed accept');
 const recipientIds = nativeMessage.getEncryptionKeyIDs().map(id=>id.toHex());
 const matchingRoles=[];
@@ -97,20 +110,20 @@ const nextText=lines('CoNET voice_frame_v2','type:voice_end_v1',`callId:${callId
 const badHighSig=await callee.signMessage(highText),nextSig=await caller.signMessage(nextText);
 if (verifyMessage(highText,badHighSig).toLowerCase()===low(caller)||verifyMessage(nextText,nextSig).toLowerCase()!==low(caller))throw Error('at seq signatures');
 const helloRegistry=['identity.provision','signing.local','lifecycle.daemon','inbound.deferAck','inbound.generation.v1','history.v2','call.control','voice.delegated','presence.query','mailbox.command','send.mailboxWrap','history.local.v1','history.page.v1','layout.cache.v1','identity.kpresent.v1','identity.native-keys.v1','wallet.passcode.v1','receipt.delivery.v1','identity.first.status.v1','voiceCallV4','identity.route-register.native.v1','wallet.credential.v1'];
-const iosRelease=[...helloRegistry.slice(0,20),'wallet.credential.v1'], androidRelease=helloRegistry.filter(x=>!['inbound.generation.v1','wallet.passcode.v1','identity.route-register.native.v1'].includes(x));
-const makeHelloVectors=()=>({source:'Astra §3; iOS/Android call-v4-sdk BeamioConetChatProtocol source on 2026-12-02',sourceBaseline:{ios:{commit:'76e03b486aab5e7e66c4c28fa331170a24285c27',sha256:'fb8497d7b79cd7296f72b8f95eb6e404ea359ec1218a88762a7d44ea9cb470e2'},android:{commit:'0d93a726c5fc4eb3d16a6e3a97af16fac55a58d1',sha256:'ced7d01481f946e60010b5d432357ed752c314219c3282c568ab0a9d08c58ea1'}},registry:helloRegistry,platforms:{
- ios:{release:iosRelease,qa:[...iosRelease,'identity.route-register.native.v1'],releaseCount:21,qaCount:22,nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
- android:{release:androidRelease,qa:[...androidRelease],releaseCount:19,qaCount:19,nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
+const iosRelease=helloRegistry.slice(0,20), androidRelease=helloRegistry.filter(x=>!['inbound.generation.v1','wallet.passcode.v1','identity.route-register.native.v1','wallet.credential.v1'].includes(x));
+const makeHelloVectors=()=>({source:'iOS/Android call-v4-sdk BeamioConetChatProtocol source on 2026-12-02',sourceBaseline:{ios:{commit:'76e03b486aab5e7e66c4c28fa331170a24285c27',sha256:'fb8497d7b79cd7296f72b8f95eb6e404ea359ec1218a88762a7d44ea9cb470e2'},android:{commit:'0d93a726c5fc4eb3d16a6e3a97af16fac55a58d1',sha256:'ced7d01481f946e60010b5d432357ed752c314219c3282c568ab0a9d08c58ea1'}},registry:helloRegistry,platforms:{
+ ios:{release:iosRelease,qa:[...iosRelease,'identity.route-register.native.v1','wallet.credential.v1'],releaseCount:20,qaCount:22,nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
+ android:{release:androidRelease,qa:[...androidRelease,'wallet.credential.v1'],releaseCount:18,qaCount:19,nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
 },samples:{
  iosRelease:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.3',implementation:'ios',capabilities:iosRelease,nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
- iosQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.3-qa.1',implementation:'ios',capabilities:[...iosRelease,'identity.route-register.native.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
+ iosQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.3-qa.1',implementation:'ios',capabilities:[...iosRelease,'identity.route-register.native.v1','wallet.credential.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
  androidRelease:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.34',implementation:'android',capabilities:androidRelease,nativeApp:{platform:'android',version:'1.0.165',build:'184'}},
- androidQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.34',implementation:'android',capabilities:[...androidRelease],nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
+ androidQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.34',implementation:'android',capabilities:[...androidRelease,'wallet.credential.v1'],nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
 },cases:[
  {id:'ios-release',platform:'ios',capabilities:iosRelease,nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'allow only with proven V4 runtime'},
- {id:'ios-qa',platform:'ios',capabilities:[...iosRelease,'identity.route-register.native.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'allow only with proven V4 runtime'},
+ {id:'ios-qa',platform:'ios',capabilities:[...iosRelease,'identity.route-register.native.v1','wallet.credential.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'allow only with proven V4 runtime'},
  {id:'android-release',platform:'android',capabilities:androidRelease,nativeApp:{platform:'android',version:'1.0.165',build:'184'},expect:'allow only with proven V4 runtime'},
- {id:'android-qa',platform:'android',capabilities:[...androidRelease],nativeApp:{platform:'android',version:'1.0.165',build:'184'},expect:'allow only with proven V4 runtime'},
+ {id:'android-qa',platform:'android',capabilities:[...androidRelease,'wallet.credential.v1'],nativeApp:{platform:'android',version:'1.0.165',build:'184'},expect:'allow only with proven V4 runtime'},
  {id:'missing-name',capabilities:iosRelease.filter(x=>x!=='voiceCallV4'),nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'old_shell'},
  {id:'wrong-platform',capabilities:androidRelease,nativeApp:{platform:'ios',version:'1.5.8',build:'105'},hostPlatform:'android',expect:'old_shell'},
  {id:'missing-native-app',capabilities:iosRelease,expect:'old_shell'},
@@ -118,8 +131,46 @@ const makeHelloVectors=()=>({source:'Astra §3; iOS/Android call-v4-sdk BeamioCo
  {id:'bad-build',capabilities:androidRelease,nativeApp:{platform:'android',version:'1.0.165',build:'10a'},expect:'old_shell'},
  {id:'duplicate-name',capabilities:[...iosRelease,'voiceCallV4'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'reject'},
  {id:'browser',environment:'pure browser',expect:'shell gate does not apply'}]});
-if (new Set(helloRegistry).size!==helloRegistry.length || iosRelease.length!==21 || androidRelease.length!==19) throw Error('hello registry');
+if (new Set(helloRegistry).size!==helloRegistry.length || iosRelease.length!==20 || androidRelease.length!==18) throw Error('hello registry');
+// Relay announcement (CONTRACT-V4 r6, §1–§3)
+const relayRe = /^[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?$/;
+const relayCases = [['TESTRELAY1',true],['A',true],['A'.repeat(63),true],['testrelay1',false],['-TESTRELAY',false],['TESTRELAY-',false],['203.0.113.7',false],['TEST_RELAY',false],['A'.repeat(64),false],['',false]];
+for (const [value, ok] of relayCases) if (relayRe.test(value) !== ok) throw new Error(`relay regex fixture mismatch: ${value}`);
+const readyAt = createdAt + 2000;
+const readyText = (w, voiceRelay, videoRelay) => lines('CoNET voice_frame_v2','type:voice_channel_ready_v3',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(w)}`,`at:${readyAt}`,'seq:1',`voiceRelay:${voiceRelay}`,`videoRelay:${videoRelay}`);
+const readyFrame = async (w, voiceRelay, videoRelay) => {
+  const text = readyText(w, voiceRelay, videoRelay), sig = await w.signMessage(text);
+  if (verifyMessage(text, sig).toLowerCase() !== low(w)) throw new Error('Ready signature failed');
+  return {canonical:text, canonicalUtf8Hex:Buffer.from(text).toString('hex'), canonicalSha256:sha(text), sig, recovered:verifyMessage(text, sig).toLowerCase(),
+    body:{type:'voice_channel_ready_v3', callId, sessionId, from:low(w), at:readyAt, seq:1, voiceRelay, videoRelay, sig}};
+};
+const readyCaller = await readyFrame(caller, relayLabel.cv, relayLabel.cV);
+const readyCallee = await readyFrame(callee, relayLabel.ev, relayLabel.eV);
+const tamperedReadyRecovered = verifyMessage(readyText(caller, 'TESTRELAY9', relayLabel.cV), readyCaller.sig).toLowerCase();
+if (tamperedReadyRecovered === low(caller)) throw new Error('Ready relay tamper must break the signature');
+const tamperedAcceptText = acceptText.replace(`chansDigest:${sha(acceptChansText)}`, `chansDigest:${sha(acceptChansText.replace('relay:TESTRELAY3', 'relay:TESTRELAY9'))}`);
+const tamperedAcceptRecovered = verifyMessage(tamperedAcceptText, accept.sig).toLowerCase();
+if (tamperedAcceptRecovered === low(callee)) throw new Error('Accept relay tamper must break the signature');
+const relayAnnounce = {
+  source:'CONTRACT-V4 r6 §1, §2.2, §2.6, §3; relay labels are test-only fixture values',
+  testRelayLabels:relayLabel,
+  ready:{caller:readyCaller, callee:readyCallee, expectCaller:'accept when from=caller; verifier checks voiceRelay/videoRelay regex and signature', expectCallee:'accept when from=callee'},
+  relayRegex:relayCases.map(([value, ok]) => ({value, expect:ok ? 'accept' : 'reject'})),
+  negative:[
+   {id:'offer-cv-relay-rejected',mutation:'offer.cv.relay="TESTRELAY1" (and offer.cV.relay)',expect:'reject: offer channel closed set unchanged'},
+   {id:'accept-ev-missing-relay',mutation:'delete accept.ev.relay',expect:'reject before callback verified'},
+   {id:'accept-eV-missing-relay',mutation:'delete accept.eV.relay',expect:'reject before callback verified'},
+   {id:'accept-relay-tamper-signature',mutation:'accept.ev.relay TESTRELAY3 -> TESTRELAY9, digest recomputed, accept.sig kept',recoveredAfterMutation:tamperedAcceptRecovered,expect:'signature fails: recovered != callee'},
+   {id:'accept-relay-regex-lowercase',mutation:'accept.ev.relay="testrelay3"',expect:'reject: regex'},
+   {id:'ready-relay-tamper-signature',mutation:'ready.voiceRelay TESTRELAY1 -> TESTRELAY9 with sig kept',recoveredAfterMutation:tamperedReadyRecovered,expect:'signature fails: recovered != caller'},
+   {id:'ready-missing-voiceRelay',mutation:'delete ready.body.voiceRelay',expect:'reject: closed set'},
+   {id:'ready-missing-videoRelay',mutation:'delete ready.body.videoRelay',expect:'reject: closed set'},
+   {id:'ready-relay-ip-address',mutation:'ready.voiceRelay="203.0.113.7"',expect:'reject: regex; no IP or public key allowed'},
+   {id:'end-with-relay',mutation:'voice_end_v1 body with voiceRelay field',expect:'reject: end closed set has no relay fields'}
+  ]
+};
 const output={
+ 'wire/relay-announce.json':relayAnnounce,
  'lifecycle/cvc2-bytes.json':makeMediaVectors(channels,createdAt),
  'lifecycle/native-bridge-r4.json':{
   source:'CONTRACT-V4 §7.1–7.3; PWA r4 handoff 66f535b5ee10452946da099f5f0bf0ef50eac156',
@@ -173,8 +224,8 @@ const output={
    {id:'bridge-ios-partial-shell',mutation:'install BeamioShell with only V4 methods on iOS',expect:'reject bridge setup; do not reroute existing commands'}
   ]
  },
- 'crypto/at-window.json':{source:'Astra §2; r2 now-60000 <= at <= now+5000 inclusive',cases:[...signedAtCases,{id:'duplicate',at:createdAt+2000,now:createdAt+2001,canonical:frameText,sig:frameSig,deliveries:2,expect:'first accept, second discard'},{id:'invalid-high-seq',at:createdAt+2000,now:createdAt+2001,high:{seq:999999,canonical:highText,sig:badHighSig,recovered:verifyMessage(highText,badHighSig).toLowerCase()},next:{seq:2,canonical:nextText,sig:nextSig,recovered:verifyMessage(nextText,nextSig).toLowerCase()},expect:'discard high, accept valid seq 2'}]},
- 'lifecycle/route-unlock.json':{source:'Astra §1, §4, §6; r3 contract §3 and §5',unlockPhase:['load','input'],cases:[
+ 'crypto/at-window.json':{source:'r2 now-60000 <= at <= now+5000 inclusive',cases:[...signedAtCases,{id:'duplicate',at:createdAt+2000,now:createdAt+2001,canonical:frameText,sig:frameSig,deliveries:2,expect:'first accept, second discard'},{id:'invalid-high-seq',at:createdAt+2000,now:createdAt+2001,high:{seq:999999,canonical:highText,sig:badHighSig,recovered:verifyMessage(highText,badHighSig).toLowerCase()},next:{seq:2,canonical:nextText,sig:nextSig,recovered:verifyMessage(nextText,nextSig).toLowerCase()},expect:'discard high, accept valid seq 2'}]},
+ 'lifecycle/route-unlock.json':{source:'r3 contract §3 and §5',unlockPhase:['load','input'],cases:[
   {id:'first-ready-caller',listen:['cv','cV'],sendTo:['ev','eV'],waitForPeerReadyBeforeSend:false,probe:'eligible relays until explicit ok:true',expect:'callee SSE receives ready on ev/eV'},
   {id:'first-ready-callee',listen:['ev','eV'],sendTo:['cv','cV'],waitForPeerReadyBeforeSend:false,probe:'eligible relays until explicit ok:true',expect:'caller SSE receives ready on cv/cV'},
   {id:'migration',sameSid:true,steps:['old route fails','receiver relistens same sid on new relay','sender refreshes candidates and probes with new nonce','explicit ok:true replaces route'],expect:'no mailbox fallback'},
