@@ -22,6 +22,7 @@ internal class CallKeyJudgeFlow(
     private val boundMs: Long = BOUND_MS,
     private val worker: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("callkey-judge")),
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(daemonThreads("callkey-bound")),
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     companion object {
         /** The bound of one judgement: the iOS chain-read timeout (8 seconds). */
@@ -29,6 +30,9 @@ internal class CallKeyJudgeFlow(
 
         /** The lifetime of a verdict when the offer's expiry is not known here: the replay window (20 minutes). */
         const val UNKNOWN_EXPIRY_TTL_MS = 1_200_000L
+
+        /** The ring window of an incoming call (60 seconds, the shell's ring timeout): a verdict held for longer is not given to an observer. */
+        const val RING_WINDOW_MS = 60_000L
 
         private const val MAX_SETTLED = 1000
         private const val MAX_HELD = 50
@@ -76,15 +80,16 @@ internal class CallKeyJudgeFlow(
     /** Per account, the number of clears so far. A judgement records its verdict only while the account was not cleared since it started. */
     private val generation = HashMap<String, Long>()
 
-    private class Held(val eoa: String, val callId: String, val sessionId: String, val from: String, val wire: String)
+    private class Held(val eoa: String, val callId: String, val sessionId: String, val from: String, val wire: String, val at: Long)
     private val held = LinkedHashMap<String, Held>()
     private var droppedHeld = 0
     private var observerRef: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)? = null
 
     /**
      * Called once per requested key with the first verdict, on the judge's thread: `(callId, sessionId, from, verdict wire value)`. A verdict that
-     * comes while no observer is registered is held (once per call id, at most [MAX_HELD]; the oldest is dropped and counted). Registering an
-     * observer gives it the held verdicts in order, once, on the registering thread.
+     * comes while no observer is registered is held: one per call id (the newest), at most [MAX_HELD] (the oldest is dropped and counted).
+     * Registering an observer gives it the held verdicts that arrived within [RING_WINDOW_MS], in order, once, on the registering thread; the
+     * others are dropped.
      */
     var observer: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)?
         get() = synchronized(lock) { observerRef }
@@ -94,7 +99,8 @@ internal class CallKeyJudgeFlow(
                 if (value != null) {
                     val queued = held.values.toList()
                     held.clear()
-                    for (h in queued) value(h.callId, h.sessionId, h.from, h.wire)
+                    val now = clock()
+                    for (h in queued) if (now - h.at <= RING_WINDOW_MS) value(h.callId, h.sessionId, h.from, h.wire)
                 }
             }
         }
@@ -112,8 +118,8 @@ internal class CallKeyJudgeFlow(
             o(callId, sessionId, from, wire)
             return
         }
-        if (held.containsKey(callId)) return
-        held[callId] = Held(eoa, callId, sessionId, from, wire)
+        held.remove(callId)
+        held[callId] = Held(eoa, callId, sessionId, from, wire, clock())
         while (held.size > MAX_HELD) {
             held.remove(held.keys.first())
             droppedHeld++

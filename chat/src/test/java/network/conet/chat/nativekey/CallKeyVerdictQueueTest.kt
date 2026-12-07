@@ -12,11 +12,13 @@ class CallKeyVerdictQueueTest {
     private val from = "0x" + "ab".repeat(20)
     private val later = 1_000_000_000_000L
     private val seen = CopyOnWriteArrayList<String>()
+    private var nowMs = 1_000_000L
     private lateinit var flow: CallKeyJudgeFlow
 
     @Before fun setUp() {
         VoiceV4CallStage.clear()
-        flow = CallKeyJudgeFlow(boundMs = 200L)
+        nowMs = 1_000_000L
+        flow = CallKeyJudgeFlow(boundMs = 200L, clock = { nowMs })
     }
 
     private fun id(n: Int): String = "%032x".format(n)
@@ -48,12 +50,31 @@ class CallKeyVerdictQueueTest {
         assertEquals(0, flow.undeliveredCount)
     }
 
-    @Test fun aCallIdIsHeldOnce() {
+    @Test fun onlyTheNewestVerdictPerCallIdIsDelivered() {
         settle(id(4), id(104), CallerKeyJudge.Verdict.PASS_FIRST_CONTACT)
         settle(id(4), id(204), CallerKeyJudge.Verdict.DENY_MISMATCH)
         assertEquals(1, flow.undeliveredCount)
         register()
+        assertEquals(listOf("${id(4)}|${id(204)}|$from|deny_mismatch"), seen.toList())
+    }
+
+    @Test fun aSecondRegistrationDoesNotRedeliver() {
+        settle(id(10), id(110), CallerKeyJudge.Verdict.DENY_MISMATCH)
+        register()
         assertEquals(1, seen.size)
+        register()
+        assertEquals(1, seen.size)
+        assertEquals(0, flow.undeliveredCount)
+    }
+
+    @Test fun aVerdictPastTheRingWindowIsNotDelivered() {
+        settle(id(8), id(108), CallerKeyJudge.Verdict.DENY_MISMATCH)
+        nowMs += CallKeyJudgeFlow.RING_WINDOW_MS
+        settle(id(9), id(109), CallerKeyJudge.Verdict.PASS_SAME)
+        nowMs += 1
+        register()
+        assertEquals(listOf("${id(9)}|${id(109)}|$from|pass_same"), seen.toList())
+        assertEquals(0, flow.undeliveredCount)
     }
 
     @Test fun aClearedAccountsHeldVerdictsAreNotDelivered() {
