@@ -72,6 +72,21 @@ class VoiceV4R4Test {
         assertTrue(VoiceV4NativePayload.matchesIncoming(incoming, offer, offer.getString("to"), now))
     }
 
+    @Test fun generationGateBindsNativeIdentityCheck() {
+        val payload = JSONObject(vector.getJSONObject("unlock").getJSONObject("payload").toString())
+        val gate = VoiceV4GenerationGate(payload.getString("eoa"), payload.getString("callId"), payload.getString("sessionId"))
+        assertTrue(gate.bindRequest(21, "nativeIdentityCheck"))
+        assertTrue(gate.acceptAck(JSONObject().put("type", "ack").put("reqId", 21).put("generation", gate.generation).put("ok", true), "nativeIdentityCheck"))
+    }
+
+    @Test fun generationGateRefusesCommandsOutsideAllowSet() {
+        val payload = JSONObject(vector.getJSONObject("unlock").getJSONObject("payload").toString())
+        val gate = VoiceV4GenerationGate(payload.getString("eoa"), payload.getString("callId"), payload.getString("sessionId"))
+        assertFalse(gate.bindRequest(31, "passcodeUnlock"))
+        assertFalse(gate.bindRequest(32, "someUnknownCommand"))
+        assertFalse(gate.bindRequest(33, ""))
+    }
+
     @Test fun generationGateRejectsReusedRequestAndOldTerminal() {
         val payload = JSONObject(vector.getJSONObject("unlock").getJSONObject("payload").toString())
         val gate = VoiceV4GenerationGate(payload.getString("eoa"), payload.getString("callId"), payload.getString("sessionId"))
