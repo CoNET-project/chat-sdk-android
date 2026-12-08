@@ -151,13 +151,6 @@ object BeamioChatPgpStore {
         return owner.isNotEmpty() && owner.trim().lowercase() == current
     }
 
-    /** The owner (EOA) of the legacy record L when it holds a private armor, read only; empty or absent owner is null. Owner read only: no key is returned. */
-    internal fun legacyCopyOwner(context: Context): String? {
-        val p = prefs(context)
-        if (p.getString(KEY_PRIVATE, "").orEmpty().isEmpty()) return null
-        return p.getString(KEY_EOA, "").orEmpty().trim().lowercase().ifEmpty { null }
-    }
-
     /**
      * Stored public material. Throws [IOException] when the stored entry domains cannot be read: that state is unknown,
      * not empty, so no caller may write it back as an empty list.

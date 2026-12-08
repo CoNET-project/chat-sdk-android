@@ -2029,11 +2029,14 @@ object BeamioConetChatModule {
         )
     }
 
-    /** The account whose migration records logout must check: the wallet's, else the legacy copy's. Null when neither. */
+    /**
+     * The account whose migration records logout must check: the wallet's account only. Null when the wallet is not Ready: there is no account
+     * then, and the legacy PGP record is neither read for its owner nor used as a fallback.
+     */
     private fun recoveryAccountOf(ctx: Context): String? {
         // 25.52Y.75: the snapshot. An unknown snapshot is not an account and not "no account" either: the caller must check that it is known.
         (NativeWallet.vault(ctx).snapshotState() as? NativeWalletVault.State.Ready)?.let { return it.eoa }
-        return BeamioChatPgpStore.legacyCopyOwner(ctx)?.takeIf { PgpMigrationPolicy.EOA_RE.matches(it) }
+        return null
     }
 
     /**
