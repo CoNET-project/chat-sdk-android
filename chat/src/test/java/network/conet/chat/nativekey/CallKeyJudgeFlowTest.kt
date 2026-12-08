@@ -56,10 +56,10 @@ class CallKeyJudgeFlowTest {
     }
 
     @Test fun denyEndsTheCallAndPassDoesNot() {
-        VoiceV4CallStage.retain(callId, sessionId, later)
+        VoiceV4CallStage.retain(callId, sessionId, later, "0x2222222222222222222222222222222222222222")
         val c2 = "c3".repeat(16)
         val s2 = "d4".repeat(16)
-        VoiceV4CallStage.retain(c2, s2, later)
+        VoiceV4CallStage.retain(c2, s2, later, "0x2222222222222222222222222222222222222222")
         assertEquals(CallerKeyJudge.Verdict.PASS_SAME, next(ask({ CallerKeyJudge.Verdict.PASS_SAME })))
         assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, next(ask({ CallerKeyJudge.Verdict.DENY_MISMATCH }, c = c2, s = s2)))
         assertTrue(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
@@ -106,7 +106,7 @@ class CallKeyJudgeFlowTest {
      * is still told once, and a deny still ends the call. Nothing on this path is handed to the page.
      */
     @Test fun aRequestWithNoConsumerStillRecordsTheDenyAndEndsTheCall() {
-        VoiceV4CallStage.retain(callId, sessionId, later)
+        VoiceV4CallStage.retain(callId, sessionId, later, "0x2222222222222222222222222222222222222222")
         val firsts = CopyOnWriteArrayList<CallerKeyJudge.Verdict>()
         flow.request(local, callId, sessionId, from, later, now, { CallerKeyJudge.Verdict.DENY_MISMATCH }, onFirst = { firsts.add(it) }) { }
         val deadline = System.currentTimeMillis() + 3_000L
@@ -122,7 +122,7 @@ class CallKeyJudgeFlowTest {
      * call ends, so no later accept can pass it.
      */
     @Test fun aLockScreenRingThenDenyClosesTheSystemCall() {
-        VoiceV4CallStage.retain(callId, sessionId, later)
+        VoiceV4CallStage.retain(callId, sessionId, later, "0x2222222222222222222222222222222222222222")
         assertTrue(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
         flow.request(local, callId, sessionId, from, later, now, { CallerKeyJudge.Verdict.DENY_MISMATCH }) { }
         val deadline = System.currentTimeMillis() + 3_000L

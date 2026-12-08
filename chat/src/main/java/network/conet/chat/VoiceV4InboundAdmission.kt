@@ -52,7 +52,7 @@ object VoiceV4InboundAdmission {
                 is Number -> v.toLong()
                 else -> null
             }
-            if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt)
+            if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt, localEoa)
         }
         return err
     }
@@ -73,7 +73,7 @@ object VoiceV4InboundAdmission {
         if (!sameFrom(signal.opt("from"), outerFrom)) return "inner_from_mismatch"
         val callId = signal.opt("callId") as? String ?: return "shape"
         val sessionId = signal.opt("sessionId") as? String ?: return "shape"
-        if (!VoiceV4CallStage.hasRetained(callId, sessionId, nowMs)) return "session"
+        if (!VoiceV4CallStage.hasRetainedFor(localEoa, callId, sessionId, nowMs)) return "session"
         if (!VoiceV4CallStage.isPreconnect(callId, sessionId)) return "not_preconnect"
         if (!VoiceV4PreconnectGuard.valid(signal, outerFrom, localEoa, nowMs)) {
             if (signal.opt("to") != localEoa) return "recipient"

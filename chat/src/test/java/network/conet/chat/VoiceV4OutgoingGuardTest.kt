@@ -30,7 +30,7 @@ class VoiceV4OutgoingGuardTest {
             .put("createdAt", now - 1).put("expiresAt", now + 1000).put("timestamp", now)
         VoiceV4CallStage.clear()
         assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
-        VoiceV4CallStage.retain(callId, sessionId, now + 1000)
+        VoiceV4CallStage.retain(callId, sessionId, now + 1000, "0x2222222222222222222222222222222222222222")
         assertNull(VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
         VoiceV4CallStage.markActive(callId, sessionId)
         assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
