@@ -2875,7 +2875,8 @@ object BeamioConetChatModule {
     /**
      * The run of one accountCleanupOld, built per call: the old-account set is enumerated from this device for the new account of this call (decision
      * every identifiable account but the new one). The read-back verdict is the native re-read against the payload accountKey (v191); the page's
-     * automatic confirmation (v193) records the marker only on a passing read-back, then the run deletes exact-owner items of the old accounts.
+     * automatic confirmation (v193) records the marker only on a passing read-back. Then the run only isolates the old accounts' items: nothing is
+     * deleted (add4b, J587 "只隔离、不删"); the adapters are wrapped by isolatedFromDeletion.
      */
     private fun activePointerOf(ctx: Context): String? = (NativeWallet.vault(ctx).snapshotState() as? NativeWalletVault.State.Ready)?.eoa
 
@@ -2922,7 +2923,7 @@ object BeamioConetChatModule {
                 // SNAP-06 production read of each old account's local history (three-valued; unknown is kept and retried).
                 hasUnsent = { network.conet.chat.nativekey.AccountCleanupWiring.historyUnsentRead(it) },
                 mnemPhrase = { bytes -> NativeWallet.vault(ctx).phraseItemOf(bytes) },
-            ),
+            ).map { AccountCleanupWiring.isolatedFromDeletion(it) },
         )
         // SNAP-01: the verdict and the auto-confirmation use the one snapshot taken at the start of this run.
         val verdict = network.conet.chat.nativekey.AccountCleanupWiring.readBackVerdict(accountKey, snap)
