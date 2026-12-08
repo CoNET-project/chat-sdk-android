@@ -30,6 +30,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Test fixtures (src/testFixtures): the approved-peer fixture for consumer tests. A test artifact only; it is not part of the release variant.
+    testFixtures {
+        enable = true
+    }
+
     // ChatDaemon protocol v1 shared vectors (copy of the spec's file, see
     // scripts/sync-protocol-vectors.sh): JVM tests read them as a resource,
     // instrumented tests as an asset.
