@@ -123,8 +123,8 @@ class BusyFirstTest {
         val firstS = hex(0x1202)
         val secondC = hex(0x1203)
         val secondS = hex(0x1204)
-        VoiceV4CallStage.retain(firstC, firstS, far)
-        VoiceV4CallStage.retain(secondC, secondS, far)
+        VoiceV4CallStage.retain(firstC, firstS, far, local)
+        VoiceV4CallStage.retain(secondC, secondS, far, local)
         val first = NativeBusyGate.routeOffer(local, firstC, firstS, silent = { }, judge = { judged++; shell.ring(firstC, firstS) })
         assertFalse("the first call is not silenced", first)
         // The same caller calls again with a new callId while the first call still rings.
