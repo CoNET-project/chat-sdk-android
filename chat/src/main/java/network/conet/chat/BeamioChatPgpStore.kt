@@ -304,6 +304,19 @@ object BeamioChatPgpStore {
     }
 
     /**
+     * add6 (J753 ②): the route armor of account [eoa] from its own group, after the same one-time legacy copy as [loadForAccount]. Empty for a
+     * value that is not an account. Throws [IOException] like [loadForAccount].
+     */
+    @Throws(IOException::class)
+    fun loadRouteForAccount(context: Context, eoa: String): String {
+        val account = eoa.trim().lowercase()
+        if (!ACCOUNT_RE.matches(account)) return ""
+        val group = groupPrefs(context, account)
+        copyLegacyIntoGroup(prefs(context), group, account)
+        return group.getString(KEY_ROUTE, "").orEmpty()
+    }
+
+    /**
      * Writes the body's public fields over the stored ones. The public key and route go only to the group of the body's account
      * ([groupOf]); the legacy record keeps its other fields and never receives them. When the stored entry domains cannot be read the whole
      * upsert is refused and nothing is written, so an unknown stored list is never replaced by an empty one. A body without an account

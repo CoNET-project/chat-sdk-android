@@ -8,6 +8,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import network.conet.chat.nativekey.NativeWallet
+import network.conet.chat.nativekey.NativeWalletVault
 
 /**
  * CoNET DePIN node table, kept by the SDK from the chain (same rules as the
@@ -314,7 +316,9 @@ object BeamioGuardianNodeWatch {
     }
 
     private fun matchMailbox(ctx: Context, rows: List<Row>): String? {
-        val route = normalizeArmor(BeamioChatPgpStore.loadRoutePublicArmor(ctx))
+        // add6 (J753 ②): the route of the current account's group; with no current account there is no route, so no match.
+        val account = (NativeWallet.vault(ctx).snapshotState() as? NativeWalletVault.State.Ready)?.eoa?.lowercase() ?: return null
+        val route = normalizeArmor(try { BeamioChatPgpStore.loadRouteForAccount(ctx, account) } catch (_: Exception) { "" })
         if (!route.contains("BEGIN PGP PUBLIC KEY")) return null
         return rows.firstOrNull { normalizeArmor(it.armor) == route }?.node?.ip
     }

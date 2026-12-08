@@ -1139,14 +1139,18 @@ object BeamioConetChatModule {
         }
     }
 
-    /** True when the stored PGP material cannot be read: the init answer then reports PGP as unknown (never absent). Read only. */
-    private fun pgpStoreUnreadable(ctx: Context): Boolean =
-        try {
-            BeamioChatPgpStore.load(ctx)
-            false
+    /**
+     * True when the stored PGP material cannot be read: the init answer then reports PGP as unknown (never absent). Read only. add6 (J753 ②):
+     * the current account's group is read; with no current account the answer is unknown (true).
+     */
+    private fun pgpStoreUnreadable(ctx: Context): Boolean {
+        val account = activePointerOf(ctx)?.lowercase() ?: return true
+        return try {
+            BeamioChatPgpStore.loadForAccount(ctx, account) == null
         } catch (_: Exception) {
             true
         }
+    }
 
     private fun finishInit(ctx: Context, reqId: Any, s: Session, attach: Boolean) {
         val verifiedGeneration = network.conet.chat.nativekey.AccountPointerEvents.establishVerifiedOwner(
@@ -1292,7 +1296,9 @@ object BeamioConetChatModule {
         val vault = NativeWallet.vault(ctx)
         // An unreadable store is unknown: the listen does not start (false), never taken for an absent account (25.52Y.84).
         // Unknown (unreadable) stored identity is treated as not there: the listen does not start and nothing is written.
-        val pgp = try { BeamioChatPgpStore.load(ctx) } catch (_: IOException) { null }
+        // add6 (J753 ②): the store is read at the current account's group; with no current account the listen does not start (not_ready).
+        val listenAccount = activePointerOf(ctx)?.lowercase() ?: return false
+        val pgp = try { BeamioChatPgpStore.loadForAccount(ctx, listenAccount) } catch (_: IOException) { null }
         val vaultState: NativeWalletVault.State? = try { vault.state() } catch (_: Exception) { null }
         val pgpReady = try {
             NativeWallet.pgp(ctx).state() is NativePgpVault.State.Ready
@@ -1427,7 +1433,8 @@ object BeamioConetChatModule {
      * route falls back to the one this process recorded for the account after a verified registration; the roster is the stored one.
      */
     private fun readPendingMaterials(ctx: Context, eoa: String): PendingMaterials {
-        val pgp = try { BeamioChatPgpStore.load(ctx) } catch (_: IOException) { null }
+        // add6 (J753 ②): the store is the group of [eoa], the account these materials belong to (not the single legacy slot).
+        val pgp = try { BeamioChatPgpStore.loadForAccount(ctx, eoa) } catch (_: IOException) { null }
         val pgpVaultReady = try {
             NativeWallet.pgp(ctx).state() is NativePgpVault.State.Ready
         } catch (_: Exception) {
@@ -3255,7 +3262,8 @@ object BeamioConetChatModule {
                     null
                 }
                 fromRoster ?: try {
-                    BeamioChatPgpStore.loadRoutePublicArmor(app).takeIf { it.isNotEmpty() }
+                    // add6 (J753 ②): the route of the session's own account group; no session account is no route (null).
+                    eoa?.let { BeamioChatPgpStore.loadRouteForAccount(app, it).takeIf { route -> route.isNotEmpty() } }
                 } catch (_: Exception) {
                     null
                 }
