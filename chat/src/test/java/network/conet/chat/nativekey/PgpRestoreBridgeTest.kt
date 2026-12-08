@@ -31,11 +31,7 @@ class PgpRestoreBridgeTest {
          * 向量由 D284 统一重做并同钉后移出本清单。断言规则（bridge 向量 C-01..C-09）：本文件逐例比对后，失败集必须恰好等于本清单；清单外的失败即红，清单内意外通过也红。
          */
         val KNOWN_STALE: Map<String, String> = mapOf(
-            "C-01" to "backup_missing 向量现钉 state=failed、failureClass、offerEntry=true、uiKey restore_failed；目标形态 undetermined/not_ready/offerEntry=false/无 uiKey 无 failureClass（J789、J801 A3、J751 补充二③，向量待 D284 重做）",
             "C-02" to "first_identity 向量现钉值；目标形态 undetermined/not_ready/offerEntry=false/uiKey=null（J776、J769 F1，向量待 D284 重做）",
-            "C-07" to "fingerprint_mismatch 向量现钉 state=failed、failureClass、uiKey restore_failed；目标形态 undetermined/not_ready/无 uiKey 无 failureClass（J769 F4、J789、J801 A3，向量待 D284 重做）",
-            "C-08" to "registration_missing 向量现钉 pgp_registration_missing／failed；目标形态 not_ready／undetermined（J776、J769 F1，向量待 D284 重做）",
-            "C-09" to "备份解不开向量现钉 state=failed、pgp_backup_undecryptable、uiKey restore_failed；目标形态 undetermined/not_ready/无 uiKey（J789、J751 补充二③、J801 A3，向量待 D284 重做）",
         )
     }
 
@@ -140,10 +136,10 @@ class PgpRestoreBridgeTest {
             val machine = machineFor(chainFor(id), files)
             val got = PgpRestoreBridge.evaluate(machine)
             val want = c.getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
-            // J789 / J801 A3: C-01 (backup missing) is a failed recovery, so it is the neutral no-data form (KNOWN_STALE C-01).
+            // J789 / J801 A3: C-01 (backup missing) is a failed recovery, so it is the neutral no-data form.
             val neutral = id == "C-01"
             assertEquals(id, if (neutral) "undetermined" else want.getString("state"), got.getString("state"))
-            // J751 A-2 (J769 F4): the evaluate result never carries a failureClass (the vector's own failureClass is the old form, see KNOWN_STALE C-01).
+            // J751 A-2 (J769 F4): the evaluate result never carries a failureClass.
             assertFalse("$id: evaluate carries no failureClass", got.has("failureClass"))
             assertEquals(id, if (neutral) "not_ready" else want.optString("code", "").ifEmpty { null }, got.optString("code", "").ifEmpty { null })
             assertEquals(id, if (neutral) false else want.getBoolean("offerEntry"), got.getBoolean("offerEntry"))
@@ -254,7 +250,7 @@ class PgpRestoreBridgeTest {
 
     @Test
     fun aFailedRestoreIsTheNeutralNoDataFormWithNoEntryNoUiKeyAndNoFailureClass() {
-        // J769 F4: a restore result never carries a failureClass (vector C-07 is known stale, see KNOWN_STALE).
+        // J769 F4: a restore result never carries a failureClass.
         val files = NativeTestFiles()
         val machine = machineFor(chainFor("C-07"), files)
         val event = PgpRestoreBridge.restore(machine)

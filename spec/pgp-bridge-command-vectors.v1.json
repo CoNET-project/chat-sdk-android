@@ -539,11 +539,10 @@
           "reqId": "c3-c-01",
           "ok": true,
           "result": {
-            "state": "failed",
-            "failureClass": "backup_missing",
-            "code": "pgp_backup_missing",
-            "offerEntry": true,
-            "uiKey": "chat.restore_failed.body",
+            "state": "undetermined",
+            "code": "not_ready",
+            "offerEntry": false,
+            "uiKey": null,
             "legacy": "ABSENT",
             "chain": "registered"
           }
@@ -743,10 +742,8 @@
           {
             "type": "pgpRestoreResult",
             "reqId": "c3-c-07",
-            "code": "pgp_fingerprint_mismatch",
-            "state": "failed",
-            "failureClass": "fingerprint_mismatch",
-            "uiKey": "chat.restore_failed.body"
+            "code": "not_ready",
+            "state": "undetermined"
           }
         ]
       }
@@ -782,10 +779,8 @@
           {
             "type": "pgpRestoreResult",
             "reqId": "c3-c-08",
-            "code": "pgp_registration_missing",
-            "state": "failed",
-            "failureClass": "registration_missing",
-            "uiKey": "chat.restore_failed.body"
+            "code": "not_ready",
+            "state": "undetermined"
           }
         ]
       }
@@ -820,9 +815,8 @@
           {
             "type": "pgpRestoreResult",
             "reqId": "c3-c-09",
-            "code": "pgp_backup_undecryptable",
-            "state": "failed",
-            "uiKey": "chat.restore_failed.body"
+            "code": "not_ready",
+            "state": "undetermined"
           }
         ]
       }
