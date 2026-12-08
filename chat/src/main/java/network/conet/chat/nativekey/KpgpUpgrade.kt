@@ -49,7 +49,7 @@ internal object KpgpUpgrade {
             val chain = readSingleTimed(eoa)
             val key = if (storeAccount == null) vault.unlock() else StoreAwareAccount.keyOf(app, storeAccount)
             val forms = try { key?.let { NativePgpBackup.passwordForms(it) } } finally { key?.fill(0) }
-            val legacy = BeamioChatPgpStore.legacyCopy(app)
+            val legacy = BeamioChatPgpStore.legacyCopy(app, eoa)
             AutoRecovery.recover(eoa, dev.active, store, chain, legacy, { forms }, nowSec,
                 pendingArmor = {
                     when (dev.pending.state()) {
@@ -87,7 +87,7 @@ internal object KpgpUpgrade {
             }
             pick
         }
-        val legacySnapshot by lazy { BeamioChatPgpStore.legacyCopy(app) }
+        val legacySnapshot by lazy { BeamioChatPgpStore.legacyCopy(app, eoa) }
         val coordinator = FirstIdentityCoordinator(
             eoa = eoa,
             dev = dev,
@@ -381,7 +381,7 @@ internal object KpgpUpgrade {
         }
         var legacyReadable = true
         val legacy = try {
-            BeamioChatPgpStore.legacyCopy(app)
+            BeamioChatPgpStore.legacyCopy(app, eoa)
         } catch (_: Exception) {
             legacyReadable = false
             null

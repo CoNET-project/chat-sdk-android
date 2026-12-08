@@ -180,16 +180,19 @@ class ClearIdentityTest {
     }
 
     @Test
-    fun aRestartRedoRunsOnlyWhenTheMarkerIsSetAndNoWalletIsHeld() {
-        val files = NativeTestFiles()
-        files.map[ClearFlagFiles.CLEAR_PENDING] = ownedMarker()
-        val held = Steps(files).apply { holds = true }
-        assertEquals("the block stays while W is held", IdentityClearCode.CLEAR_INCOMPLETE, held.build().redoIfInterrupted())
-        assertTrue("nothing is erased while a wallet is held", held.log == listOf("holds"))
+    fun aRestartRedoRunsWhetherOrNotAWalletIsHeld() {
+        // add7 (J762, J763): the wallet is kept by the clear, so a held wallet does not block the restart redo; the marker is settled.
+        val held = NativeTestFiles()
+        held.map[ClearFlagFiles.CLEAR_PENDING] = ownedMarker()
+        val heldSteps = Steps(held).apply { holds = true }
+        assertEquals("a held wallet does not block the redo (add7)", IdentityClearCode.OK, heldSteps.build().redoIfInterrupted())
+        assertFalse(held.map.containsKey(ClearFlagFiles.CLEAR_PENDING))
 
-        val none = Steps(files).apply { holds = false }
-        assertEquals(IdentityClearCode.OK, none.build().redoIfInterrupted())
-        assertFalse(files.map.containsKey(ClearFlagFiles.CLEAR_PENDING))
+        val none = NativeTestFiles()
+        none.map[ClearFlagFiles.CLEAR_PENDING] = ownedMarker()
+        val noneSteps = Steps(none).apply { holds = false }
+        assertEquals(IdentityClearCode.OK, noneSteps.build().redoIfInterrupted())
+        assertFalse(none.map.containsKey(ClearFlagFiles.CLEAR_PENDING))
     }
 
     @Test

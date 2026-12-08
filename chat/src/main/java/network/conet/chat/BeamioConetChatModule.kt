@@ -83,9 +83,9 @@ import network.conet.chat.nativekey.migrationAccountOfName
 import network.conet.chat.nativekey.OrphanSweepRule
 import network.conet.chat.nativekey.SignRequestRule
 import network.conet.chat.nativekey.orphanSweepMayRun
-import network.conet.chat.nativekey.eraseBackupFlagsOfUnknownAccount
 import java.io.File
 import network.conet.chat.nativekey.NativeWalletVault
+import network.conet.chat.nativekey.pageOwnedBy
 import network.conet.chat.nativekey.ChatRouteRegister
 import network.conet.chat.nativekey.AccountCreateGuard
 import network.conet.chat.nativekey.NoKeyGate
@@ -1807,7 +1807,6 @@ object BeamioConetChatModule {
     private fun identityClear(ctx: Context, eoa: String?): IdentityClear {
         val page = pageRecordFiles(ctx)
         val flags = ClearFlagFiles(page)
-        val vault = NativeWallet.vault(ctx)
         val vaultFiles = NativeWallet.migrationFiles(ctx)
         fun holds(): Boolean? = holdsWallet(ctx, vaultFiles, page)
         // (1a): N and M, the migration's own check, with no removal (PY.8 第 1 项).
@@ -1842,29 +1841,20 @@ object BeamioConetChatModule {
                 if (!migrationRecordsOk) {
                     false
                 } else {
-                    // The snapshot is dropped in a finally block: an exception in forget() must not leave a stale Ready (25.52Y.75 review).
-                    val vaultOk = try {
-                        vault.forget()
-                    } finally {
-                        vault.invalidateSnapshot()
-                    }
-                    val pagesOk = page.names().filter { !isFlagFile(it) }.map { eraseChecked(page, it) }.all { it }
+                    // add7 (J763): the vault (native_wallet_v1, MNEM) is kept by the identity clear; it is never forgotten here.
+                    val vaultOk = true
+                    // add7: this account's own page files only. A name that cannot be attributed to the account is kept.
+                    val pagesOk = page.names().filter { !isFlagFile(it) && pageOwnedBy(it, eoa) }.map { eraseChecked(page, it) }.all { it }
                     // 2026-11-22: the shipped wallet key (BeamioChatWalletKeyStore) is never removed by the identity clear; it is kept as it is.
                     val keystoreOk = true
                     // B4: the published PGP store (BeamioChatPgpStore, every key including the private armor) is never removed here.
                     val pgpOk = true
                     // B5: the migration wallet is kept; this clear removes none of it.
                     val migrationWalletOk = true
-                    // PY.10/PY.11 and r3qv: the recovery-backup flag goes with W only. A failure of the PGP page copy or the PGP envelopes does
-                    // not decide the flag (r3qx); it still makes step (3) incomplete, and the redo completes those deletions.
-                    // r3rd (b): the PGP page copy (pgpOk) is not part of W; it is still removed in (3), after (1a) and (1c).
+                    // add7: the recovery-backup flags go with W (PY.10/PY.11), and W is kept by this clear, so no flag is erased here. A failure of the
+                    // page files or the PGP envelopes still makes step (3) incomplete; the redo completes those deletions.
                     val wOk = vaultOk && pagesOk && keystoreOk && migrationWalletOk
-                    // With no account known, the flags of every account are removed (the W is gone, so none is stale).
-                    // G0 plan B: an automatic finish for the recorded account X clears X's flag only, not every account's.
-                    val flagOwner = eoa ?: (flags.clearPendingOwner() as? PendingOwner.Owned)?.eoa
-                    val flagOk = wOk && (flagOwner?.let { flags.clearRecoveryBackupConfirmed(it) }
-                        ?: eraseBackupFlagsOfUnknownAccount(page.names()) { eraseChecked(page, it) })
-                    wOk && flagOk && pgpOk && nativePgpOk
+                    wOk && pgpOk && nativePgpOk
                 }
             },
             // B6: the inbox (conet_chat_inbox_v1.json, a published file) is not removed by the identity clear.
@@ -1927,7 +1917,10 @@ object BeamioConetChatModule {
             scheduleSnapshotRefresh(ctx)
             return
         }
-        runCatching { identityClear(ctx, recoveryAccountOf(ctx)).redoIfInterrupted() }
+        // add7: the redo finishes the account that clear_pending names (its own group only), not the vault's current account; a no-account marker
+        // names none, so no page is attributed and none is erased.
+        val markerAccount = (ClearFlagFiles(pageRecordFiles(ctx)).clearPendingOwner() as? PendingOwner.Owned)?.eoa
+        runCatching { identityClear(ctx, markerAccount).redoIfInterrupted() }
             .onSuccess { code ->
                 code?.let { Log.i(TAG, "identity clear redo result=$it") }
                 clearRedoBlocked = code == IdentityClearCode.CLEAR_INCOMPLETE
@@ -2030,7 +2023,7 @@ object BeamioConetChatModule {
     private fun recoveryAccountOf(ctx: Context): String? {
         // 25.52Y.75: the snapshot. An unknown snapshot is not an account and not "no account" either: the caller must check that it is known.
         (NativeWallet.vault(ctx).snapshotState() as? NativeWalletVault.State.Ready)?.let { return it.eoa }
-        return BeamioChatPgpStore.legacyCopy(ctx)?.eoa?.takeIf { PgpMigrationPolicy.EOA_RE.matches(it) }
+        return BeamioChatPgpStore.legacyCopyOwner(ctx)?.takeIf { PgpMigrationPolicy.EOA_RE.matches(it) }
     }
 
     /**
@@ -2863,7 +2856,7 @@ object BeamioConetChatModule {
      * No key, phrase or confirmation passes through the payload: the confirmation is the native screen's record (CleanupConfirmation).
      */
     private fun accountCleanupOldCommand(body: JSONObject) {
-        // Enabled (v196/v3): gate, then ReadBackCheck, then the exact-owner deletion under CleanupJournal.
+        // Gate, then ReadBackCheck, then the isolation run only: an old account's items are never listed or removed (isolatedFromDeletion, add4b, J587).
         val ctx = appContext
         io.execute {
             // The dispatch (AccountCleanupDispatch) runs the same AccountCleanupRun the bridge builds; the module only supplies the context.

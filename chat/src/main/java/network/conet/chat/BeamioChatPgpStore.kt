@@ -126,16 +126,38 @@ object BeamioChatPgpStore {
     /** The legacy account record as stored: the account, the private armor and the public armor. Read only, no write path. */
     data class LegacyCopy(val eoa: String, val privateArmor: String, val publicArmor: String)
 
-    /** The legacy record L (r3as §25.52.3), or `null` when no private armor is stored. Never writes and never clears. */
-    fun legacyCopy(context: Context): LegacyCopy? {
+    /**
+     * The legacy record L (r3as §25.52.3) for the migration of [currentEoa] (add7, J602 and J753 ③). It is returned only when its owner is
+     * determinable and equals the current account; otherwise null, so nothing is copied and no error is raised. It never writes and never clears:
+     * the original stays in place.
+     */
+    fun legacyCopy(context: Context, currentEoa: String?): LegacyCopy? {
         val p = prefs(context)
         val privateArmor = p.getString(KEY_PRIVATE, "").orEmpty()
         if (privateArmor.isEmpty()) return null
+        val owner = p.getString(KEY_EOA, "").orEmpty().trim().lowercase()
+        if (!legacyOwnerMatches(owner, currentEoa)) return null
         return LegacyCopy(
-            eoa = p.getString(KEY_EOA, "").orEmpty().trim().lowercase(),
+            eoa = owner,
             privateArmor = privateArmor,
             publicArmor = p.getString(KEY_PUBLIC, "").orEmpty(),
         )
+    }
+
+    /**
+     * The add7 owner rule for the legacy record: its owner must be determinable (not empty) and equal the current account (case-insensitive).
+     * No current account, an empty owner, or another owner does not match, so nothing is copied or read.
+     */
+    internal fun legacyOwnerMatches(owner: String, currentEoa: String?): Boolean {
+        val current = currentEoa?.trim()?.lowercase() ?: return false
+        return owner.isNotEmpty() && owner.trim().lowercase() == current
+    }
+
+    /** The owner (EOA) of the legacy record L when it holds a private armor, read only; empty or absent owner is null. Owner read only: no key is returned. */
+    internal fun legacyCopyOwner(context: Context): String? {
+        val p = prefs(context)
+        if (p.getString(KEY_PRIVATE, "").orEmpty().isEmpty()) return null
+        return p.getString(KEY_EOA, "").orEmpty().trim().lowercase().ifEmpty { null }
     }
 
     /**

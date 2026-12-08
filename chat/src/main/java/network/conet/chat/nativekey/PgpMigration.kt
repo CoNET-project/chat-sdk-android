@@ -761,7 +761,9 @@ internal class FileLastCodeStore(
 /** The production legacy source: the SDK's own account record, read only (§25.52.3). */
 internal class BeamioChatPgpLegacy(private val context: Context) : MigrationLegacy {
     override fun read(): LegacyRecord? {
-        val copy = BeamioChatPgpStore.legacyCopy(context) ?: return null
+        // add7 (J753 ③): the legacy record is read only for the current account it belongs to; with no current account nothing is read.
+        val current = (NativeWallet.vault(context).snapshotState() as? NativeWalletVault.State.Ready)?.eoa
+        val copy = BeamioChatPgpStore.legacyCopy(context, current) ?: return null
         return LegacyRecord(copy.eoa, copy.privateArmor.toByteArray(Charsets.UTF_8), copy.publicArmor.toByteArray(Charsets.UTF_8))
     }
 }
