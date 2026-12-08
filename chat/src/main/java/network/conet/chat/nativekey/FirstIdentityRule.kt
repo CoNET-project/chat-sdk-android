@@ -8,15 +8,12 @@ package network.conet.chat.nativekey
  * registration → `unregistered`; a failure, timeout, malformed answer or wrong chain id → `unknown`. No second endpoint is needed.
  */
 internal object FirstIdentityRule {
-    /** The `legacy` field from the two legacy sources: the start-up report and the native copy's armor (null when unreadable). */
-    fun legacyVerdict(report: LegacyReportState, armorRead: String?): String {
-        val armorPresent = armorRead != null && armorRead.isNotEmpty()
-        return when {
-            report == LegacyReportState.FOUND || armorPresent -> "PRESENT"
-            report == LegacyReportState.ABSENT && armorRead == "" -> "ABSENT"
-            else -> "UNREADABLE"
-        }
-    }
+    /**
+     * The `legacy` field (R2, 2026-12-08). Neither legacy source is read for it any more: the start-up report and the old single-slot armor (with or
+     * without a label) judge no existence here. The value is fixed ABSENT, so that the chain check alone gates a creation entry (cold-start rule 10).
+     * The field name, the value set and the frame are unchanged.
+     */
+    fun legacyVerdict(): String = "ABSENT"
 
     /** The `chain` field from one RPC outcome: `registered`, `unregistered`, or anything else (timeout, error, malformed) as unknown. */
     fun chainVerdict(outcome: String?): String = when (outcome) {

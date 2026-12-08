@@ -85,6 +85,8 @@ internal class FirstIdentityCoordinator(
     /** A usable legacy private key with an explicit matching account owner. Null leaves an ambiguous legacy source untouched. */
     private val legacyArmor: () -> String? = { null },
     private val legacyPublicArmor: () -> String? = { null },
+    /** The owner label of the legacy key (the account it names). Null when it has none. A filter for [LegacyAdoptionProof] only, never proof alone. */
+    private val legacyOwnerEoa: () -> String? = { null },
     private val generate: () -> NativePgpKeyGen.Generated = { NativePgpKeyGen.generate(eoa, SecureRandom()) },
     /** The mailbox node the SDK picks (read-only precheck done), memoized by the caller so one run uses one route. */
     private val chooseRoute: () -> RouteChoice,
@@ -247,10 +249,13 @@ internal class FirstIdentityCoordinator(
                 null -> return Result.RetryLater("legacy_unreadable")
                 true -> {
                     val armor = legacyArmor() ?: return Result.RetryLater("legacy_key_present")
-                    when (LocalPgpImportCheck.check(armor)) {
-                        is LocalPgpImportCheck.Result.Valid -> armor
-                        is LocalPgpImportCheck.Result.Invalid -> null // the original encrypted legacy copy remains in its store.
-                        is LocalPgpImportCheck.Result.Unknown -> return Result.RetryLater("legacy_key_unconfirmed")
+                    // R3 (2026-12-08): the three proofs run before any write; a label alone is not proof. A refusal adopts nothing and writes nothing
+                    // from the legacy key, and the original copy stays in its store.
+                    val onChain = (chain as? RegisteredKeyRead.Present)?.key?.fingerprint
+                    when (val verdict = LegacyAdoptionProof.verify(armor, legacyPublicArmor(), legacyOwnerEoa(), eoa, onChain)) {
+                        is LegacyAdoptionProof.Verdict.Adopt -> verdict.armor
+                        is LegacyAdoptionProof.Verdict.Refuse -> null
+                        is LegacyAdoptionProof.Verdict.Unknown -> return Result.RetryLater("legacy_key_unconfirmed")
                     }
                 }
                 false -> null

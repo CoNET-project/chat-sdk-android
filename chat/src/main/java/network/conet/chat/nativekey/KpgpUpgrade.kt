@@ -114,6 +114,8 @@ internal object KpgpUpgrade {
                 if (copy == null || !copy.eoa.equals(eoa, ignoreCase = true)) null else copy.privateArmor
             },
             legacyPublicArmor = { legacySnapshot?.publicArmor },
+            // R3 (2026-12-08): the owner label of the legacy copy, one of the three proofs (see LegacyAdoptionProof). A filter, not proof alone.
+            legacyOwnerEoa = { legacySnapshot?.eoa?.takeIf { it.isNotEmpty() } },
             // One route for the whole run: the stored roster in random order, the first node that AddressPGP and GuardianNodesInfoV6 both record
             // (the PWA's pickRecordedMailbox rule); a failed read picks nothing. Memoized, so the decision and the submission use the same node.
             chooseRoute = routeOnce,

@@ -39,12 +39,12 @@ class FirstIdentityRuleTest {
         }
     }
 
+    /**
+     * R2 (2026-12-08): the legacy field reads neither legacy source and judges no existence. A found report, an armor (labelled or not) and an
+     * unreadable store all give the same fixed value, so the chain check alone gates the creation entry.
+     */
     @Test
-    fun theLegacyMergeIsAbsentOnlyWhenBothSourcesSayNothing() {
-        assertEquals("ABSENT", FirstIdentityRule.legacyVerdict(LegacyReportState.ABSENT, ""))
-        assertEquals("UNREADABLE", FirstIdentityRule.legacyVerdict(LegacyReportState.NOT_REPORTED, ""))
-        assertEquals("UNREADABLE", FirstIdentityRule.legacyVerdict(LegacyReportState.ABSENT, null))
-        assertEquals("PRESENT", FirstIdentityRule.legacyVerdict(LegacyReportState.NOT_REPORTED, "armor"))
-        assertEquals("PRESENT", FirstIdentityRule.legacyVerdict(LegacyReportState.FOUND, ""))
+    fun theLegacyFieldIsNotReadAndJudgesNoExistence() {
+        assertEquals("ABSENT", FirstIdentityRule.legacyVerdict())
     }
 }

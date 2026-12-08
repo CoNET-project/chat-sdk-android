@@ -37,6 +37,8 @@ class FirstIdentityCoordinatorTest {
         var legacy: Boolean? = false
         var trustedLegacy: String? = null
         var trustedLegacyPublic: String? = null
+        /** The owner label of the legacy copy (R3 proof 2). The account itself by default, so only a test that sets it differently changes it. */
+        var trustedLegacyOwner: String? = account
         var routeId: String? = route
         var routeUnreadable = false
         /** What the identity read answers, one entry per read; the last one repeats. */
@@ -72,6 +74,7 @@ class FirstIdentityCoordinatorTest {
             legacyKeyPresent = { legacy },
             legacyArmor = { trustedLegacy },
             legacyPublicArmor = { trustedLegacyPublic },
+            legacyOwnerEoa = { trustedLegacyOwner },
             generate = {
                 if (failOnGenerate) throw AssertionError("a key was generated")
                 generated++
@@ -167,19 +170,21 @@ class FirstIdentityCoordinatorTest {
         }
     }
 
+    /**
+     * R3 (2026-12-08, cold-start rule 10): an unregistered legacy key has no on-chain proof of ownership, so it is not adopted. Its owner label and
+     * its pair are not enough. The first identity is generated as before, and nothing is written from the legacy key.
+     */
     @Test
-    fun aTrustedUnregisteredLegacyKeyIsSubmittedWithoutGeneratingAnotherKey() {
+    fun anUnregisteredLegacyKeyWithoutAChainProofIsNotAdopted() {
         val w = World()
         val legacy = RecKeys.generate(account, random)
         w.legacy = true
         w.trustedLegacy = legacy.privateArmor
         w.trustedLegacyPublic = legacy.publicArmor
-        w.failOnGenerate = true
         w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
         assertEquals("registered", w.coordinator().run().code)
-        assertEquals(0, w.generated)
-        assertEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
-        assertEquals(legacy.privateArmor, w.k.read(account, PgpMigrationPolicy.WORKSPACE)!!.getString("privateKeyArmor"))
+        assertEquals(1, w.generated)
+        assertNotEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
     }
 
     @Test fun aDefinitivelyDamagedOwnedLegacyCopyRemainsWhileFirstGenerationProceeds() {
@@ -193,7 +198,8 @@ class FirstIdentityCoordinatorTest {
         assertEquals(1, w.posts.size)
     }
 
-    @Test fun aLegacyPublicRingMismatchImportsTheOriginalPrivateKey() {
+    /** R3 (2026-12-08): a legacy key whose public ring does not pair with it is refused before any write; the first identity is generated. */
+    @Test fun aLegacyPublicRingMismatchIsRefusedBeforeAnyWrite() {
         val w = World()
         val legacy = RecKeys.generate(account, random)
         w.legacy = true
@@ -201,9 +207,8 @@ class FirstIdentityCoordinatorTest {
         w.trustedLegacyPublic = RecKeys.generate(account, random).publicArmor
         w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
         assertEquals("registered", w.coordinator().run().code)
-        assertEquals(0, w.generated)
-        assertEquals(legacy.privateArmor, w.trustedLegacy)
-        assertEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
+        assertEquals(1, w.generated)
+        assertNotEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
     }
 
     @Test

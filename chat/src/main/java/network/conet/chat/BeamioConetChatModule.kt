@@ -2726,13 +2726,9 @@ object BeamioConetChatModule {
                 // An unreadable store during the evaluation is not_ready: one answer for this reqId, never a silent drop (25.52Y.84).
                 // The evaluation and the answer are separate, so a failing emit cannot become a second answer (SingleReply).
                 val reply = try {
-                    // Frozen protocol §13 (single-RPC caliber): legacy from the report and the native copy; chain from the
-                    // one primary-endpoint read. Each is unknown when it cannot be read (fail closed).
-                    val legacy = try {
-                        FirstIdentityRule.legacyVerdict(LegacyStoreReport.readReport(ctx), BeamioChatPgpStore.legacyPrivateArmorStrict(ctx))
-                    } catch (_: Exception) {
-                        "unknown"
-                    }
+                    // Frozen protocol §13 (single-RPC caliber): chain from the one primary-endpoint read, unknown when it cannot be read (fail closed).
+                    // legacy (R2, 2026-12-08): not read, no existence judged; the fixed value is given by FirstIdentityRule.legacyVerdict.
+                    val legacy = FirstIdentityRule.legacyVerdict()
                     val chainRead = PgpRestoreBridge.productionChain(eoa)
                     PgpRestoreBridge.evaluate(
                         PgpRestoreBridge.productionMachine(ctx, eoa, chainRead, storeForMachine),
