@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  */
 internal class CallKeyJudgeFlow(
     private val boundMs: Long = BOUND_MS,
-    private val worker: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("callkey-judge")),
+    internal val worker: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("callkey-judge")),
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(daemonThreads("callkey-bound")),
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {

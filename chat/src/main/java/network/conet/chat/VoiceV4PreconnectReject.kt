@@ -5,6 +5,7 @@ import network.conet.chat.nativekey.AccountPointerEvents
 import network.conet.chat.nativekey.AddressPgpChain
 import network.conet.chat.nativekey.AddressPgpConfig
 import network.conet.chat.nativekey.AddressPgpRead
+import network.conet.chat.nativekey.CallKeyJudgeFlow
 import network.conet.chat.nativekey.CallKeyStore
 import network.conet.chat.nativekey.CallerKeyJudge
 import network.conet.chat.nativekey.RegisteredKeyRead
@@ -12,8 +13,6 @@ import network.conet.chat.nativekey.RegistryEndpoint
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.ThreadFactory
 
 /**
  * The reject of a call the device refuses before it is connected (`voice_call_reject_v1`), prepared by the SDK for the host to send.
@@ -63,9 +62,11 @@ internal object VoiceV4PreconnectReject {
     /** The form of a primary fingerprint in a pin, as [CallerKeyJudge] writes it. */
     private const val PIN_SCHEME = "openpgp:"
 
-    internal val worker: ExecutorService = Executors.newCachedThreadPool(
-        ThreadFactory { r -> Thread(r, "voice-v4-reject").apply { isDaemon = true } },
-    )
+    /**
+     * The judging thread of the call-key flow. The reject judges its caller on the same single thread as the incoming judgements, so the
+     * read-modify-write of one account's pins never runs in two threads at once. It has no pool of its own.
+     */
+    internal val worker: ExecutorService get() = CallKeyJudgeFlow.shared.worker
 
     private val sharedCache = JudgeCache()
 
