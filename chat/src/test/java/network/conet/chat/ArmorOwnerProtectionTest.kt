@@ -52,10 +52,13 @@ class ArmorOwnerProtectionTest {
 
     private fun body(eoa: String) = JSONObject().put("eoa", eoa)
 
+    /** These assertions are about the legacy record; each call gets a fresh account group, so the groups do not interact with them. */
+    private val freshGroup: (String) -> SharedPreferences = { FakePrefs() }
+
     @Test
     fun withAnArmorAWebEoaDoesNotChangeTheOwner() {
         val prefs = FakePrefs(mutableMapOf("userPgpPrivateArmor" to armor, "recipientEoa" to owner))
-        assertTrue(BeamioChatPgpStore.upsertInto(prefs, true, body(other)))
+        assertTrue(BeamioChatPgpStore.upsertInto(prefs, true, body(other), freshGroup))
         assertEquals("the owner EOA is unchanged", owner, prefs.values["recipientEoa"])
         assertEquals("the web EOA is kept separately", other, prefs.values["recipientEoaWeb"])
         assertEquals("the armor is unchanged", armor, prefs.values["userPgpPrivateArmor"])
@@ -64,7 +67,7 @@ class ArmorOwnerProtectionTest {
     @Test
     fun aRestoreWithTheOriginalEoaStillFindsTheOwnerToAdopt() {
         val prefs = FakePrefs(mutableMapOf("userPgpPrivateArmor" to armor, "recipientEoa" to owner))
-        BeamioChatPgpStore.upsertInto(prefs, true, body(other))
+        BeamioChatPgpStore.upsertInto(prefs, true, body(other), freshGroup)
         // The adoption compares the stored owner (readLegacyOwnerEoa over KEY_EOA) with the restored wallet EOA.
         assertEquals("the owner the adoption compares is still the original EOA", owner, readLegacyOwnerEoa { prefs.getString("recipientEoa", "") })
     }
@@ -72,7 +75,7 @@ class ArmorOwnerProtectionTest {
     @Test
     fun withoutAnArmorTheBehaviourIsUnchanged() {
         val prefs = FakePrefs()
-        assertTrue(BeamioChatPgpStore.upsertInto(prefs, true, body(other)))
+        assertTrue(BeamioChatPgpStore.upsertInto(prefs, true, body(other), freshGroup))
         assertEquals("the owner EOA is written as before (no armor)", other, prefs.values["recipientEoa"])
         assertEquals("the web-reported current account is always written", other, prefs.values["recipientEoaWeb"])
         assertEquals(other, BeamioChatPgpStore.loadFrom(prefs).eoa)
@@ -82,7 +85,7 @@ class ArmorOwnerProtectionTest {
     @Test
     fun withAnArmorTheCurrentAccountIsTheWebEoaWhileTheAdoptionOwnerStaysKeyEoa() {
         val prefs = FakePrefs(mutableMapOf("userPgpPrivateArmor" to armor, "recipientEoa" to owner))
-        BeamioChatPgpStore.upsertInto(prefs, true, body(other))
+        BeamioChatPgpStore.upsertInto(prefs, true, body(other), freshGroup)
         assertEquals("consumers read the current account", other, BeamioChatPgpStore.loadFrom(prefs).eoa)
         assertEquals("the adoption owner is the armor owner (KEY_EOA)", owner, prefs.getString("recipientEoa", ""))
     }
@@ -90,7 +93,7 @@ class ArmorOwnerProtectionTest {
     @Test
     fun withoutAnArmorTheCurrentAccountIsTheWrittenEoa() {
         val prefs = FakePrefs()
-        BeamioChatPgpStore.upsertInto(prefs, true, body(other))
+        BeamioChatPgpStore.upsertInto(prefs, true, body(other), freshGroup)
         assertEquals(other, BeamioChatPgpStore.loadFrom(prefs).eoa)
     }
 
@@ -105,7 +108,7 @@ class ArmorOwnerProtectionTest {
     @Test
     fun withAnArmorAndADifferentCurrentAccountTheConsumersSeeTheCurrentAccount() {
         val prefs = FakePrefs(mutableMapOf("userPgpPrivateArmor" to armor, "recipientEoa" to owner))
-        BeamioChatPgpStore.upsertInto(prefs, true, body(other))
+        BeamioChatPgpStore.upsertInto(prefs, true, body(other), freshGroup)
         val consumer = BeamioChatPgpStore.loadFrom(prefs).eoa
         assertEquals("listen and identity consumers read the current account", other, consumer)
         assertFalse("a consumer never reads the owner key", consumer == owner)

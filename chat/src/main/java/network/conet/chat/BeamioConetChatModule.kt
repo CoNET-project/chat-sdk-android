@@ -904,18 +904,16 @@ object BeamioConetChatModule {
         // recursive and rejects every forbidden key name (key_over_bridge_refused), so these two reads only ever see empty values. They are kept
         // until P-IMP-PGP removes them (spec 25.19.4 step 4); see BridgeKeyAuditTest.
         var pgpArmorInInit = ""
-        var pgpPassphraseInInit = ""
+        val pgpPassphraseInInit = ""
         s.eoa = idEoa
         payload.optJSONObject("identity")?.let { id ->
             pgpArmorInInit = id.optString("pgpPrivateKeyArmored", "")
-            s.pgpPublicKeyArmored = id.optString("pgpPublicKeyArmored", "")
-            pgpPassphraseInInit = id.optString("pgpPassphrase", "")
-            s.ownRouteArmoredPublicKey = id.optString("ownRouteArmoredPublicKey", "")
-                .ifBlank { id.optString("routePublicKeyArmored", "") }
+            // The request's public key, passphrase and route are not adopted: session keys come only from this account's stored group,
+            // or from the SDK's own restore or create.
             s.mailboxIp = id.optString("mailboxIp", "")
         }
         if (s.ownRouteArmoredPublicKey.isEmpty() || s.pgpPublicKeyArmored.isEmpty()) {
-            (try { BeamioChatPgpStore.load(ctx) } catch (_: IOException) { null })?.let { kc ->
+            (try { BeamioChatPgpStore.loadForAccount(ctx, s.eoa) } catch (_: IOException) { null })?.let { kc ->
                 if (s.pgpPublicKeyArmored.isEmpty()) s.pgpPublicKeyArmored = kc.publicKeyArmor
                 if (s.ownRouteArmoredPublicKey.isEmpty()) s.ownRouteArmoredPublicKey = kc.routePublicKeyArmor
                 if (s.mailboxIp.isEmpty()) s.mailboxIp = kc.mailboxIp
@@ -948,7 +946,7 @@ object BeamioConetChatModule {
         // The EOA is what G2 needs (§25.26.4c). The PGP key is not required here: a recovered wallet has none until pgpRestore
         // runs, and pgpRestore needs G2 (§25.30.2 step 1). PGP-dependent chat features stay off until then.
         if (s.eoa.isEmpty()) {
-            ack(reqId, false, error = "missing_identity")
+            ack(reqId, false, error = NoKeyGate.NOT_READY)
             return
         }
 
@@ -4276,6 +4274,7 @@ object BeamioConetChatModule {
             BeamioChatPgpStore.upsertFromWeb(
                 ctx,
                 JSONObject()
+                    .put("eoa", s.eoa)
                     .put("routePublicKeyArmor", v.routeArmor),
             )
             val roster = BeamioChatPgpStore.loadSiNodes(ctx)
