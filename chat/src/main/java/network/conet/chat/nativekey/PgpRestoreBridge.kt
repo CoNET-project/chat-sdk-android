@@ -16,8 +16,10 @@ internal object PgpRestoreBridge {
     // first_identity is an internal initialization decision, and registration_missing (a backup with no registration, J782 guard) is the same
     // neutral "no data" form at this boundary (J776, J769 F1). The public bridge reports a pending state while the SDK initializes the identity.
     // J751 A-1: a malformed backup (strict base64 refused) is the same neutral form (D-04, D-05); the SDK retries it in the background.
+    // J751 A3 (J789; Peter 2026-12-08 补充二③): every failed recovery (backup missing, undecryptable, fingerprint mismatch, registration missing) is the
+    // same neutral no-data form: no restore_failed and no uiKey. The SDK rotates or retries it in the background.
     private fun neutral(ui: PgpRestoreUi): Boolean =
-        ui.state == "first_identity" || ui.code == "pgp_registration_missing" || ui.code == "pgp_backup_malformed"
+        ui.state == "first_identity" || ui.state == "failed" || ui.code == "pgp_registration_missing" || ui.code == "pgp_backup_malformed"
 
     private fun stateOf(ui: PgpRestoreUi): String = when {
         neutral(ui) -> "undetermined"

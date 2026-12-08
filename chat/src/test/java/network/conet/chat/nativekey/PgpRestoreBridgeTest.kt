@@ -31,10 +31,11 @@ class PgpRestoreBridgeTest {
          * 向量由 D284 统一重做并同钉后移出本清单。断言规则（bridge 向量 C-01..C-09）：本文件逐例比对后，失败集必须恰好等于本清单；清单外的失败即红，清单内意外通过也红。
          */
         val KNOWN_STALE: Map<String, String> = mapOf(
-            "C-01" to "failureClass 向量现钉 backup_missing；目标形态 evaluate／恢复结果不带 failureClass（J769 F4，J751 A-2，向量待 D284 重做）",
+            "C-01" to "backup_missing 向量现钉 state=failed、failureClass、offerEntry=true、uiKey restore_failed；目标形态 undetermined/not_ready/offerEntry=false/无 uiKey 无 failureClass（J789、J801 A3、J751 补充二③，向量待 D284 重做）",
             "C-02" to "first_identity 向量现钉值；目标形态 undetermined/not_ready/offerEntry=false/uiKey=null（J776、J769 F1，向量待 D284 重做）",
-            "C-07" to "failureClass 向量现钉 fingerprint_mismatch；目标形态恢复结果不带 failureClass（J769 F4，向量待 D284 重做）",
+            "C-07" to "fingerprint_mismatch 向量现钉 state=failed、failureClass、uiKey restore_failed；目标形态 undetermined/not_ready/无 uiKey 无 failureClass（J769 F4、J789、J801 A3，向量待 D284 重做）",
             "C-08" to "registration_missing 向量现钉 pgp_registration_missing／failed；目标形态 not_ready／undetermined（J776、J769 F1，向量待 D284 重做）",
+            "C-09" to "备份解不开向量现钉 state=failed、pgp_backup_undecryptable、uiKey restore_failed；目标形态 undetermined/not_ready/无 uiKey（J789、J751 补充二③、J801 A3，向量待 D284 重做）",
         )
     }
 
@@ -139,12 +140,14 @@ class PgpRestoreBridgeTest {
             val machine = machineFor(chainFor(id), files)
             val got = PgpRestoreBridge.evaluate(machine)
             val want = c.getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
-            assertEquals(id, if (id == "C-02") "undetermined" else want.getString("state"), got.getString("state"))
+            // J789 / J801 A3: C-01 (backup missing) is a failed recovery, so it is the neutral no-data form (KNOWN_STALE C-01).
+            val neutral = id == "C-01"
+            assertEquals(id, if (neutral) "undetermined" else want.getString("state"), got.getString("state"))
             // J751 A-2 (J769 F4): the evaluate result never carries a failureClass (the vector's own failureClass is the old form, see KNOWN_STALE C-01).
             assertFalse("$id: evaluate carries no failureClass", got.has("failureClass"))
-            assertEquals(id, if (id == "C-02") "not_ready" else want.optString("code", "").ifEmpty { null }, got.optString("code", "").ifEmpty { null })
-            assertEquals(id, if (id == "C-02") false else want.getBoolean("offerEntry"), got.getBoolean("offerEntry"))
-            assertEquals(id, if (id == "C-02") null else want.optString("uiKey", "").ifEmpty { null }, got.optString("uiKey", "").ifEmpty { null })
+            assertEquals(id, if (neutral) "not_ready" else want.optString("code", "").ifEmpty { null }, got.optString("code", "").ifEmpty { null })
+            assertEquals(id, if (neutral) false else want.getBoolean("offerEntry"), got.getBoolean("offerEntry"))
+            assertEquals(id, if (neutral) null else want.optString("uiKey", "").ifEmpty { null }, got.optString("uiKey", "").ifEmpty { null })
             if (id == "C-02") {
                 assertEquals("undetermined", got.getString("state"))
                 assertEquals("not_ready", got.getString("code"))
@@ -250,13 +253,51 @@ class PgpRestoreBridgeTest {
     }
 
     @Test
-    fun aFailedRestoreCarriesTheEntryButNoFailureClass() {
+    fun aFailedRestoreIsTheNeutralNoDataFormWithNoEntryNoUiKeyAndNoFailureClass() {
         // J769 F4: a restore result never carries a failureClass (vector C-07 is known stale, see KNOWN_STALE).
         val files = NativeTestFiles()
-        val event = PgpRestoreBridge.restore(machineFor(chainFor("C-07"), files))
-        assertEquals("failed", event.getString("state"))
+        val machine = machineFor(chainFor("C-07"), files)
+        val event = PgpRestoreBridge.restore(machine)
+        // J789 / J801 A3 / Peter 2026-12-08: a failed recovery shows the no-data form. The machine still records failed (SDK internal only).
+        assertEquals("undetermined", event.getString("state"))
+        assertEquals("not_ready", event.getString("code"))
+        assertFalse(event.has("uiKey"))
         assertFalse(event.has("failureClass"))
-        assertEquals("chat.restore_failed.body", event.getString("uiKey"))
+        assertEquals("failed", machine.devices.getValue(PgpRestoreBridge.DEVICE).ui.state)
+        assertTrue("a failed restore wrote nothing", files.map.isEmpty())
+    }
+
+    /** J789 / J801 A3: the same no-data form for the other failed recoveries, each writing nothing (C-09 backup undecryptable, C-08 no registration). */
+    @Test
+    fun everyFailedRecoveryIsTheNeutralNoDataFormAndWritesNothing() {
+        for (id in listOf("C-08", "C-09")) {
+            val files = NativeTestFiles()
+            val machine = machineFor(chainFor(id), files)
+            val event = PgpRestoreBridge.restore(machine)
+            assertEquals(id, "undetermined", event.getString("state"))
+            assertEquals(id, "not_ready", event.getString("code"))
+            assertFalse(id, event.has("uiKey"))
+            assertFalse(id, event.has("failureClass"))
+            assertEquals(id, 0, machine.counters.localWrites)
+            assertTrue("$id wrote nothing", files.map.isEmpty())
+        }
+    }
+
+    /** A failed copy key is not exposed: the machine's copy for the failed state is absent (the bridge never shows restore_failed). */
+    @Test
+    fun aFailedUiHasNoCopyKey() {
+        assertEquals(null, PgpRestoreUi(state = "failed").uiKey())
+    }
+
+    /** J801 (pgp_locked keeps undetermined): a different or locked active identity is undetermined with its own code and the retry copy, never neutral. */
+    @Test
+    fun pgpLockedStaysUndeterminedAndIsNotNeutralised() {
+        val different = machineFor(chainFor("C-06"), NativeTestFiles())
+        seedActive(different, "B_P4_UNDER_A")
+        val event = PgpRestoreBridge.restore(different)
+        assertEquals("undetermined", event.getString("state"))
+        assertEquals("pgp_locked", event.getString("code"))
+        assertEquals("chat.restore_retry.body", event.getString("uiKey"))
     }
 
     @Test

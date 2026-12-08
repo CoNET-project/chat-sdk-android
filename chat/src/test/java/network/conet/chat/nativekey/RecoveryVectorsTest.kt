@@ -61,7 +61,9 @@ class RecoveryVectorsTest {
     fun aVectorBackupOfAnotherKeyIsAFingerprintMismatchAndWritesNothing() {
         // Case C-07: the registry holds P4, the backup is P3's.
         val (result, files) = run(RecChain(registered = registered(identityOf("P4"), "P4"), backup = backupOf("B_P3_UNDER_A")))
-        assertEquals("pgp_fingerprint_mismatch", result.getString("code"))
+        // J789 / J801 A3: a failed recovery is the neutral no-data form on the bridge (undetermined, not_ready, no uiKey).
+        assertEquals("undetermined", result.getString("state"))
+        assertEquals("not_ready", result.getString("code"))
         assertTrue(files.map.isEmpty())
     }
 
@@ -69,7 +71,7 @@ class RecoveryVectorsTest {
     fun aRecordThatNamesP3ButHoldsP4sPublicRingFailsTheChallengeAndWritesNothing() {
         val forged = registered(identityOf("P3"), "P4")
         val (result, files) = run(RecChain(registered = forged, backup = backupOf("B_P3_UNDER_A")))
-        assertEquals("pgp_verify_failed", result.getString("code"))
+        assertEquals("not_ready", result.getString("code"))
         assertTrue(files.map.isEmpty())
     }
 
@@ -77,13 +79,13 @@ class RecoveryVectorsTest {
     fun theUndecryptableAndMissingVectorBackupsStillFailAsBeforeAndWriteNothing() {
         val ids = registered(identityOf("P3"), "P3")
         val (undecryptable, f1) = run(RecChain(registered = ids, backup = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="))
-        assertEquals("pgp_backup_undecryptable", undecryptable.getString("code"))
+        assertEquals("not_ready", undecryptable.getString("code"))
         assertTrue(f1.map.isEmpty())
         val (missing, f2) = run(RecChain(registered = ids, backup = ""))
-        assertEquals("pgp_backup_missing", missing.getString("code"))
+        assertEquals("not_ready", missing.getString("code"))
         assertTrue(f2.map.isEmpty())
         val (wrongPw, f3) = run(RecChain(registered = ids, backup = backupOf("B_WRONG_PW")))
-        assertTrue(wrongPw.getString("code").startsWith("pgp_"))
+        assertEquals("not_ready", wrongPw.getString("code"))
         assertTrue(f3.map.isEmpty())
     }
 
@@ -117,14 +119,15 @@ class RecoveryVectorsTest {
     @Test
     fun aBase64RecordOfAnotherVectorKeyIsAFingerprintMismatchAndWritesNothing() {
         val (result, files) = run(chainWith(ChainFixture.base64Of(publicArmorOf("P4")), backupOf("B_P3_UNDER_A")))
-        assertEquals("pgp_fingerprint_mismatch", result.getString("code"))
+        assertEquals("undetermined", result.getString("state"))
+        assertEquals("not_ready", result.getString("code"))
         assertTrue(files.map.isEmpty())
     }
 
     @Test
-    fun aBase64RecordWithNoBackupOffersTheEntryAndAnAbsentRecordIsAFirstIdentity() {
+    fun aBase64RecordWithNoBackupIsTheNeutralNoDataFormAndAnAbsentRecordIsAFirstIdentity() {
         val (missing, f1) = run(chainWith(ChainFixture.base64Of(publicArmorOf("P3")), ""))
-        assertEquals("pgp_backup_missing", missing.getString("code"))
+        assertEquals("not_ready", missing.getString("code"))
         assertTrue(f1.map.isEmpty())
         val machineNone = chainWith(null, "")
         assertTrue(machineNone.identityRead() is IdentityRead.Absent)

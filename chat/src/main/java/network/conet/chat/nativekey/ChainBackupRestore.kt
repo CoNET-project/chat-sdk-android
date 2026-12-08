@@ -16,8 +16,11 @@ internal object ChainBackupRestore {
         /** The chain cannot be read, or the wallet key is not available. */
         object Unreadable : Candidate()
 
-        /** A backup exists but this account's key does not open it, or it does not hold a private key block. */
+        /** A backup exists but this account's key does not open it. */
         object Undecryptable : Candidate()
+
+        /** The backup opens with this account's key but holds no private key block (iOS invalid_private, J751 A2). */
+        object InvalidPrivate : Candidate()
 
         /** Unsupported or malformed encoding cannot authorize a replacement. */
         object InvalidFormat : Candidate()
@@ -42,7 +45,7 @@ internal object ChainBackupRestore {
         }
         return try {
             val armor = String(bytes, Charsets.UTF_8)
-            if (armor.contains("BEGIN PGP PRIVATE KEY")) Candidate.Present(armor) else Candidate.Undecryptable
+            if (armor.contains("BEGIN PGP PRIVATE KEY")) Candidate.Present(armor) else Candidate.InvalidPrivate
         } finally {
             bytes.fill(0)
         }

@@ -47,6 +47,13 @@ class ChainBackupRestoreTest {
     }
 
     @Test
+    fun aBackupThatOpensWithoutAPrivateKeyBlockIsInvalidPrivateNotUndecryptable() {
+        // J751 A2: it decrypts with the account key but holds no private key block: iOS invalid_private (a rotation class), not a wrong password.
+        val sealed = NativePgpBackup.encryptArmor(forms()!!.single(), "not a private key".toByteArray(), ByteArray(12))
+        assertEquals(ChainBackupRestore.Candidate.InvalidPrivate, ChainBackupRestore.candidate(FakeChain(record = id, backup = sealed), forms))
+    }
+
+    @Test
     fun historicalAsciiWhitespaceIsAcceptedButUnicodeWhitespaceIsNot() {
         val sealed = NativePgpBackup.encryptArmor(forms()!!.single(),
             "-----BEGIN PGP PRIVATE KEY BLOCK-----".toByteArray(), ByteArray(12))

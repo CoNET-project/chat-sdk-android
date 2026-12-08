@@ -127,7 +127,6 @@ internal data class PgpRestoreUi(
     val origin: String? = null,
 ) {
     fun uiKey(): String? = when (state) {
-        "failed" -> "chat.restore_failed.body"
         "undetermined" -> "chat.restore_retry.body"
         "awaiting_confirm" -> if (origin == "first") "chat.first_identity.confirm.body" else "chat.new_identity.confirm.body"
         "first_identity" -> "chat.first_identity.body"
@@ -538,7 +537,7 @@ internal class PgpRestoreMachine(
      *  - A marker that is not v2 (the old "1"): cleared only when the chain holds the pending key and the active slot already holds that key;
      *    otherwise unresolved, pgp_registering_unknown_format.
      *  - The chain holds the pending key's identity: cleared (the write is done on the chain).
-     *  - The chain holds another identity and a Ready pending key exists: FAILED (restore_failed), the marker stays, nothing is cleared (P-IMP-REPLACE).
+     *  - The chain holds another identity and a Ready pending key exists: FAILED (the neutral no-data form on the bridge), the marker stays, nothing is cleared (P-IMP-REPLACE).
      *  - The chain holds another identity and a pending key is Locked: unresolved (its identity is unknown).
      *  - The chain holds another identity and no pending key: superseded (audited), the marker goes; an active key that differs is pgp_locked.
      *  - The chain shows no identity and a Ready pending key exists: if the absence rule confirms absence after the marker's writeBlock, RETRY_READY

@@ -67,7 +67,9 @@ class PgpRestoreAcceptanceTest {
             if (failures.size > before) failingIds += id
         }
         // J769 F3: D-04 and D-05 are known stale (target undetermined, the shared vector redo is pending, D284). The failing set must equal the list.
-        val knownStale = setOf("D-04", "D-05")
+        // J801 A3 / J789 (Peter 2026-12-08): every vector step that pins a failed state (restore_failed, uiKey, offerEntry, failed code) is stale
+        // against the neutral no-data form (undetermined, not_ready, no entry, no uiKey); the shared vector redo (D284) is pending.
+        val knownStale = setOf("D-04", "D-05", "M-01", "M-02", "D-01", "D-02", "D-03", "F-01", "F-02", "F-03", "E-12", "P-01", "P-02", "Q-01", "Q-02", "Q-05", "S-01")
         assertEquals("failing ids must equal the KNOWN_STALE list", knownStale, failingIds)
     }
 

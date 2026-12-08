@@ -152,12 +152,13 @@ class RecoveryWiringTest {
         val chain = RecChain(registered = registeredOf(own, account, source = RegisteredPgpKey.Source.SINGLE, publicArmor = other.publicArmor), backup = backupOf(own))
         val m = machine(env, chain)
         val result = PgpRestoreBridge.restore(m)
-        assertEquals("pgp_verify_failed", result.getString("code"))
-        assertEquals("failed", result.getString("state"))
+        // J789 / J801 A3: a failed recovery is the neutral no-data form on the bridge (undetermined, not_ready, no uiKey).
+        assertEquals("not_ready", result.getString("code"))
+        assertEquals("undetermined", result.getString("state"))
         assertTrue(env.files.untouched)
         assertTrue(env.base.map.isEmpty())
         assertTrue(active(m).state() is NativePgpVault.State.NoKey)
-        assertTrue("the entry is offered, nothing is generated", m.devices.getValue(PgpRestoreBridge.DEVICE).ui.offerEntry)
+        assertTrue("the machine keeps its entry internally; the bridge shows the neutral form, nothing is generated", m.devices.getValue(PgpRestoreBridge.DEVICE).ui.offerEntry)
     }
 
     @Test
@@ -172,7 +173,7 @@ class RecoveryWiringTest {
             override fun write(identity: PgpIdentity, backupText: String) = error("never")
         }
         val m = machine(env, bare)
-        assertEquals("pgp_verify_failed", PgpRestoreBridge.restore(m).getString("code"))
+        assertEquals("not_ready", PgpRestoreBridge.restore(m).getString("code"))
         assertTrue(env.files.untouched)
     }
 
@@ -185,7 +186,7 @@ class RecoveryWiringTest {
         val bad = PageEnv()
         val forged = registeredOf(own, account, source = RegisteredPgpKey.Source.SINGLE, publicArmor = other.publicArmor)
         val m2 = machine(bad, RecChain(registered = forged, backup = ""), shipped = { own.privateArmor })
-        assertEquals("pgp_verify_failed", PgpRestoreBridge.restore(m2).getString("code"))
+        assertEquals("not_ready", PgpRestoreBridge.restore(m2).getString("code"))
         assertTrue(bad.files.untouched)
     }
 
@@ -353,12 +354,12 @@ class RecoveryWiringTest {
     }
 
     @Test
-    fun theSameCaseWithoutABackupOffersTheEntryAndWritesNothing() {
+    fun theSameCaseWithoutABackupIsTheNeutralNoDataFormAndWritesNothing() {
         val (registeredKey, olderRing) = sameMasterKeys(account, random)
         val env = PageEnv()
         val m = machine(env, RecChain(registered = registeredOf(registeredKey, account, source = RegisteredPgpKey.Source.SINGLE), backup = ""), shipped = { olderRing.privateArmor })
         val result = PgpRestoreBridge.restore(m)
-        assertEquals("pgp_backup_missing", result.getString("code"))
+        assertEquals("not_ready", result.getString("code"))
         assertTrue(env.files.untouched)
     }
 }
