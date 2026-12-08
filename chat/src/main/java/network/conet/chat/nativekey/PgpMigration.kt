@@ -262,6 +262,11 @@ internal interface MigrationWallet {
     fun remove()
 }
 
+/** No legacy source: `pgpMigrate` does not read L (ruling D-4, J1070). The engine can still resume and verify a staged N, and adopts nothing from L. */
+internal object NoLegacySource : MigrationLegacy {
+    override fun read(): LegacyRecord? = null
+}
+
 /** No page copy: nothing to remove. The engine's default, used by the vectors. */
 internal object NoPageWallet : MigrationWallet {
     override fun present(): Boolean = false
@@ -292,8 +297,11 @@ internal class PgpMigrationEngine(
     private val random: SecureRandom = SecureRandom(),
     private val now: () -> Long = { System.currentTimeMillis() },
 ) {
-    /** Stops the run with a code. Internal only; [run] turns it into a result. */
-    private class Stop(val code: MigrationCode, val fp: String? = null) : RuntimeException()
+    /**
+     * Stops the run with a code. Internal only; [run] turns it into a result. [beforeWrite] marks a refusal of the adoption proofs (pairing,
+     * owner, chain), which is decided before any write: it records no last code (ruling D-1).
+     */
+    private class Stop(val code: MigrationCode, val fp: String? = null, val beforeWrite: Boolean = false) : RuntimeException()
 
     /**
      * `none`, `pending`, `failed` or `verified`, read only (§25.52D.4, §25.52I.6). `verified` needs M and N equal, and L equal to N
@@ -324,12 +332,15 @@ internal class PgpMigrationEngine(
      * (§25.52D.4). A run that finds the account busy returns `busy` and changes nothing.
      */
     fun run(checkpoint: (Stage) -> Unit = {}): MigrationResult = lock.tryRun(eoa) {
+        var beforeWrite = false
         val result = try {
             execute(checkpoint)
         } catch (stop: Stop) {
+            beforeWrite = stop.beforeWrite
             MigrationResult(stop.code, stop.fp)
         }
-        runCatching { lastCode.write(result.code.wire) }
+        // A refusal of the adoption proofs changes nothing, the last code included (ruling D-1). Every other finished run records its result.
+        if (!beforeWrite) runCatching { lastCode.write(result.code.wire) }
         result
     } ?: MigrationResult(MigrationCode.BUSY)
 
@@ -401,7 +412,7 @@ internal class PgpMigrationEngine(
 
     private fun migrateFromLegacy(l: LegacyRecord, n: StagedItem?, checkpoint: (Stage) -> Unit): MigrationResult {
         val priv = l.privateText()
-        // Pre-check (no write): both armors parse, the approval gate is open, and an empty passphrase signs.
+        // Pre-check (no write): both armors parse, the approval gate is open, and an empty passphrase signs. This order is the vectors' (M-26, M-27).
         val f1 = crypto.secretFingerprint(priv) ?: return MigrationResult(MigrationCode.LEGACY_UNREADABLE)
         val f0 = crypto.publicFingerprint(l.publicText()) ?: return MigrationResult(MigrationCode.LEGACY_UNREADABLE)
         if (!crypto.approved()) return MigrationResult(MigrationCode.VERIFY_UNAVAILABLE)
@@ -409,11 +420,12 @@ internal class PgpMigrationEngine(
         if (crypto.sign(priv, PgpMigrationPolicy.PRECHECK_LABEL, probe) == null) {
             return MigrationResult(MigrationCode.LEGACY_UNREADABLE)
         }
-        if (f1 != f0) return MigrationResult(MigrationCode.FINGERPRINT_MISMATCH)
-        if (!l.eoa.equals(eoa, ignoreCase = true)) return MigrationResult(MigrationCode.ACCOUNT_MISMATCH)
+        // The three proofs of an adoption (ruling D-1, J1070): the pair, the owner and the chain. They are decided before any write, and a refusal
+        // writes no N, no M and no last code (Stop.beforeWrite).
+        if (f1 != f0) throw Stop(MigrationCode.FINGERPRINT_MISMATCH, beforeWrite = true)
+        if (!l.eoa.equals(eoa, ignoreCase = true)) throw Stop(MigrationCode.ACCOUNT_MISMATCH, beforeWrite = true)
 
-        chainCode(f0)?.let { return MigrationResult(it) }
-
+        chainCode(f0)?.let { throw Stop(it, beforeWrite = true) }
         // Covering rule (§25.52A.2): no N writes; the same F0 is idempotent; a different F0 is never overwritten.
         if (n != null) {
             if (n.fp != f0) return MigrationResult(MigrationCode.FINGERPRINT_MISMATCH)
@@ -853,6 +865,13 @@ object BeamioPgpMigrationImport {
     }
 
     /**
+     * `pgpMigrate` (ruling D-4, J1070): the same pipeline with no legacy source. L is not read. A staged N is resumed and verified, and nothing
+     * else is adopted. Answers the existing codes only.
+     */
+    fun runWithoutLegacy(context: Context, eoa: String, workspace: String = PgpMigrationPolicy.WORKSPACE): MigrationResult =
+        engine(context, eoa, workspace, null, readLegacy = false)?.run() ?: refused()
+
+    /**
      * `none`, `pending`, `failed` or `verified`. Read only. An account or workspace that is not valid throws IllegalArgumentException:
      * a bad input is not a confirmed absence, so it never answers `none`.
      */
@@ -904,7 +923,7 @@ object BeamioPgpMigrationImport {
     private fun refused(): MigrationResult = MigrationResult(MigrationCode.ACCOUNT_MISMATCH)
 
     /** The engine for a canonical account and a safe workspace name. Null for anything else, so no file name is built from it. */
-    internal fun engine(context: Context, eoa: String, workspace: String, primary: LegacyRecord?): PgpMigrationEngine? {
+    internal fun engine(context: Context, eoa: String, workspace: String, primary: LegacyRecord?, readLegacy: Boolean = true): PgpMigrationEngine? {
         val account = eoa.lowercase()
         if (!PgpMigrationPolicy.EOA_RE.matches(account)) return null
         if (!PgpMigrationPolicy.WORKSPACE_RE.matches(workspace)) return null
@@ -913,7 +932,7 @@ object BeamioPgpMigrationImport {
         val files = NativeWallet.migrationFiles(app)
         return PgpMigrationEngine(
             eoa = account,
-            legacy = BeamioChatPgpLegacy(app),
+            legacy = if (readLegacy) BeamioChatPgpLegacy(app) else NoLegacySource,
             primary = primary?.let { LegacyRecord(account, it.privateArmor, it.publicArmor) },
             staged = SealedStagedStore(wrap, files, account, workspace),
             marker = SealedMarkerStore(wrap, files, account, workspace),

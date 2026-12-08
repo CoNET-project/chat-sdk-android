@@ -2823,7 +2823,8 @@ object BeamioConetChatModule {
             // The run is computed first, the one result is emitted once (SingleReply): a failing emit is never followed by a second result.
             var event: JSONObject? = null
             try {
-                val result = BeamioPgpMigrationImport.run(c, eoa)
+                // D-4 (J1070): this command does not read L. A staged N is resumed and verified; the first-run import keeps its own sources.
+                val result = BeamioPgpMigrationImport.runWithoutLegacy(c, eoa)
                 event = PgpMigrationBridge.eventFor(id, result)
                 Log.i(TAG, "pgpMigrate result=${result.code.wire}")
             } catch (_: PgpMigrationInterrupted) {
