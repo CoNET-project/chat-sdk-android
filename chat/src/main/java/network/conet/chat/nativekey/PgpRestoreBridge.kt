@@ -13,17 +13,11 @@ internal object PgpRestoreBridge {
     /** The device id the production wiring uses for the account's vault. */
     const val DEVICE = "A"
 
-    /**
-     * Backup failure codes that carry no `failureClass` at this boundary (protocol item 4, J69 b). The code is kept; the machine keeps its internal
-     * `failed:decrypt_failed`, which the bridge does not expose for these codes.
-     */
-    private val BACKUP_FAILURE_CODES = setOf("pgp_backup_undecryptable", "pgp_backup_invalid")
-
-    private fun isBackupFailure(code: String?): Boolean = code != null && code in BACKUP_FAILURE_CODES
-
     // first_identity is an internal initialization decision, and registration_missing (a backup with no registration, J782 guard) is the same
     // neutral "no data" form at this boundary (J776, J769 F1). The public bridge reports a pending state while the SDK initializes the identity.
-    private fun neutral(ui: PgpRestoreUi): Boolean = ui.state == "first_identity" || ui.code == "pgp_registration_missing"
+    // J751 A-1: a malformed backup (strict base64 refused) is the same neutral form (D-04, D-05); the SDK retries it in the background.
+    private fun neutral(ui: PgpRestoreUi): Boolean =
+        ui.state == "first_identity" || ui.code == "pgp_registration_missing" || ui.code == "pgp_backup_malformed"
 
     private fun stateOf(ui: PgpRestoreUi): String = when {
         neutral(ui) -> "undetermined"
@@ -32,7 +26,8 @@ internal object PgpRestoreBridge {
     }
 
     /**
-     * The `pgpRestoreEvaluate` result: `{state, failureClass, code, offerEntry, uiKey, legacy, chain}` (§25.35.2; §13 for legacy and chain).
+     * The `pgpRestoreEvaluate` result: `{state, code, offerEntry, uiKey, legacy, chain}` (§25.35.2; §13 for legacy and chain). J751 A-2 (J769 F4):
+     * no `failureClass` is ever returned by evaluate or restore.
      * `legacy` (ABSENT | PRESENT | UNREADABLE | unknown) and `chain` (unregistered | registered | unknown) come from the caller (FirstIdentityRule);
      * anything not supplied is unknown (fail closed). Writes nothing.
      */
@@ -42,7 +37,6 @@ internal object PgpRestoreBridge {
         val neutralForm = neutral(ui)
         return JSONObject()
             .put("state", stateOf(ui))
-            .put("failureClass", if (neutralForm || isBackupFailure(ui.code)) JSONObject.NULL else ui.failureClass ?: JSONObject.NULL)
             .put("code", if (neutralForm) "not_ready" else ui.code ?: JSONObject.NULL)
             .put("offerEntry", if (neutralForm) false else ui.offerEntry)
             .put("uiKey", if (neutralForm) JSONObject.NULL else ui.uiKey() ?: JSONObject.NULL)

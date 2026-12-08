@@ -31,6 +31,7 @@ class PgpRestoreBridgeTest {
          * 向量由 D284 统一重做并同钉后移出本清单。断言规则（bridge 向量 C-01..C-09）：本文件逐例比对后，失败集必须恰好等于本清单；清单外的失败即红，清单内意外通过也红。
          */
         val KNOWN_STALE: Map<String, String> = mapOf(
+            "C-01" to "failureClass 向量现钉 backup_missing；目标形态 evaluate／恢复结果不带 failureClass（J769 F4，J751 A-2，向量待 D284 重做）",
             "C-02" to "first_identity 向量现钉值；目标形态 undetermined/not_ready/offerEntry=false/uiKey=null（J776、J769 F1，向量待 D284 重做）",
             "C-07" to "failureClass 向量现钉 fingerprint_mismatch；目标形态恢复结果不带 failureClass（J769 F4，向量待 D284 重做）",
             "C-08" to "registration_missing 向量现钉 pgp_registration_missing／failed；目标形态 not_ready／undetermined（J776、J769 F1，向量待 D284 重做）",
@@ -106,6 +107,30 @@ class PgpRestoreBridgeTest {
         error("no case $id")
     }
 
+    /** J751 A-1 (D-04, D-05): a backup that strict base64 refuses is the neutral no-data form: not failed, no uiKey, no failureClass, no offer. */
+    @Test
+    fun malformedBackupIsTheNeutralNoDataForm() {
+        val chain = FakeChain(true, true, identityOf("P3"), "not-base64 !!")
+        val got = PgpRestoreBridge.evaluate(machineFor(chain, NativeTestFiles()))
+        assertEquals("undetermined", got.getString("state"))
+        assertEquals("not_ready", got.getString("code"))
+        assertFalse(got.getBoolean("offerEntry"))
+        assertTrue("uiKey is absent", got.isNull("uiKey"))
+        assertFalse("no failureClass (J769 F4)", got.has("failureClass"))
+    }
+
+    /** J751 A-4: a failed chain read or a failed IPFS (backup) read is undetermined, never a failure or an offer; the fake chain throws on any write. */
+    @Test
+    fun chainOrBackupReadFailureIsUndeterminedAndWritesNothing() {
+        val text = backupOf("B_WRONG_PW")
+        for (chain in listOf(FakeChain(false, true, identityOf("P3"), text), FakeChain(true, false, identityOf("P3"), text))) {
+            val got = PgpRestoreBridge.evaluate(machineFor(chain, NativeTestFiles()))
+            assertEquals("undetermined", got.getString("state"))
+            assertFalse(got.getBoolean("offerEntry"))
+            assertFalse("no failureClass (J769 F4)", got.has("failureClass"))
+        }
+    }
+
     @Test
     fun evaluateCasesMatchTheVectorAckAndWriteNothing() {
         for (id in listOf("C-01", "C-03")) {
@@ -115,7 +140,8 @@ class PgpRestoreBridgeTest {
             val got = PgpRestoreBridge.evaluate(machine)
             val want = c.getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
             assertEquals(id, if (id == "C-02") "undetermined" else want.getString("state"), got.getString("state"))
-            assertEquals(id, want.optString("failureClass", "").ifEmpty { null }, got.optString("failureClass", "").ifEmpty { null })
+            // J751 A-2 (J769 F4): the evaluate result never carries a failureClass (the vector's own failureClass is the old form, see KNOWN_STALE C-01).
+            assertFalse("$id: evaluate carries no failureClass", got.has("failureClass"))
             assertEquals(id, if (id == "C-02") "not_ready" else want.optString("code", "").ifEmpty { null }, got.optString("code", "").ifEmpty { null })
             assertEquals(id, if (id == "C-02") false else want.getBoolean("offerEntry"), got.getBoolean("offerEntry"))
             assertEquals(id, if (id == "C-02") null else want.optString("uiKey", "").ifEmpty { null }, got.optString("uiKey", "").ifEmpty { null })

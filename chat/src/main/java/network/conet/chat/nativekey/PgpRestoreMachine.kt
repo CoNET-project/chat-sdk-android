@@ -700,7 +700,8 @@ internal class PgpRestoreMachine(
             val armorBytes = when (val d = NativePgpBackup.decryptClassified(forms, text)) {
                 is NativePgpBackup.Decode.Plain -> d.bytes
                 is NativePgpBackup.Decode.InvalidFormat -> {
-                    dev.ui = PgpRestoreUi("undetermined", code = "pgp_source_unavailable")
+                    // J751 A-1 (D-04, D-05): a malformed backup is the neutral no-data form at the bridge (state undetermined, not_ready, no uiKey).
+                    dev.ui = PgpRestoreUi("undetermined", code = "pgp_backup_malformed")
                     return "undetermined"
                 }
                 else -> null
