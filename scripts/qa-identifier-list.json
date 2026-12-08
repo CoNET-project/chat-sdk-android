@@ -86,6 +86,9 @@
     ],
     "scripts_not_in_chain": [
       "scripts/"
+    ],
+    "test_fixtures": [
+      "chat/src/testFixtures/"
     ]
   },
   "exempt_paths": [
