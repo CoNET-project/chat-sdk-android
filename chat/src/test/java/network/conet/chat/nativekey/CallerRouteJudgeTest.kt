@@ -57,7 +57,7 @@ class CallerRouteJudgeTest {
         CallKeyJudgeFlow.incomingWorkWith(store(), caller, local, CallKeyStore.epochOf(local), rpcFor = { rpc })()
 
     /** A route that is empty on the chain is unconfirmed, and nothing is written: the key is on the chain but the route is not. */
-    @Test fun aKeyWithAnEmptySearchKeyRouteIsUnconfirmedAndWritesNothing() {
+    @Test fun aKeyWithAnEmptyRouteIsUnconfirmedAndWritesNoPin() {
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(chain(route = null)))
         assertTrue(store().read(local) is CallKeyStore.Read.Missing)
     }

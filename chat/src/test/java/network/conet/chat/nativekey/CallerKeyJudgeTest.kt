@@ -222,6 +222,17 @@ class CallerKeyJudgeTest {
     }
 
     /**
+     * A pinned primary whose sign-only subkey has expired, beside a valid encryption subkey, passes the same pin (pass_same). Only the
+     * encryption-capable subkeys decide expiry and revocation; a sign-only subkey does not.
+     */
+    @Test fun aPinnedPrimaryWithAnExpiredSignOnlySubkeyAndAValidEncryptionSubkeyPassesSame() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day, flags = KeyFlags.SIGN_DATA, expireSec = 86_400), SubSpec(1 * day)), now)
+        seedPin("openpgp:${k.primaryFingerprint}")
+        assertEquals(CallerKeyJudge.Verdict.PASS_SAME, judge(rpc(k.subKeyIds[1], armor = k.armor)))
+        assertEquals("openpgp:${k.primaryFingerprint}", pinOf()!!.fp)
+    }
+
+    /**
      * An empty route on the chain is unconfirmed, and nothing is written: the key is on the chain, the caller's route is not. (The route is the
      * chain's own `searchKey`; the configured endpoint never stands in for it.)
      */
