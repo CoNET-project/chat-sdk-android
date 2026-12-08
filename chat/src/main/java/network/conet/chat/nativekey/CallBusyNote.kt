@@ -52,7 +52,8 @@ internal object CallBusyNote {
         epoch: Long, sink: CallKeyNotes.Sink?, hop: (() -> Unit) -> Unit,
     ) {
         val at = createdAt ?: nowMs
-        CallKeyNotes.enqueue(store, localEoa, entryFor(callId, sessionId, peer, at), nowMs, epoch)
+        val note = CallKeyNotes.pendingOf(entryFor(callId, sessionId, peer, at), CallKeyNotes.KIND_BUSY, sessionId)
+        CallKeyNotes.enqueue(store, localEoa, note, nowMs, epoch)
         sink?.let { CallKeyNotes.drain(store, localEoa, nowMs, it, epoch, hop) }
     }
 

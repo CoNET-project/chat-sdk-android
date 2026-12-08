@@ -15,6 +15,23 @@ import java.io.File
 internal object CallKeyNotes {
     const val KEY_MISMATCH = "key_mismatch"
 
+    /** The kinds of a queued note: a key-mismatch note, or the busy note of a silenced call. A note without a kind is a key-mismatch note. */
+    const val KIND_KEYJUDGE = "keyjudge"
+    const val KIND_BUSY = "busy"
+
+    /** The kind of a queued note. A note queued before kinds existed has none, and is read as a key-mismatch note. */
+    fun kindOf(note: JSONObject): String = note.optString("kind", KIND_KEYJUDGE)
+
+    /** A queued note with its kind and the session id it was queued for. Local only: these two fields never leave the queue. */
+    fun pendingOf(entry: JSONObject, kind: String, sessionId: String): JSONObject =
+        JSONObject(entry.toString()).put("kind", kind).put("sessionId", sessionId)
+
+    /** The history entry of a queued note, without the queue-only fields, so the history keeps the entry shape it always had. */
+    private fun historyEntryOf(note: JSONObject): JSONObject = JSONObject(note.toString()).apply {
+        remove("kind")
+        remove("sessionId")
+    }
+
     /** The part of the history store the notes need, so the drain can be tested without the store. */
     interface Sink {
         fun ready(): Boolean
@@ -50,7 +67,7 @@ internal object CallKeyNotes {
      */
     fun noteEntry(verdict: CallerKeyJudge.Verdict, callId: String, sessionId: String, peer: String, createdAt: Long?): JSONObject? {
         if (!shouldWrite(verdict) || createdAt == null) return null
-        return entryFor(callId, sessionId, peer, createdAt)
+        return pendingOf(entryFor(callId, sessionId, peer, createdAt), KIND_KEYJUDGE, sessionId)
     }
 
     /** The expiry of an offer signal's JSON, or null when it is absent, not a number, or not JSON. */
@@ -102,7 +119,11 @@ internal object CallKeyNotes {
         for (entry in account.notes.toList()) {
             val sendId = entry.optString("sendId", "")
             if (sendId.isEmpty()) continue
-            sink.append(entry) { ok ->
+            // Both known kinds are appended as they are: a key-mismatch note was judged when it was queued, and a busy note never goes through a
+            // judgement. A kind this build does not know stays queued and is not written.
+            val kind = kindOf(entry)
+            if (kind != KIND_KEYJUDGE && kind != KIND_BUSY) continue
+            sink.append(historyEntryOf(entry)) { ok ->
                 if (ok) hop { removeSent(store, localEoa, sendId, nowMs, epoch) }
             }
         }
@@ -175,7 +196,7 @@ internal object CallKeyNotes {
         val expired = account.dropExpiredAwaiting(nowMs)
         val waiting = account.takeAwaiting(awaitKeyOf(callId, sessionId))
         if (waiting != null) {
-            val note = entryFor(callId, sessionId, waiting.optString("peer", ""), createdAt)
+            val note = pendingOf(entryFor(callId, sessionId, waiting.optString("peer", ""), createdAt), KIND_KEYJUDGE, sessionId)
             account.addNote(note)
         }
         if (waiting != null || expired) store.writeIfCurrent(account, nowMs, epoch)

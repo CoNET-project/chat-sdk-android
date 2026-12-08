@@ -97,4 +97,58 @@ class CallBusyNoteTest {
         assertEquals(7_000L, sink.appended.single().getLong("ts"))
         assertFalse(pending().isNotEmpty())
     }
+
+    // ---- queued items carry their kind and session id (local only) ----------------------------------------------------------
+
+    @Test fun aQueuedBusyNoteCarriesItsKindAndSessionId() {
+        CallBusyNote.record(store(), local, callId, sessionId, peer, 1_000L, 1_000L, epoch(), FakeSink(isReady = false)) { it() }
+        val queued = pending().single()
+        assertEquals("busy", queued.getString("kind"))
+        assertEquals(sessionId, queued.getString("sessionId"))
+    }
+
+    @Test fun aQueuedBusyNoteReadsBackItsCallIdAndSessionId() {
+        CallBusyNote.record(store(), local, callId, sessionId, peer, 1_000L, 1_000L, epoch(), FakeSink(isReady = false)) { it() }
+        val queued = pending().single()
+        assertEquals(sessionId, queued.getString("sessionId"))
+        assertEquals(callId, JSONObject(queued.getString("body")).getJSONObject("callRecord").getString("callId"))
+    }
+
+    @Test fun aBusyNoteQueuedWhileTheHistoryIsNotReadyIsWrittenOnceAndWithoutTheQueueFields() {
+        val sink = FakeSink(isReady = false)
+        CallBusyNote.record(store(), local, callId, sessionId, peer, 1_000L, 1_000L, epoch(), sink) { it() }
+        assertEquals(0, sink.appended.size)
+        sink.isReady = true
+        CallKeyNotes.drain(store(), local, 1_001L, sink) { it() }
+        CallKeyNotes.drain(store(), local, 1_002L, sink) { it() }
+        assertEquals("written once", 1, sink.appended.size)
+        assertFalse("the history entry has no kind", sink.appended.single().has("kind"))
+        assertFalse("the history entry has no session id", sink.appended.single().has("sessionId"))
+    }
+
+    @Test fun aPendingNoteWithoutAKindIsReadAsAKeyMismatchNote() {
+        // The shape queued before kinds existed: no kind key, no session id key.
+        CallKeyNotes.enqueue(store(), local, CallKeyNotes.entryFor(callId, sessionId, peer, 5L), 5L)
+        assertFalse(pending().single().has("kind"))
+        val sink = FakeSink(isReady = true)
+        CallKeyNotes.drain(store(), local, 6L, sink) { it() }
+        assertEquals(1, sink.appended.size)
+        assertEquals("keyjudge:$callId:$sessionId", sink.appended.single().getString("sendId"))
+        assertEquals(0, pending().size)
+    }
+
+    @Test fun aNewKeyMismatchNoteIsQueuedWithItsKindAndSessionId() {
+        val note = CallKeyNotes.noteEntry(CallerKeyJudge.Verdict.DENY_MISMATCH, callId, sessionId, peer, 5L)
+        assertEquals("keyjudge", note!!.getString("kind"))
+        assertEquals(sessionId, note.getString("sessionId"))
+    }
+
+    @Test fun aQueuedNoteOfAnUnknownKindStaysQueuedAndIsNotWritten() {
+        val unknown = CallKeyNotes.pendingOf(CallKeyNotes.entryFor(callId, sessionId, peer, 5L), "future", sessionId)
+        CallKeyNotes.enqueue(store(), local, unknown, 5L)
+        val sink = FakeSink(isReady = true)
+        CallKeyNotes.drain(store(), local, 6L, sink) { it() }
+        assertEquals(0, sink.appended.size)
+        assertEquals(1, pending().size)
+    }
 }
