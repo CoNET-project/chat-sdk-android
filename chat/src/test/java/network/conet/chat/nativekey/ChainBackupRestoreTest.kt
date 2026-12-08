@@ -64,6 +64,16 @@ class ChainBackupRestoreTest {
     }
 
     @Test
+    fun aBackupThatOpensToBytesThatAreNotUtf8IsInvalidFormatNotInvalidPrivate() {
+        // J751 D304 p4 (J832 condition 1): iOS String(data:encoding:.utf8) is nil for these bytes, so iOS retries; here it is InvalidFormat (retry).
+        val notUtf8 = NativePgpBackup.encryptArmor(forms()!!.single(), byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x41), ByteArray(12))
+        assertEquals(ChainBackupRestore.Candidate.InvalidFormat, ChainBackupRestore.candidate(FakeChain(record = id, backup = notUtf8), forms))
+        // The same key with well-formed UTF-8 text that holds no private key block stays invalid_private.
+        val utf8 = NativePgpBackup.encryptArmor(forms()!!.single(), "not a private key".toByteArray(Charsets.UTF_8), ByteArray(12))
+        assertEquals(ChainBackupRestore.Candidate.InvalidPrivate, ChainBackupRestore.candidate(FakeChain(record = id, backup = utf8), forms))
+    }
+
+    @Test
     fun theGlobalOpenPgpFlagStaysFalse() {
         // The recovery gate does not read it; the migration and the first-run import still do.
         assertTrue(!PgpMigrationPolicy.OPENPGP_APPROVED)

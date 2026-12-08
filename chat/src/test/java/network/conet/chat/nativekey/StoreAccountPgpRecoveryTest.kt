@@ -202,6 +202,7 @@ class StoreAccountPgpRecoveryTest {
             assertEquals(code, "not_ready", evaluated.getString("code"))
             assertEquals("undetermined", evaluated.getString("state"))
             assertTrue("the bridge shows no entry (neutral form): $code", !evaluated.getBoolean("offerEntry"))
+            assertMachineFailed(machine, code)
             assertTrue(machine.devices.getValue(PgpRestoreBridge.DEVICE).active.state() is NativePgpVault.State.NoKey)
         }
     }
@@ -357,6 +358,13 @@ class StoreAccountPgpRecoveryTest {
 
     private fun activeOf(m: PgpRestoreMachine) = m.devices.getValue(PgpRestoreBridge.DEVICE).active
 
+    /** The machine's own failure: state failed and the fine pgp_* code it keeps (the bridge shows only the neutral form). */
+    private fun assertMachineFailed(m: PgpRestoreMachine, code: String) {
+        val ui = m.devices.getValue(PgpRestoreBridge.DEVICE).ui
+        assertEquals("machine state for $code", "failed", ui.state)
+        assertEquals("machine code", code, ui.code)
+    }
+
     @Test
     fun theOldKeyThatIsTheRegisteredIdentityRestoresWithoutAChainBackup() {
         // The approval flag is not involved: the machine checks the master fingerprint and the subkey keyId, as it does for the backup.
@@ -387,6 +395,7 @@ class StoreAccountPgpRecoveryTest {
     fun anOldKeyThatCannotBeReadIsNoSourceAndNothingIsGeneratedWhenTheBackupIsMissing() {
         val m = machineWith(FakeChain(record = own.identity, backup = ""), shipped = { throw java.io.IOException("unreadable") })
         val result = PgpRestoreBridge.evaluate(m)
+        assertMachineFailed(m, "pgp_backup_missing")
         // J789 / J801 A3: the neutral no-data form on the bridge (no entry); the machine keeps failed internally.
         assertEquals("undetermined", result.getString("state"))
         assertEquals("not_ready", result.getString("code"))
@@ -398,6 +407,7 @@ class StoreAccountPgpRecoveryTest {
     fun aKeyThatIsNotTheRegisteredIdentityAndNoBackupIsTheNeutralNoDataFormOnly() {
         val m = machineWith(FakeChain(record = own.identity, backup = ""), shipped = { other.privateArmor })
         val result = PgpRestoreBridge.evaluate(m)
+        assertMachineFailed(m, "pgp_backup_missing")
         assertEquals("undetermined", result.getString("state"))
         assertTrue("no entry on the bridge", !result.getBoolean("offerEntry"))
         assertTrue(activeOf(m).state() is NativePgpVault.State.NoKey)

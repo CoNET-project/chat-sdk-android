@@ -12,8 +12,9 @@ import java.security.SecureRandom
  *  - The native PGP vault holds a record (L, ready): K_pgp is written from it, and L is never deleted (the original path, unchanged).
  *  - The vault slot is empty: [AutoRecovery]: the registered public key is read (one CoNET public node, 0.2.34), a candidate (the old key in the SDK
  *    store, then the chain backup) signs a fresh challenge that the registered key verifies, and only then is the vault written, then K_pgp mirrored.
- *  - A registration this device cannot recover (no backup, a backup it cannot open, or one that does not verify): the first identity replaces it with a
- *    new key (rotation, 0.2.34), read back before it becomes the active identity.
+ *  - A registration this device cannot recover (no backup, a backup it cannot open, a backup that opens but holds no private key block, or a backup key
+ *    that is not the registered identity): the first identity replaces it with a new key (rotation, 0.2.34), read back before it becomes the active identity.
+ *    A candidate that fails the signature check (verify_failed), or cannot be signed or verified, is retried and never replaces the registration.
  *  - Anything else, or a source that does not verify: pgp_migration_retry, never a silent new key. A new key is generated only by the first identity
  *    (no registration on the chain), or by the rotation above; this function does not generate it by a click.
  */

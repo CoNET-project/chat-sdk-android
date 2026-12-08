@@ -68,7 +68,11 @@ class RotationFourClassesTest {
         chain: PgpRestoreChain,
         k: AccountPgpK = w.k,
         legacy: BeamioChatPgpStore.LegacyCopy? = null,
-    ): AutoRecovery.Outcome = AutoRecovery.recover(w.account, w.dev.active, k, chain, legacy, { listOf(password) }, 1L, w.random, null) { LockState.UNLOCKED }
+        signer: RecoveryChallengeGate.ChallengeSigner? = null,
+    ): AutoRecovery.Outcome = AutoRecovery.recover(w.account, w.dev.active, k, chain, legacy, { listOf(password) }, 1L, w.random, signer) { LockState.UNLOCKED }
+
+    /** The chain backup of [key] (the registered identity of the test) sealed with the account key, as a legacy backup is. */
+    private fun sealedOf(key: RecPgp): String = NativePgpBackup.encryptArmor(password, key.privateArmor.toByteArray(Charsets.UTF_8), ByteArray(12))
 
     /** Nothing reached the vault or K_pgp: no write, delete or rename. */
     private fun assertNothingWritten(w: FiWorld) {
@@ -204,5 +208,69 @@ class RotationFourClassesTest {
         assertEquals("recovery_recheck", w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run().code)
         assertTrue("nothing submitted", w.posts.isEmpty())
         assertNull("nothing pending", w.pendingIdentity())
+    }
+
+    // ---- J751 D304 p4 (J832 condition 1, and the chain-backup negatives of J832 problem 5) ----------------------------------------------
+
+    @Test
+    fun aBackupThatDecryptsToBytesThatAreNotUtf8NeverRotatesAndWritesNothing() {
+        val w = FiWorld()
+        val own = RecKeys.generate(w.account, w.random)
+        val notUtf8 = NativePgpBackup.encryptArmor(password, byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x00, 0x41), ByteArray(12))
+        val out = recover(w, chainOf(w, own, notUtf8))
+        assertEquals("invalid_format", out.sources["chain_backup"])
+        assertFalse("iOS retries on this plaintext: not a rotation class", out.definitive)
+        assertEquals("pgp_migration_retry", out.expect.action)
+        assertNothingWritten(w)
+        // The same account key and well-formed UTF-8 text without a private key block is still a rotation class.
+        val w2 = FiWorld()
+        val own2 = RecKeys.generate(w2.account, w2.random)
+        val utf8 = NativePgpBackup.encryptArmor(password, "not a private key".toByteArray(Charsets.UTF_8), ByteArray(12))
+        val rotates = recover(w2, chainOf(w2, own2, utf8))
+        assertEquals("invalid_private", rotates.sources["chain_backup"])
+        assertTrue("well-formed UTF-8 without a private key block is invalid_private", rotates.definitive)
+    }
+
+    @Test
+    fun aChainBackupThatFailsTheSignatureCheckIsUndecidedAndNeverRotates() {
+        // The backup holds the registered key, but the challenge is signed by another key: the registered ring cannot verify it.
+        val w = FiWorld()
+        val own = RecKeys.generate(w.account, w.random)
+        val foreign = RecKeys.generate(w.account, w.random)
+        val foreignSecret = NativePgp.parseSecret(foreign.privateArmor)!!
+        val signedByAnother = RecoveryChallengeGate.ChallengeSigner { _, label, message ->
+            NativePgp.signDocument(foreignSecret, "", label, message, NativePgp.SIG_CANONICAL_TEXT)
+        }
+        val out = recover(w, chainOf(w, own, sealedOf(own)), signer = signedByAnother)
+        assertEquals("verify_failed", out.sources["chain_backup"])
+        assertFalse("verify_failed is retried, never a rotation", out.definitive)
+        assertNothingWritten(w)
+    }
+
+    @Test
+    fun aChainBackupThatCannotBeSignedIsUndecidedAndNeverRotates() {
+        val w = FiWorld()
+        val own = RecKeys.generate(w.account, w.random)
+        val failing = RecoveryChallengeGate.ChallengeSigner { _, _, _ -> throw IllegalStateException("signing unavailable") }
+        val out = recover(w, chainOf(w, own, sealedOf(own)), signer = failing)
+        assertEquals("sign_failed", out.sources["chain_backup"])
+        assertFalse("sign_failed is retried, never a rotation", out.definitive)
+        assertNothingWritten(w)
+    }
+
+    @Test
+    fun aLockedActiveVaultDecidesNothingEvenWhenTheChainBackupWouldRotateAndWritesNothing() {
+        val w = FiWorld()
+        val own = RecKeys.generate(w.account, w.random)
+        // A record with no marker: the active slot is Locked("marker_missing"), which is not NoKey, so nothing may be decided over it.
+        w.files.map[NativePgpVault.recName(w.account)] = ByteArray(16) { 1.toByte() }
+        val before = w.files.map.mapValues { it.value.copyOf() }
+        // On an empty vault a missing backup on a readable registration is a rotation class; on the locked slot it must not be decided.
+        val out = recover(w, chainOf(w, own, ""))
+        assertEquals("vault_locked", out.logCode)
+        assertFalse("a locked vault is retried, never decided", out.definitive)
+        assertEquals("no file added, removed or renamed", before.keys, w.files.map.keys)
+        for ((name, bytes) in before) assertTrue("unchanged: $name", bytes.contentEquals(w.files.map[name]))
+        assertNull("no K_pgp write", w.k.read(w.account, PgpMigrationPolicy.WORKSPACE))
     }
 }
