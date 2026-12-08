@@ -37,7 +37,7 @@ class VoiceV4GenerationGate(val eoa: String, val callId: String, val sessionId: 
     }
 
     @Synchronized fun bindRequest(reqId: Long, command: String): Boolean {
-        if (terminal || reqId !in 1..9007199254740991L || command !in setOf("voiceV4ResumeAnswer", "voiceV4AcceptReceived")) return false
+        if (terminal || reqId !in 1..9007199254740991L || command !in setOf("voiceV4ResumeAnswer", "voiceV4AcceptReceived", "nativeIdentityCheck")) return false
         return requests.putIfAbsent(reqId, command) == null
     }
 
