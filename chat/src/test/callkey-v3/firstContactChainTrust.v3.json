@@ -1307,14 +1307,14 @@
     },
     {
       "contactAddress": "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
-      "description": "RSA-2048 primary with one RSA-2048 encryption subkey (non-Ed25519 algorithms); the record names the subkey: first contact. Algorithm support: see rule",
+      "description": "RSA-2048 primary with one RSA-2048 encryption subkey: RSA is outside the verifiable set, so the key is refused (deny), even though the record names the subkey",
       "expect": {
         "encryptionFingerprint": "c7ab15ea8f2f3d2b9d5767d195f4052c35b73480",
         "fingerprint": "5935db3ef2bb4e082f35c3eea60dcd0b897eb163",
-        "firstPin": true,
+        "firstPin": false,
         "replacesPin": null,
-        "sendDecision": "send",
-        "verdict": "pass_first_contact"
+        "sendDecision": "hold",
+        "verdict": "deny_mismatch"
       },
       "id": "FC-74",
       "read": {
@@ -1335,7 +1335,7 @@
   "generator": "scripts/gen-call-key-vectors.js",
   "keysFile": "callKeyVectorKeys.v3.json",
   "referenceDate": "2026-12-07T00:00:00.000Z",
-  "rule": "A read that reaches a result is judged on its key. (a) A stored pin equal to the key primary fingerprint is pass_same; the record is not consulted. (b) Otherwise the key must be exactly one valid encryption subkey (not revoked, not expired, binding signature valid, no other subkey), and the record must come from the whitelisted AddressPGP contract on its chain, for this contact address, with its id naming that subkey: pass_first_contact (no pin) or pass_changed (the pin differs; replacesPin is the old pin). (c) Any other read that reached a result is deny_mismatch (no record, unreadable key, ambiguity, failed exception). A record read from a source whose chain id does not match the whitelisted chain (FC-32, FC-33, FC-36, FC-37) is deny_mismatch: the read reached a result. A read that did not reach a result (network error, timeout, runtime eth_chainId not 224422 (FC-45), internal fault, empty route) is unconfirmed. The signature or key algorithm is not implemented by this client (the packet parses, the algorithm ID is known or in the experimental range, but this end cannot verify it) → unconfirmed. A packet that does not parse is unreadable → deny_mismatch. Algorithms: the vectors cover Curve25519 account keys and one RSA-2048 primary with an RSA-2048 encryption subkey (FC-74). Support for these algorithms in the three clients is not yet compared.",
+  "rule": "A read that reaches a result is judged on its key. (a) A stored pin equal to the key primary fingerprint is pass_same; the record is not consulted. (b) Otherwise the key must be exactly one valid encryption subkey (not revoked, not expired, binding signature valid, no other subkey), and the record must come from the whitelisted AddressPGP contract on its chain, for this contact address, with its id naming that subkey: pass_first_contact (no pin) or pass_changed (the pin differs; replacesPin is the old pin). (c) Any other read that reached a result is deny_mismatch (no record, unreadable key, ambiguity, failed exception). A record read from a source whose chain id does not match the whitelisted chain (FC-32, FC-33, FC-36, FC-37) is deny_mismatch: the read reached a result. A read that did not reach a result (network error, timeout, runtime eth_chainId not 224422 (FC-45), internal fault, empty route) is unconfirmed. A key outside the verifiable set below is deny_mismatch, whether or not its packets parse, including an algorithm ID that is known or in the experimental range. A packet that does not parse is unreadable → deny_mismatch. Verifiable set (the same in the PWA and both SDKs): the primary key is EdDSA (22) on Ed25519; every subkey is ECDH (18) on Curve25519 (encrypting) or EdDSA (22) on Ed25519 (signing); every self-certification and binding signature uses SHA-256, SHA-384 or SHA-512. A key outside it, such as RSA (FC-74), DSA, ECDSA or SHA-1, is deny_mismatch.",
   "schema": "beamio.firstContactChainTrust.v3",
   "whitelist": [
     {

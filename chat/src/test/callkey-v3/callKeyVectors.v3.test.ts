@@ -158,8 +158,8 @@ describe('the PWA decision against the v3 verdict', () => {
 		expect(c && (await pwaVerdict(c))).toBe('pass_first_contact')
 	})
 
-	it('FC-74, the RSA-2048 primary with an RSA-2048 encryption subkey, is first contact on the PWA rule (algorithm support: see rule)', async () => {
+	it('FC-74, the RSA-2048 primary with an RSA-2048 encryption subkey, is refused on the PWA rule (RSA is outside the verifiable set)', async () => {
 		const c = v3.cases.find((x) => x.id === 'FC-74')
-		expect(c && (await pwaVerdict(c))).toBe('pass_first_contact')
+		expect(c && (await pwaVerdict(c))).toBe('deny_mismatch')
 	})
 })

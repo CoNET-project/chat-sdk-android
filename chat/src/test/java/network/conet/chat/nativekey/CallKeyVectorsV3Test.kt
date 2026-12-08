@@ -16,19 +16,22 @@ import java.security.MessageDigest
 /**
  * The shared call-key verdict vectors, v3, run on the Android side.
  *
- * Source: CoNET-project/beamio-UI, branch main, commit 0fe3e4aa1ef5a1cbcf8493e46cea01463f5b1cea. The three files in `src/test/callkey-v3/` are
- * byte-identical copies (see SOURCE.md there):
- *   firstContactChainTrust.v3.json  e0e8702a7a5fa1c45160fc522287cae0967570363e9d57f67fceccb83290c728
+ * Source: CoNET-project/beamio-UI, branch main, commit 0fe3e4aa1ef5a1cbcf8493e46cea01463f5b1cea, for callKeyVectorKeys.v3.json. The chain vector
+ * firstContactChainTrust.v3.json is taken from beamio-UI branch fix/fc74-deny-vector, commit b32685d0c39251fd3691941b836c0ad9dc3e4c41 (not pushed; a
+ * local full-run basis only; repin it to the beamio-UI main push head before any formal build). The test file callKeyVectors.v3.test.ts is the
+ * 0fe3e4aa copy with its FC-74 expectation changed to deny_mismatch (lines 161 to 163, as in beamio-UI commit 1e70cc9f), so it is no longer
+ * byte-identical to an upstream commit (see SOURCE.md there). The three files in `src/test/callkey-v3/`:
+ *   firstContactChainTrust.v3.json  0ffa356662c2c37e69347eed620d12633a0fec11efed58a3e282f8f9927841fe
  *   callKeyVectorKeys.v3.json       d95e4d4a6517b80db115b7bcce4d9b34959446d99078bbc94230ff43fe03b5c3
- *   callKeyVectors.v3.test.ts       157b3089fb7102efcfb9b43e001f26b5244bbd9cea8f75a5ad4cdb9f4790d43e
+ *   callKeyVectors.v3.test.ts       15ed6f4b38210263da9047b555f637cb079b88c534d101faf79ab7e050753208
  *
  * The expectations are the shared ones and are not changed here. Each case runs through the Android read and judgement: the chain record is
  * encoded from the case's own `read` values (armor, key id), and the pin from `storedVerifiedFingerprint`. The route of an ok read is served by the
  * chain's `searchKey` answer (see [searchKeyOf]), which the judgement reads itself. The `source` of an ok read is passed as the read's source (chain id, contract, queried address):
  * a chain id that is not a JSON number is passed as absent, and a null source as null. The judgement checks the source.
  *
- * Every case is asserted on its verdict and its primary fingerprint. The encryption fingerprint is asserted for every case except the two whose
- * encryption subkeys tie on creation time: those are asserted on the verdict only, since the encryption field is not used under a deny.
+ * Every case is asserted on its verdict and its primary fingerprint. The encryption fingerprint is asserted for every case except those in
+ * [ENCRYPTION_NOT_ASSERTED] (FC-62, FC-63, FC-74): those are asserted on the verdict only, since the encryption field is not used under a deny.
  */
 class CallKeyVectorsV3Test {
     private val now = System.currentTimeMillis()
@@ -192,26 +195,31 @@ class CallKeyVectorsV3Test {
         assertEquals(emptyList<String>(), verdictRows())
     }
 
-    /** The case is found by its read's user key ID, the RSA primary with an RSA encryption subkey in the shared vectors. */
-    @Test fun aRsaPrimaryAndRsaSubkeyIsFirstContact() {
+    /**
+     * The case is found by its read's user key ID, the RSA primary with an RSA encryption subkey (FC-74). RSA is outside the verifiable set, so the
+     * key is refused as deny_mismatch even though the record names the subkey (the b32685d0 vector).
+     */
+    @Test fun aRsaPrimaryAndRsaSubkeyIsDenied() {
         val rsaCase = cases().single { it.optJSONObject("read")?.optString("userPgpKeyID") == "95F4052C35B73480" }
-        assertEquals("pass_first_contact", judged(rsaCase))
+        assertEquals("deny_mismatch", judged(rsaCase))
     }
 
     companion object {
         private const val VECTORS = "firstContactChainTrust.v3.json"
         private const val KEYS = "callKeyVectorKeys.v3.json"
         private const val TEST_TS = "callKeyVectors.v3.test.ts"
-        private const val SHA_VECTORS = "e0e8702a7a5fa1c45160fc522287cae0967570363e9d57f67fceccb83290c728"
+        private const val SHA_VECTORS = "0ffa356662c2c37e69347eed620d12633a0fec11efed58a3e282f8f9927841fe"
         private const val SHA_KEYS = "d95e4d4a6517b80db115b7bcce4d9b34959446d99078bbc94230ff43fe03b5c3"
-        private const val SHA_TEST = "157b3089fb7102efcfb9b43e001f26b5244bbd9cea8f75a5ad4cdb9f4790d43e"
+        private const val SHA_TEST = "15ed6f4b38210263da9047b555f637cb079b88c534d101faf79ab7e050753208"
         private val VERDICTS = listOf("pass_same", "pass_first_contact", "pass_changed", "deny_mismatch", "unconfirmed")
 
         /**
-         * The two cases whose two usable encryption subkeys tie on creation time. The vector holds the subkey another implementation selects; the
-         * encryption field is not used under a deny, so these are asserted on the verdict only. The shared algorithm table records the field.
+         * FC-62 and FC-63: the two usable encryption subkeys tie on creation time, and the vector holds the subkey another implementation selects.
+         * FC-74: an RSA primary with an RSA encryption subkey, refused as deny_mismatch. This side verifies only the SDK's key form (EdDSA 22 primary,
+         * ECDH 18 subkey, SHA-2), so it selects no subkey for FC-74. The encryption field is not used under a deny, so these three are asserted on
+         * the verdict only. The shared algorithm table records the field.
          */
-        private val ENCRYPTION_NOT_ASSERTED = setOf("FC-62", "FC-63")
+        private val ENCRYPTION_NOT_ASSERTED = setOf("FC-62", "FC-63", "FC-74")
 
         private const val ROUTE_KEY_ID = "0A1F020087998A06"
     }
