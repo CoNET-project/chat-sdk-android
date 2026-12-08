@@ -246,7 +246,9 @@ internal class FirstIdentityCoordinator(
             is AccountPgpK.ImportCandidate.Unknown -> return Result.RetryLater("k_import_unconfirmed")
         } else null
         val trustedLegacy = if (!rotating) {
-            // A key an older build left in the SDK store is not replaced by a generated one (local PGP, unknown, or present: no generation).
+            // An older build's key in the SDK store is adopted only when the three proofs pass. A refusal (including a run with no gate
+            // account) takes nothing from it and the identity is generated; the legacy copy stays in its store. An unknown verdict or an
+            // unreadable legacy key waits (RetryLater) and generates nothing.
             when (legacyKeyPresent()) {
                 null -> return Result.RetryLater("legacy_unreadable")
                 true -> {
