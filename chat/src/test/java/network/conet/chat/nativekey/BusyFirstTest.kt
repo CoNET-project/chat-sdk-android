@@ -267,4 +267,24 @@ class BusyFirstTest {
         assertEquals("the redelivery is not judged", 0, judged)
         assertEquals("the note is appended once", 1, sink.appendCalls)
     }
+
+    @Test fun busyFirst_redeliveredSilentOfferKeepsOneBusyRow() {
+        NativeBusyGate.register { _, _ -> true }
+        // The history is not ready: two deliveries of the same silent offer (a redelivery, or the same offer on a second route) queue one note.
+        val sink = KeyedSink(ready = false)
+        val c = hex(0x1901)
+        val s = hex(0x1902)
+        var judged = 0
+        assertTrue(NativeBusyGate.routeOffer(local, c, s, silent = silentAction(c, s, sink, 9_000L), judge = { judged++ }))
+        assertTrue(NativeBusyGate.routeOffer(local, c, s, silent = silentAction(c, s, sink, 9_000L), judge = { judged++ }))
+        sink.ready = true
+        CallKeyNotes.drain(store(), local, now + 1, sink) { it() }
+        assertEquals("the two deliveries write one busy row", 1, sink.appendCalls)
+        // A delivery after the row is written writes no second row.
+        assertTrue(NativeBusyGate.routeOffer(local, c, s, silent = silentAction(c, s, sink, 9_000L), judge = { judged++ }))
+        CallKeyNotes.drain(store(), local, now + 2, sink) { it() }
+        assertEquals("a later delivery writes no second row", 1, sink.appendCalls)
+        assertEquals("the one row is the busy row of this call", setOf("phone:$s:busy"), sink.stored.keys)
+        assertEquals("the offer is never judged", 0, judged)
+    }
 }
