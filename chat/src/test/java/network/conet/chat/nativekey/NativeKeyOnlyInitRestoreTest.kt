@@ -210,12 +210,17 @@ class NativeKeyOnlyInitRestoreTest {
         assertStillKeyOnlyA3()
     }
 
+    /**
+     * Init does not compare the payload's account with the vault: the answer is not an address_mismatch refusal. It carries no error, and the
+     * vault files are left as they were.
+     */
     @Test
-    fun cPayloadForAnotherAccountIsRefusedAndNothingChanges() {
+    fun cPayloadForAnotherAccountIsNotComparedAndNothingChanges() {
         corruptA3()
         val before = vaultSnapshot()
         val answer = reply(validInit(otherEoa))
-        assertEquals(answer.toString(), "address_mismatch", answer.getString("error"))
+        assertEquals(answer.toString(), "ready", answer.getString("type"))
+        assertFalse(answer.toString(), answer.has("error"))
         assertEquals("vault files unchanged", before, vaultSnapshot())
         assertStillKeyOnlyA3()
     }
@@ -240,5 +245,55 @@ class NativeKeyOnlyInitRestoreTest {
         val ws = walletStatus()
         assertEquals(ws.toString(), "unlocked", ws.getString("status"))
         assertEquals("$eoa:default", ws.getString("accountKey"))
+    }
+
+    // ---- e: call keys are grouped per wallet (冷启动唯一变量 第 9 条 (3): 分组只做隔离，不删除别组; J632 第 2 项) ----
+
+    /** The call keys of [account] as the SDK stores them (callkeys_v1/<eoa>.json), with one pinned contact. Returns the contact's address. */
+    private fun writeCallKeysFor(account: String): String {
+        val address = "0x" + "33".repeat(20)
+        val acc = CallKeyStore.Account(account)
+        acc.contacts[address] = CallKeyStore.Pin(
+            fp = "openpgp:" + "%040x".format(7), encFp = "", recordKeyId = "", chainId = 224422L,
+            pinnedAt = 1L, via = "first_contact", prev = null,
+        )
+        check(CallKeyStore(File(dir, CallKeyStore.DIRECTORY)).write(acc, System.currentTimeMillis()))
+        return address
+    }
+
+    private fun callKeysFileOf(account: String) = File(dir, "${CallKeyStore.DIRECTORY}/$account.json")
+
+    /** Switching to another account keeps the switched-away account's call keys, and its judgement still passes once it is switched back. */
+    @Test
+    fun eSwitchingAccountKeepsTheCallKeysAndJudgementOfTheAccountSwitchedAway() {
+        val address = writeCallKeysFor(eoa)
+        val now = System.currentTimeMillis()
+        CallKeyJudgeFlow.shared.settleNow(eoa, "call-e", "sid-e", address, now + 600_000L, CallerKeyJudge.Verdict.PASS_SAME)
+        assertTrue(CallKeyJudgeFlow.shared.passed(eoa, "call-e", "sid-e", now))
+        val first = reply(validInit(eoa))
+        assertEquals(first.toString(), "ready", first.getString("type"))
+        val switched = reply(validInit(otherEoa))
+        assertEquals("the switch to another account: $switched", "ready", switched.getString("type"))
+        assertTrue("the switched-away account keeps its call keys file", callKeysFileOf(eoa).isFile)
+        val back = reply(validInit(eoa))
+        assertEquals(back.toString(), "ready", back.getString("type"))
+        val read = CallKeyStore(File(dir, CallKeyStore.DIRECTORY)).read(eoa)
+        assertTrue("the call keys read back after switching back: $read", read is CallKeyStore.Read.Ok)
+        val kept = (read as CallKeyStore.Read.Ok).account.contacts[address]
+        assertEquals("the pinned contact is unchanged", "openpgp:" + "%040x".format(7), kept?.fp)
+        assertTrue("the judgement still passes after switching back", CallKeyJudgeFlow.shared.passed(eoa, "call-e", "sid-e", now))
+    }
+
+    /** Clearing an account removes its call keys file, and its judgement no longer passes. The identity clear branch runs these two calls. */
+    @Test
+    fun fClearingAnAccountRemovesItsCallKeysAndItsJudgementDoesNotPass() {
+        val address = writeCallKeysFor(eoa)
+        val now = System.currentTimeMillis()
+        CallKeyJudgeFlow.shared.settleNow(eoa, "call-f", "sid-f", address, now + 600_000L, CallerKeyJudge.Verdict.PASS_SAME)
+        assertTrue(CallKeyJudgeFlow.shared.passed(eoa, "call-f", "sid-f", now))
+        assertTrue(CallKeyStore(File(dir, CallKeyStore.DIRECTORY)).clear(eoa))
+        CallKeyJudgeFlow.shared.forget(eoa)
+        assertFalse("the cleared account's call keys file is gone", callKeysFileOf(eoa).exists())
+        assertFalse("the cleared account's judgement does not pass", CallKeyJudgeFlow.shared.passed(eoa, "call-f", "sid-f", now))
     }
 }

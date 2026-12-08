@@ -882,11 +882,9 @@ object BeamioConetChatModule {
             if (running != null && running.eoa != idEoa) {
                 network.conet.chat.nativekey.VoiceEphemeral.clearAll()
                 VoiceV4CallStage.clear()
-                // The account that is switched away from keeps no contact key pins (callkeys_v1) on this device.
-                appContext?.let { app ->
-                    network.conet.chat.nativekey.CallKeyStore(File(app.noBackupFilesDir, network.conet.chat.nativekey.CallKeyStore.DIRECTORY)).clear(running.eoa)
-                }
-                network.conet.chat.nativekey.CallKeyJudgeFlow.shared.forget(running.eoa)
+                // An account switch only moves to the new account's group (callkeys_v1/<eoa>.json, the judge's cache per account). The account
+                // switched away from keeps its call keys and judgements: groups isolate, nothing is deleted (冷启动唯一变量 第 9 条 (3)).
+                // Clearing an account is a separate path (identityClear), which still clears its call keys and judgements.
             }
             // The native unlock persists across a UI lock and a hot restore (supplement 2026-11-20). Only a different account clears it.
             val nativeEoa = NativeSessionState.readyEoa()
@@ -1283,7 +1281,7 @@ object BeamioConetChatModule {
                             pauseOwed = true
                             postIdleCheck()
                         }
-                        listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+                        listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(existing, p, h, v, a) })
                         return true
                     }
                 }
@@ -1694,7 +1692,7 @@ object BeamioConetChatModule {
                     s.noPagePending -> armIfReady(ctx, s)
                     !listen.isRunning() -> {
                         Log.i(TAG, "app in the foreground ($reason); listen resumed")
-                        listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+                        listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
                     }
                     !listenConnected -> {
                         Log.i(TAG, "app in the foreground ($reason); retrying the listen now")
@@ -2052,7 +2050,7 @@ object BeamioConetChatModule {
             forget = { seenArmor.forget(it) },
             decrypt = { e ->
                 BeamioConetChatListenSession.decryptArmor(ctx, s, e.armor) { line, hash ->
-                    handleInbound(line, hash, e.viaDomain, e.armor)
+                    handleInbound(s, line, hash, e.viaDomain, e.armor)
                 }
             },
             log = { Log.i(TAG, it) },
@@ -4198,7 +4196,7 @@ object BeamioConetChatModule {
         // A pending session starts only through armIfReady, which clears the mark before it calls here (r2 R2-1 fallback).
         if (s.noPagePending) return
         ensureNetworkWatch(ctx)
-        listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+        listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
         main.post {
             // Started while the app is in the background (page reload, call push):
             // it pauses again unless a call needs it.
@@ -4303,7 +4301,7 @@ object BeamioConetChatModule {
 
     private fun reopenListen(ctx: Context, s: Session) {
         if (!sessionOwnsWallet(s)) return
-        listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+        listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
     }
 
     /**
@@ -4328,7 +4326,7 @@ object BeamioConetChatModule {
             if (quietMs < RESUME_STALE_MS) return
             Log.i(TAG, "resume: mailbox quiet ${quietMs / 1000}s; reopening the listen")
         }
-        listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(p, h, v, a) })
+        listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
     }
 
     /**
@@ -4395,9 +4393,11 @@ object BeamioConetChatModule {
 
     // ---- inbound + dual receipts -------------------------------------------------------
 
-    private fun handleInbound(plaintext: String, armorHash: String, viaDomain: String, armor: String) {
+    private fun handleInbound(origin: Session, plaintext: String, armorHash: String, viaDomain: String, armor: String) {
         val ctx = appContext ?: return
-        val s = currentSession() ?: return
+        // N61 ⑥: a frame is handled only while the session that started its listen is still the current, live session of its wallet.
+        if (!network.conet.chat.nativekey.InboundOriginGate.admits(origin, currentSession(), origin.destroyed, sessionOwnsWallet(origin))) return
+        val s = origin
         // The sender fans one message out to several entries; the mailbox then forwards each
         // copy. Identical armor (same keccak) is one message: no second event, no second receipt.
         if (armorHash.isNotEmpty() && !markSeen(armorHash)) {
@@ -4413,6 +4413,8 @@ object BeamioConetChatModule {
                     JSONObject().put("type", "event:log").put("level", "warn")
                         .put("message", "inbound verify failed — drop"),
                 )
+                // N61 ⑦: a refused frame may be judged again on its redelivery.
+                seenArmor.forget(armorHash)
                 return@verifyEnvelope
             }
             // Unknown voice* types: drop before classify (iOS BeamioVoiceMailboxGuard).
@@ -4422,6 +4424,7 @@ object BeamioConetChatModule {
                     JSONObject().put("type", "event:log").put("level", "info")
                         .put("message", "inbound unknown voice* type — drop"),
                 )
+                seenArmor.forget(armorHash)
                 return@verifyEnvelope
             }
             // Call control: one signal per frame, from the signed text (InboundCallControl). An admission refusal drops the whole frame.
@@ -4439,7 +4442,7 @@ object BeamioConetChatModule {
                 }
             }
             when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays, s.eoa, System.currentTimeMillis())) {
-                is InboundCallControl.Outcome.Refused -> return@verifyEnvelope
+                is InboundCallControl.Outcome.Refused -> { seenArmor.forget(armorHash); return@verifyEnvelope }
                 is InboundCallControl.Outcome.Deliver -> if (d.type == "voice_call_offer_v1") {
                     // The caller key judgement follows the admitted offer. Until its verdict the frame is neither delivered nor receipted.
                     // A verdict that does not pass ends the call inside the flow (and the shell is told); nothing reaches the page.
