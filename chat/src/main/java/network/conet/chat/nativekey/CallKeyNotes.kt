@@ -217,5 +217,6 @@ internal object CallKeyNotes {
         }
     }
 
-    private fun storeOf(app: Context): CallKeyStore = CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY))
+    /** The account store of the notes (the file directory of the SDK's key pins). Internal: the busy note uses the same queue. */
+    internal fun storeOf(app: Context): CallKeyStore = CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY))
 }
