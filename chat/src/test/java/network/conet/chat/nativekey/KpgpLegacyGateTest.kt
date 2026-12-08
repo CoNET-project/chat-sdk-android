@@ -43,6 +43,13 @@ class KpgpLegacyGateTest {
         assertNull(KpgpUpgrade.legacyGateEoaOf(account, null) { otherAccount })
     }
 
+    /** The vault's valid account differs from this run's account in one digit: the comparison is equality, so it is not the gate. */
+    @Test
+    fun aGateAccountDifferingInOneDigitIsNotTheGate() {
+        val nearMiss = "0x" + "ab".repeat(19) + "ac"
+        assertNull(KpgpUpgrade.legacyGateEoaOf(account, null) { nearMiss })
+    }
+
     /** No store account and no valid account readable now: no gate. */
     @Test
     fun noValidAccountNowIsNoGate() {
