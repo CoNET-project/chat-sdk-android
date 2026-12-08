@@ -119,6 +119,21 @@ class PgpMigrationTest {
         assertEquals("verified", migrationEngine(files, wrap, legacyA, ChainAnswer.Found(a.fp)).state())
     }
 
+    /**
+     * D282 add9 item 4 (J788 ⑤): a run that finds no legacy record (the production read returns null while no account is current) leaves
+     * nothing that blocks the next run. The next run that has the record migrates it, and the state reaches verified. PgpMigration.kt is not
+     * changed; this drives the same engine through its legacy seam.
+     */
+    @Test
+    fun aRunWithoutLegacyDoesNotBlockTheNextRunThatHasIt() {
+        val wrap = NativeTestWrap()
+        val files = NativeTestFiles()
+        assertEquals(MigrationCode.NONE, migrationEngine(files, wrap, null, ChainAnswer.Found(a.fp)).run().code)
+        assertEquals("none", migrationEngine(files, wrap, null, ChainAnswer.Found(a.fp)).state())
+        assertEquals(MigrationCode.OK, migrationEngine(files, wrap, legacyA, ChainAnswer.Found(a.fp)).run().code)
+        assertEquals("verified", migrationEngine(files, wrap, legacyA, ChainAnswer.Found(a.fp)).state())
+    }
+
     @Test
     fun aFailedRunIsRecordedAndStateFailedUntilARunSucceeds() {
         val wrap = NativeTestWrap()
