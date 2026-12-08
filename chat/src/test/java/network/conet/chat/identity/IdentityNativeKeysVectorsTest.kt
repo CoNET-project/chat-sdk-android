@@ -3,6 +3,7 @@ package network.conet.chat.identity
 import network.conet.chat.identity.IdentityProvisionContract.Command
 import network.conet.chat.identity.IdentityProvisionContract.NativeKeyState
 import network.conet.chat.identity.IdentityProvisionContract.Result
+import network.conet.chat.nativekey.NoKeyGate
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -11,7 +12,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * identity.native-keys.v1 against `spec/identity-native-keys-vectors.v1.json` (batch 24, sha256 88208134…).
+ * identity.native-keys.v1 against `spec/identity-native-keys-vectors.v1.json` (batch 24, sha256 c34a4a21…).
  * Synthetic material only. Checks the placement rules, canonical form N (NFKD, S removed, Mn/Me/Cf removed),
  * the key-name whitelist, eoa canonical form, PGP armor value rules, I-4 (case-insensitive names,
  * "PRIVATEKEYBLOCK" at any depth, 64-hex with 0x or 0X outside the exact path `payload.nodes`), the ready
@@ -37,7 +38,7 @@ class IdentityNativeKeysVectorsTest {
     @Test
     fun vectorFileIsTheCurrentBatchCopy() {
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        assertEquals("8820813496e715125e3690e19a5d9f9610bad7125f9377cf8fcdb33b850733b2", sha)
+        assertEquals("c34a4a2129c6880dfb8d843bf4145572cb15e074fec98867dfde477136e9063b", sha)
     }
 
     @Test
@@ -57,27 +58,35 @@ class IdentityNativeKeysVectorsTest {
     }
 
     /**
-     * Init cases whose vector expectation still states the result of the account the request carried. Under the current rule an init does
-     * not read that account: it is accepted and carries no EOA, and the session account is the one the phrase derives (asserted in
-     * NativeKeyOnlyInitRestoreTest). The vector file is updated in its next version; until then these two cases are asserted here under the
-     * current rule and the vector file is left unchanged.
+     * Every request case is asserted; none is skipped. A case with a `precondition` (the two init cases) is asserted against the session it
+     * names (J587): an init reads no account field, so it is accepted with no EOA, and the answer is the ready report of the session account
+     * when there is one, or not_ready when there is none (the handler's answer, NoKeyGate.NOT_READY, BeamioConetChatModule.handleInit).
      */
-    private val INIT_ACCOUNT_NOT_READ_CASES = setOf("accept-init-identity-nested", "reject-init-top-level-public-fields")
-
     @Test
     fun everyRequestCaseMatchesItsExpectedResult() {
         val cases = v.getJSONArray("requestCases")
         assertEquals(53, cases.length())
         // Batch 24: seven value-shape rules (0, 0a, 1–5); the vector's text is authoritative.
         assertEquals(7, v.getJSONArray("valueShapeRules").length())
+        var checked = 0
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val name = c.getString("name")
             val expect = c.getJSONObject("expect")
             val got = IdentityProvisionContract.validate(commandOf(c.getString("command")), c.getJSONObject("input"))
-            if (name in INIT_ACCOUNT_NOT_READ_CASES) {
-                assertTrue("$name should be accepted under the current rule, got $got", got is Result.Accept)
+            val pre = c.optJSONObject("precondition")
+            if (pre != null) {
+                assertTrue("$name should be accepted, got $got", got is Result.Accept)
                 assertEquals(name, "", (got as Result.Accept).eoa)
+                if (pre.isNull("sessionAccount")) {
+                    assertEquals(name, false, expect.getBoolean("ok"))
+                    assertEquals(name, NoKeyGate.NOT_READY, expect.getString("error"))
+                } else {
+                    val resp = IdentityProvisionContract.readyResponse(pre.getString("sessionAccount"), stateOf(pre.getString("nativeState")))
+                    assertTrue(name, expect.getBoolean("ok"))
+                    assertEquals(name, expect.getBoolean("ready"), resp.getBoolean("ready"))
+                    assertEquals(name, expect.getString("eoa"), resp.getString("eoa"))
+                }
             } else if (expect.getBoolean("ok")) {
                 assertTrue("$name should be accepted, got $got", got is Result.Accept)
                 assertEquals(name, identityEoa(c), (got as Result.Accept).eoa)
@@ -87,7 +96,9 @@ class IdentityNativeKeysVectorsTest {
                 assertEquals("$name error", expect.getString("error"), rej.error)
                 if (expect.has("field")) assertEquals("$name field", expect.getString("field"), rej.field)
             }
+            checked++
         }
+        assertEquals("every request case is asserted", cases.length(), checked)
     }
 
     /** The eoa the accepted case carries, at the placement its command requires. */
@@ -126,5 +137,34 @@ class IdentityNativeKeysVectorsTest {
         val r = IdentityProvisionContract.validate(Command.PROVISION_IDENTITY, body) as Result.Reject
         assertEquals("key_over_bridge_refused", r.error)
         assertEquals("PRIVATEKEYHEX", r.field)
+    }
+
+    /**
+     * Negative control for the key-name refusal (J587). A non-canonical private-key-style name is refused as key material in init
+     * (key_over_bridge_refused, the field name only), while provisionIdentity keeps bad_identity for the same name.
+     */
+    @Test
+    fun initRefusesANonCanonicalKeyNameAsKeyMaterialAndProvisionKeepsBadIdentity() {
+        val eoa = "0x39581c72b8c7d0de85ff22cf3ae178ae813957aa"
+        val init = JSONObject().put("identity", JSONObject().put("eoa", eoa).put("privateKey-Hex", "x"))
+        val r = IdentityProvisionContract.validate(Command.INIT, init) as Result.Reject
+        assertEquals("key_over_bridge_refused", r.error)
+        assertEquals("privateKey-Hex", r.field)
+        val flat = JSONObject().put("eoa", eoa).put("privateKey-Hex", "x")
+        assertEquals("bad_identity", (IdentityProvisionContract.validate(Command.PROVISION_IDENTITY, flat) as Result.Reject).error)
+    }
+
+    /** J587: init checks no eoa form and no PGP or route public-key format, so it never answers bad_identity. */
+    @Test
+    fun initNeverAnswersBadIdentityForAnEoaOrAPublicKey() {
+        val body = JSONObject().put(
+            "identity",
+            JSONObject()
+                .put("eoa", "not-an-address")
+                .put("pgpPublicKeyArmored", "synthetic-pgp-public-only")
+                .put("ownRouteArmoredPublicKey", "")
+                .put("routePublicKeyArmored", 7),
+        )
+        assertEquals(Result.Accept(""), IdentityProvisionContract.validate(Command.INIT, body))
     }
 }
