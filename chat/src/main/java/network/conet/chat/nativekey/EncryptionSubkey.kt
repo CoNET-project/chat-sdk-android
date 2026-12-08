@@ -25,8 +25,11 @@ import java.security.MessageDigest
 internal object EncryptionSubkey {
     internal class Selected(val fingerprint: String, val keyId: String)
 
-    /** The public-key algorithm IDs this side verifies in a binding signature: RSA (general, sign-only), DSA, ECDSA and EdDSA (legacy). */
-    private val SIGNATURE_ALGORITHMS = setOf(1, 3, 17, 19, 22)
+    /**
+     * The public-key algorithm IDs this side verifies in a binding signature: EdDSA legacy (22) only, the primary the SDK generates. RSA, DSA,
+     * ECDSA, ElGamal and any other ID, registered or experimental, is a failed verification (deny). No unconfirmed result for a binding signature.
+     */
+    private val SIGNATURE_ALGORITHMS = setOf(22)
 
     /** The IDs of the OpenPGP registry (RFC 4880, RFC 9580). An ID outside it, and outside the experimental range 100 to 110, cannot be parsed. */
     private val REGISTERED_ALGORITHMS = setOf(1, 2, 3, 16, 17, 18, 19, 20, 21, 22, 25, 26, 27, 28)
@@ -42,11 +45,11 @@ internal object EncryptionSubkey {
         /** The encryption subkey is known and its binding signature verifies. */
         class Usable(val selected: Selected) : Reading()
 
-        /** No usable key: the armor cannot be parsed, has no or an ambiguous encryption subkey, or a binding signature does not verify. */
+        /**
+         * No usable key: the armor cannot be parsed, has no or an ambiguous encryption subkey, or a binding signature fails verification (including an
+         * algorithm, hash or OID this side does not support). A binding signature has two outcomes only: success or failure.
+         */
         class Denied(val reason: String) : Reading()
-
-        /** The armor parses, but this side cannot verify it. */
-        class Unverifiable(val reason: String) : Reading()
     }
 
     /** The selectable subkey of the armor, or null when none is usable. */
@@ -120,6 +123,7 @@ internal object EncryptionSubkey {
         if (r.master.version != 4) return Reading.Denied("primary_version")
         if (r.subs.isEmpty()) return Reading.Denied("primary_only")
         if (strict) {
+            // Every binding must verify: any failure denies the choice, whatever the order of the subkeys.
             for (i in r.subs.indices) {
                 val rd = binding(r, i)
                 if (rd !is Reading.Usable) return rd
@@ -130,7 +134,6 @@ internal object EncryptionSubkey {
             if (!sub.isEncryptionKey || !encryptionFlag(sub)) continue
             if (sub.isRevoked || expired(sub, nowMs)) continue
             when (val rd = binding(r, i)) {
-                is Reading.Unverifiable -> return rd
                 is Reading.Denied -> continue
                 is Reading.Usable -> usable.add(sub to rd.selected)
             }
@@ -160,16 +163,17 @@ internal object EncryptionSubkey {
      */
     private fun binding(r: Ring, i: Int): Reading {
         val sub = r.subs[i]
+        if (sub.algorithm != 18) return Reading.Denied("subkey_algorithm") // only the SDK's ECDH (18) encryption subkey
         val b = newestBinding(sub) ?: return Reading.Denied("no_binding")
-        if (r.master.algorithm !in SIGNATURE_ALGORITHMS) return Reading.Unverifiable("key_algorithm")
+        if (r.master.algorithm !in SIGNATURE_ALGORITHMS) return Reading.Denied("key_algorithm")
         val rawSub = r.raw.subs[i]
         val raw = rawSub.bindings.firstOrNull { sig ->
             sigFields(sig.body)?.trailer?.contentEquals(b.signatureTrailer) == true
         } ?: return Reading.Denied("binding_layout")
         val f = sigFields(raw.body) ?: return Reading.Denied("binding_version")
         if (f.pubAlg != r.master.algorithm) return Reading.Denied("binding_algorithm")
-        if (f.hashAlg !in SHA2) return Reading.Unverifiable("binding_hash")
-        val digest = bindingDigest(f.hashAlg, r.raw.masterBody, rawSub.body, f.trailer) ?: return Reading.Unverifiable("binding_hash")
+        if (f.hashAlg !in SHA2) return Reading.Denied("binding_hash")
+        val digest = bindingDigest(f.hashAlg, r.raw.masterBody, rawSub.body, f.trailer) ?: return Reading.Denied("binding_hash")
         if (digest[0] != raw.body[f.prefixAt] || digest[1] != raw.body[f.prefixAt + 1]) return Reading.Denied("binding_prefix")
         if (!mpisCanonical(raw.body, f.prefixAt + 2, mpiCount(r.master.algorithm))) return Reading.Denied("binding_mpi")
         val ok = try {
@@ -187,7 +191,7 @@ internal object EncryptionSubkey {
 
     /**
      * The first binding signature by a public-key algorithm this side does not verify, before the parser is asked to read the keys: an ID the
-     * registry knows (or the experimental range) is unverifiable, unconfirmed; any other ID cannot be parsed, a deny. Null when all are verifiable.
+     * registry knows (or the experimental range) and any other ID are both a failed verification (deny). Null when all are supported.
      */
     private fun algorithmOfBindings(raw: RawRing): Reading? {
         for (sub in raw.subs) {
@@ -195,7 +199,7 @@ internal object EncryptionSubkey {
                 val alg = sigFields(sig.body)?.pubAlg ?: continue
                 if (alg in SIGNATURE_ALGORITHMS) continue
                 return if (alg in REGISTERED_ALGORITHMS || alg in 100..110) {
-                    Reading.Unverifiable("sig_algorithm")
+                    Reading.Denied("sig_algorithm")
                 } else {
                     Reading.Denied("unknown_algorithm")
                 }
@@ -225,10 +229,9 @@ internal object EncryptionSubkey {
         return md.digest()
     }
 
-    /** The number of MPIs in a signature by [pubAlg]: RSA one; DSA, ECDSA and EdDSA two. Zero for an algorithm not implemented here. */
+    /** The number of MPIs in a signature by [pubAlg]: EdDSA two (the only signature algorithm verified). Zero for any other. */
     private fun mpiCount(pubAlg: Int): Int = when (pubAlg) {
-        1, 3 -> 1
-        17, 19, 22 -> 2
+        22 -> 2
         else -> 0
     }
 

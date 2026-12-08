@@ -1,6 +1,21 @@
 package network.conet.chat.nativekey
 
+import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.bcpg.sig.KeyFlags
+import org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator
+import org.bouncycastle.crypto.generators.RSAKeyPairGenerator
+import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
+import org.bouncycastle.crypto.params.RSAKeyGenerationParameters
+import org.bouncycastle.openpgp.PGPKeyRingGenerator
+import org.bouncycastle.openpgp.PGPSignature
+import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator
+import org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder
+import org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider
+import org.bouncycastle.openpgp.operator.bc.BcPGPKeyPair
+import java.math.BigInteger
+import java.security.SecureRandom
+import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -114,26 +129,24 @@ class EncryptionSubkeyTest {
     private fun reasonOf(r: EncryptionSubkey.Reading): String = when (r) {
         is EncryptionSubkey.Reading.Usable -> "usable"
         is EncryptionSubkey.Reading.Denied -> "denied:${r.reason}"
-        is EncryptionSubkey.Reading.Unverifiable -> "unverifiable:${r.reason}"
     }
 
-    /** A binding signature hashed with something other than SHA-256, 384 or 512 is not verified on this side: unconfirmed. */
-    @Test fun anUnsupportedHashAlgorithmIsUnsupported() {
+    /** A binding signature hashed with something other than SHA-256, 384 or 512 fails verification on this side: denied. */
+    @Test fun anUnsupportedHashAlgorithmIsDenied() {
         val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
         val bad = k.binary.copyOf()
         bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 3] = 2 // the hash algorithm byte: SHA-1
-        assertEquals("unverifiable:binding_hash", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+        assertEquals("denied:binding_hash", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
     }
 
     /**
-     * A binding signature by an algorithm the registry knows, which this side does not verify (Ed25519, ID 27, against the legacy EdDSA this side
-     * verifies), is unconfirmed: the packet parses, and the algorithm cannot be checked here.
+     * A binding signature by an algorithm the registry knows, which this side does not verify (ID 27), is a failed verification: denied.
      */
-    @Test fun anUnsupportedSignatureAlgorithmIsUnsupported() {
+    @Test fun anUnsupportedSignatureAlgorithmIsDenied() {
         val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
         val bad = k.binary.copyOf()
         bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = 27 // the public-key algorithm byte: a known ID not verified here
-        assertEquals("unverifiable:sig_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+        assertEquals("denied:sig_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
     }
 
     /** A binding signature by an ID that is neither registered nor experimental cannot be parsed: denied. */
@@ -145,15 +158,14 @@ class EncryptionSubkeyTest {
     }
 
     /**
-     * The experimental public-key algorithm IDs 100 to 110 are neither registered nor verified here: a binding signature by one of them is
-     * unconfirmed (Unverifiable, never Usable). The ID just outside the range, 111, is not in the registry and is denied.
+     * The experimental public-key algorithm IDs 100 to 110 are not verified here: a binding signature by one of them is a failed verification (denied, * never Usable). The ID just outside the range, 111, is not in the registry and is denied.
      */
-    @Test fun anExperimentalPublicKeyAlgorithmIsUnconfirmed() {
+    @Test fun anExperimentalPublicKeyAlgorithmIsDenied() {
         val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
         for (id in listOf(100, 105, 110)) {
             val bad = k.binary.copyOf()
             bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = id.toByte() // the public-key algorithm byte: an experimental ID
-            assertEquals("id $id", "unverifiable:sig_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+            assertEquals("id $id", "denied:sig_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
         }
         val above = k.binary.copyOf()
         above[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = 111.toByte() // just outside the range: not in the registry
@@ -196,6 +208,99 @@ class EncryptionSubkeyTest {
         val at = EncryptionSubkey.bindingSegments(k.binary)[1].prefix.first
         bad[at] = (bad[at].toInt() xor 0x80).toByte()
         assertEquals("denied:binding_prefix", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+    }
+
+    /**
+     * Order does not decide the pinned choice: sub 0 uses an unsupported hash (SHA-1, denied) and sub 1 is invalid (flipped digest
+     * prefix). Either failure denies the choice, whichever comes first.
+     */
+    @Test fun anUnsupportedBeforeAnInvalidBindingDeniesThePinnedChoice() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 3] = 2 // sub 0: hash SHA-1, not verified here
+        val at = EncryptionSubkey.bindingSegments(k.binary)[1].prefix.first
+        bad[at] = (bad[at].toInt() xor 0x80).toByte() // sub 1: invalid digest prefix
+        assertTrue(EncryptionSubkey.pinnedChoiceBytes(bad, now) is EncryptionSubkey.Reading.Denied)
+    }
+
+    /** The same pair in the other order: an invalid binding first, an unsupported one second; still denied (aligned with iOS). */
+    @Test fun anInvalidBeforeAnUnsupportedBindingDeniesThePinnedChoice() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        val at = EncryptionSubkey.bindingSegments(k.binary)[0].prefix.first
+        bad[at] = (bad[at].toInt() xor 0x80).toByte() // sub 0: invalid digest prefix
+        bad[EncryptionSubkey.bindingSegments(k.binary)[1].signed.first + 3] = 2 // sub 1: hash SHA-1, not verified here
+        assertTrue(EncryptionSubkey.pinnedChoiceBytes(bad, now) is EncryptionSubkey.Reading.Denied)
+    }
+
+    /** Unsupported bindings on every subkey are a failed verification too: the pinned choice is denied, never unconfirmed. */
+    @Test fun allUnsupportedBindingsAreDeniedOnThePinnedChoice() {
+        val k = SubkeyFixture.build(listOf(SubSpec(2 * day), SubSpec(1 * day)), now)
+        val bad = k.binary.copyOf()
+        for (i in 0..1) bad[EncryptionSubkey.bindingSegments(k.binary)[i].signed.first + 3] = 2 // both: hash SHA-1
+        assertEquals("denied:binding_hash", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+    }
+
+    /**
+     * Each registered ID this side does not support (1 RSA, 2, 3, 16, 17, 19) is denied as sig_algorithm (only EdDSA 22 is verified). The label
+     * pins the support set: under a supported ID (22) the same fixture would fail on binding_algorithm instead.
+     */
+    @Test fun eachUnsupportedRegisteredSignatureAlgorithmIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        for (id in listOf(1, 2, 3, 16, 17, 19)) {
+            val bad = k.binary.copyOf()
+            bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 2] = id.toByte()
+            assertEquals("id $id", "denied:sig_algorithm", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+            assertEquals("id $id pinned", "denied:sig_algorithm", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+        }
+    }
+
+    /** Each non-SHA-2 hash (MD5 1, SHA-1 2, SHA-224 11) is a failed verification on both paths: denied. */
+    @Test fun eachNonSha2HashIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        for (h in listOf(1, 2, 11)) {
+            val bad = k.binary.copyOf()
+            bad[EncryptionSubkey.bindingSegments(k.binary)[0].signed.first + 3] = h.toByte()
+            assertEquals("hash $h", "denied:binding_hash", reasonOf(EncryptionSubkey.soleBytes(bad, now)))
+            assertEquals("hash $h pinned", "denied:binding_hash", reasonOf(EncryptionSubkey.pinnedChoiceBytes(bad, now)))
+        }
+    }
+
+    /** A primary whose algorithm byte is one this side does not support is denied, not unconfirmed. */
+    @Test fun eachUnsupportedPrimaryAlgorithmIsDenied() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        val start = EncryptionSubkey.primaryBodyStart(k.binary)
+        for (id in listOf(2, 3, 16, 17, 19, 100)) {
+            val bad = k.binary.copyOf()
+            bad[start + 5] = id.toByte() // primary body: version, 4 creation octets, then the algorithm
+            assertTrue("id $id", EncryptionSubkey.soleBytes(bad, now) is EncryptionSubkey.Reading.Denied)
+            assertTrue("id $id pinned", EncryptionSubkey.pinnedChoiceBytes(bad, now) is EncryptionSubkey.Reading.Denied)
+        }
+    }
+
+    /** An EdDSA primary with one RSA encryption subkey, its binding signed by the primary: the subkey is not the SDK's ECDH (18) subkey. */
+    private fun rsaSubkeyRing(): ByteArray {
+        val random = SecureRandom()
+        val ed = Ed25519KeyPairGenerator().apply { init(Ed25519KeyGenerationParameters(random)) }.generateKeyPair()
+        val master = BcPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, ed, Date(now - 30 * day))
+        val masterHashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.CERTIFY_OTHER or KeyFlags.SIGN_DATA) }.generate()
+        val gen = PGPKeyRingGenerator(
+            PGPSignature.POSITIVE_CERTIFICATION, master, "synthetic-rsa-subkey", BcPGPDigestCalculatorProvider().get(HashAlgorithmTags.SHA1),
+            masterHashed, null, BcPGPContentSignerBuilder(master.publicKey.algorithm, HashAlgorithmTags.SHA256), null,
+        )
+        val kg = RSAKeyPairGenerator()
+        kg.init(RSAKeyGenerationParameters(BigInteger.valueOf(65537), random, 2048, 80))
+        val sub = BcPGPKeyPair(PublicKeyAlgorithmTags.RSA_GENERAL, kg.generateKeyPair(), Date(now - day))
+        val hashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.ENCRYPT_COMMS or KeyFlags.ENCRYPT_STORAGE) }.generate()
+        gen.addSubKey(sub, hashed, null)
+        return gen.generatePublicKeyRing().encoded
+    }
+
+    /** A valid EdDSA primary whose encryption subkey is not ECDH (18) is denied on the sole and the pinned path, whatever the binding signature says. */
+    @Test fun aNonEcdhEncryptionSubkeyIsDeniedOnTheSoleAndPinnedPaths() {
+        val b = rsaSubkeyRing()
+        assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.soleBytes(b, now)))
+        assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.pinnedChoiceBytes(b, now)))
     }
 
     /** The only subkey expired is denied on first contact. */
