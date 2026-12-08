@@ -290,6 +290,7 @@ object BeamioChatPgpStore {
      * Copies the legacy public and route material into the group of [eoa], once. Only a legacy record labelled with [eoa] as its owner
      * (KEY_EOA) is copied; unlabelled legacy material is not read. A group that already holds a public key keeps it. The legacy record is
      * never changed. The copy is marked in the group, so a later read does not repeat it. Returns true when the group was written.
+     * No read path calls this helper: a legacy record is not copied by its label (decided 2026-12-08), so the helper stays unreferenced.
      */
     internal fun copyLegacyIntoGroup(legacy: SharedPreferences, group: SharedPreferences, eoa: String): Boolean {
         if (group.getString(KEY_COPIED, "").orEmpty().isNotEmpty()) return false
@@ -308,8 +309,9 @@ object BeamioChatPgpStore {
     }
 
     /**
-     * The stored material of account [eoa]: its public and route armor come from its own group, after the one-time legacy copy; the other
-     * fields come from the legacy record as before. Null for a value that is not an account. Throws [IOException] like [load].
+     * The stored material of account [eoa]: its public and route armor come from its own group only, and the legacy record is never copied into
+     * it by its label (decided 2026-12-08). The other fields come from the legacy record as before. Null for a value that is not an account.
+     * Throws [IOException] like [load].
      */
     @Throws(IOException::class)
     fun loadForAccount(context: Context, eoa: String): Secrets? {
@@ -318,7 +320,6 @@ object BeamioChatPgpStore {
         val legacy = prefs(context)
         val base = loadFrom(legacy)
         val group = groupPrefs(context, account)
-        copyLegacyIntoGroup(legacy, group, account)
         return base.copy(
             publicKeyArmor = group.getString(KEY_PUBLIC, "").orEmpty(),
             routePublicKeyArmor = group.getString(KEY_ROUTE, "").orEmpty(),
@@ -326,15 +327,14 @@ object BeamioChatPgpStore {
     }
 
     /**
-     * add6 (J753 ②): the route armor of account [eoa] from its own group, after the same one-time legacy copy as [loadForAccount]. Empty for a
-     * value that is not an account. Throws [IOException] like [loadForAccount].
+     * add6 (J753 ②): the route armor of account [eoa] from its own group only; the legacy record is never copied into it by its label
+     * (decided 2026-12-08). Empty for a value that is not an account. Throws [IOException] like [loadForAccount].
      */
     @Throws(IOException::class)
     fun loadRouteForAccount(context: Context, eoa: String): String {
         val account = eoa.trim().lowercase()
         if (!ACCOUNT_RE.matches(account)) return ""
         val group = groupPrefs(context, account)
-        copyLegacyIntoGroup(prefs(context), group, account)
         return group.getString(KEY_ROUTE, "").orEmpty()
     }
 

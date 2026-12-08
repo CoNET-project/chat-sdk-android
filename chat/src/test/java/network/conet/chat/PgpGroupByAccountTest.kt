@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * The public key and the route are kept per account. Each account reads and writes only its own group; a legacy record labelled with an
- * account is copied into that account's group once and kept; an unlabelled legacy record is not read; an upsert without an account is
+ * account is not copied by any read path (the copy helper stays unreferenced; see OldSlotReadsByAccountTest); an unlabelled legacy record is not read; an upsert without an account is
  * refused; the init path adopts no public key, passphrase or route from the request. Synthetic data only.
  */
 class PgpGroupByAccountTest {

@@ -1,6 +1,7 @@
 package network.conet.chat.identity
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -71,11 +72,29 @@ class OldSlotReadsByAccountTest {
         )
     }
 
+    /** The body of the store's function [name], from its signature to the next KDoc block (or the end of the file). */
+    private fun storeBody(name: String): String {
+        val start = store.indexOf("fun $name(")
+        assertTrue("$name is found", start >= 0)
+        return store.substring(start, store.indexOf("    /**", start).let { if (it > start) it else store.length })
+    }
+
+    /**
+     * The account reads copy no legacy record by its label and write nothing to the legacy record, even when the label matches the account
+     * (decided 2026-12-08). Restoring the copy call in either read turns the first assertion red; a write in the read turns the second red.
+     */
     @Test
-    fun theRouteReadCopiesTheLegacyOnceLikeTheAccountRead() {
-        val start = store.indexOf("fun loadRouteForAccount(")
-        assertTrue("loadRouteForAccount is found", start >= 0)
-        val body = store.substring(start, store.indexOf("    /**", start).let { if (it > start) it else store.length })
-        assertTrue("the route read runs the one-time legacy copy first", body.contains("copyLegacyIntoGroup(prefs(context), group, account)"))
+    fun theAccountReadsDoNotCopyALabelledLegacyRecord() {
+        for (name in listOf("loadForAccount", "loadRouteForAccount")) {
+            val body = storeBody(name)
+            assertFalse("$name runs no legacy copy", body.contains("copyLegacyIntoGroup("))
+            assertFalse("$name writes nothing", body.contains(".edit()"))
+        }
+    }
+
+    /** The copy helper has no caller: the store names it once, in its own definition. Restoring a call makes the count two and turns this red. */
+    @Test
+    fun theLegacyCopyHelperHasNoCaller() {
+        assertEquals("only the helper's own definition names copyLegacyIntoGroup", 1, count(store, """copyLegacyIntoGroup\(""" ))
     }
 }
