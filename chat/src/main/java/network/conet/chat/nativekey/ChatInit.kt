@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    present; `workspace`, when given, is `default`.
  *  - Gate: G0 (no key) and G1 (not ready) answer `pending_confirm` and read or write nothing (draft 1A, 2).
  *  - G2: the single in-flight flow ([ChatInitFlight]); a second call while one runs answers `pending_confirm` without a read.
- *  - Recovery protection (draft 3, N-1): a failed-recovery counter above zero is `restore_failed`; nothing is generated or overwritten.
+ *  - Recovery protection (draft 3, N-1): a failed-recovery counter above zero answers the no-data status; nothing is generated or overwritten.
  *  - Otherwise the existing evaluation ([PgpRestoreMachine.evaluate], the same `evalRestore`) decides, and its UI state maps to a status.
  *    `unknown` never leaves the SDK: every unknown source is `pending_confirm`.
  *  - The result carries only the public whitelist; no private field name can appear.
@@ -25,7 +25,7 @@ internal object ChatInitRules {
 
     const val READY = "ready"
     const val PENDING_CONFIRM = "pending_confirm"
-    const val RESTORE_FAILED = "restore_failed"
+    // A failed restore is the no-data status (PENDING_CONFIRM), never a status of its own: the restore_failed value does not leave the SDK.
     const val REGISTERING = "registering"
     const val ERROR = "error"
 
@@ -67,7 +67,8 @@ internal object ChatInitRules {
         "ok" -> if (activeMatchesChain) READY else PENDING_CONFIRM
         // Draft r2.5.20 第 7 版 4.2 and the status table: retry_ready is never registering; the flow retries it (see ChatInitFlow).
         "retry_ready" -> PENDING_CONFIRM
-        "failed" -> RESTORE_FAILED
+        // Every failed recovery (backup missing, undecryptable, fingerprint mismatch, registration missing, verify failed) is the no-data status.
+        "failed" -> PENDING_CONFIRM
         else -> PENDING_CONFIRM
     }
 
@@ -137,7 +138,7 @@ internal object ChatInitFlow {
     fun run(machine: PgpRestoreMachine, devId: String, eoa: String, reqId: Any, recoveryProtected: Boolean, flight: ChatInitFlight): JSONObject {
         if (!flight.tryEnter()) return ChatInitRules.resultPayload(reqId, ChatInitRules.PENDING_CONFIRM, eoa = eoa)
         try {
-            if (recoveryProtected) return ChatInitRules.resultPayload(reqId, ChatInitRules.RESTORE_FAILED, eoa = eoa)
+            if (recoveryProtected) return ChatInitRules.resultPayload(reqId, ChatInitRules.PENDING_CONFIRM, eoa = eoa)
             machine.evaluate(devId)
             val dev = machine.devices.getValue(devId)
             var restored = false
@@ -153,8 +154,8 @@ internal object ChatInitFlow {
             val active = if (dev.active.state() is NativePgpVault.State.Ready) dev.active.identity() else null
             val matches = active != null && chainNow is IdentityRead.Present && chainNow.identity.sameAs(active)
             val status = when {
-                restored && dev.ui.state == "ok" -> if (matches) ChatInitRules.READY else ChatInitRules.RESTORE_FAILED
-                restored && (dev.ui.code == "write_failed" || dev.ui.code == "write_reverted") -> ChatInitRules.RESTORE_FAILED
+                restored && dev.ui.state == "ok" -> if (matches) ChatInitRules.READY else ChatInitRules.PENDING_CONFIRM
+                restored && (dev.ui.code == "write_failed" || dev.ui.code == "write_reverted") -> ChatInitRules.PENDING_CONFIRM
                 else -> ChatInitRules.statusOfResult(dev.ui.state, dev.ui.code, matches)
             }
             val keyId = if (status == ChatInitRules.READY) active?.subkeyKeyId else null

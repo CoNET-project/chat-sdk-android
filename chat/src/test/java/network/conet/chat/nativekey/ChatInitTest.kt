@@ -94,7 +94,7 @@ class ChatInitTest {
     /** Every UI state maps to a status in the closed set; `unknown` is never one (draft 第 1 节). */
     @Test
     fun everyUiStateMapsToAStatusAndUnknownNeverLeaves() {
-        val closed = setOf(ChatInitRules.READY, ChatInitRules.PENDING_CONFIRM, ChatInitRules.RESTORE_FAILED, ChatInitRules.REGISTERING, ChatInitRules.ERROR)
+        val closed = setOf(ChatInitRules.READY, ChatInitRules.PENDING_CONFIRM, ChatInitRules.REGISTERING, ChatInitRules.ERROR)
         val states = listOf("not_evaluated", "undetermined", "blocked", "first_identity", "ok", "retry_ready", "failed", "awaiting_confirm", "unknown")
         for (s in states) for (m in listOf(true, false)) {
             val status = ChatInitRules.statusOf(s, m)
@@ -105,14 +105,14 @@ class ChatInitTest {
         assertEquals(ChatInitRules.PENDING_CONFIRM, ChatInitRules.statusOf("ok", false))
         // Draft 4.2 and the status table: retry_ready is never registering outwardly; the flow retries it.
         assertEquals(ChatInitRules.PENDING_CONFIRM, ChatInitRules.statusOf("retry_ready", false))
-        assertEquals(ChatInitRules.RESTORE_FAILED, ChatInitRules.statusOf("failed", false))
+        assertEquals(ChatInitRules.PENDING_CONFIRM, ChatInitRules.statusOf("failed", false))
         assertEquals(ChatInitRules.PENDING_CONFIRM, ChatInitRules.statusOf("undetermined", false))
     }
 
     /** Draft 第 1 节 白名单: the builder adds only the public names, and never a private one; `code` appears only for error. */
     @Test
     fun theResultCarriesOnlyTheWhitelistedNames() {
-        val statuses = listOf(ChatInitRules.READY, ChatInitRules.PENDING_CONFIRM, ChatInitRules.RESTORE_FAILED, ChatInitRules.REGISTERING)
+        val statuses = listOf(ChatInitRules.READY, ChatInitRules.PENDING_CONFIRM, ChatInitRules.REGISTERING)
         for (s in statuses) {
             val p = ChatInitRules.resultPayload("r1", s, eoa = "0xABC", keyId = "K1", publicKeyArmored = "PUB")
             val keys = p.keys().asSequence().map { it.toString() }.toSet()
@@ -163,20 +163,21 @@ class ChatInitTest {
     }
 
     @Test
-    fun aBackupThatDoesNotDecryptIsRestoreFailed() {
+    fun aBackupThatDoesNotDecryptIsNoDataAndNeverRestoreFailed() {
         val f = Fixture()
         f.chain.id = identityOf("P4")
         f.chain.text = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
         val p = ChatInitFlow.run(f.m, "A", account, "r1", recoveryProtected = false, flight = ChatInitFlight())
-        assertEquals(ChatInitRules.RESTORE_FAILED, p.getString("status"))
+        assertEquals(ChatInitRules.PENDING_CONFIRM, p.getString("status"))
+        assertFalse("restore_failed never leaves the SDK", p.toString().contains("restore_failed"))
         assertEquals(0, f.chain.attempts)
     }
 
     @Test
-    fun aRecoveryFailureCounterIsRestoreFailedAndTheEvaluationDoesNotRun() {
+    fun aRecoveryFailureCounterIsNoDataAndTheEvaluationDoesNotRun() {
         val f = Fixture()
         val p = ChatInitFlow.run(f.m, "A", account, "r1", recoveryProtected = true, flight = ChatInitFlight())
-        assertEquals(ChatInitRules.RESTORE_FAILED, p.getString("status"))
+        assertEquals(ChatInitRules.PENDING_CONFIRM, p.getString("status"))
         assertEquals("the evaluation did not run", "not_evaluated", f.dev.ui.state)
         assertEquals(0, f.chain.attempts)
     }
@@ -223,15 +224,15 @@ class ChatInitTest {
         assertEquals("the chain is not written", 0, f.chain.attempts)
     }
 
-    /** Draft 4.3: a restore whose active write fails is restore_failed, never an endless pending. */
+    /** Draft 4.3: a restore whose active write fails answers the no-data status, never an endless pending and never restore_failed. */
     @Test
-    fun aRestoreThatCannotWriteTheSlotIsRestoreFailed() {
+    fun aRestoreThatCannotWriteTheSlotIsNoData() {
         val f = Fixture()
         f.chain.id = identityOf("P4")
         f.chain.text = f.backupOf("P4")
         f.files.failWrite = NativePgpVault.recName(account)
         val p = ChatInitFlow.run(f.m, "A", account, "r1", recoveryProtected = false, flight = ChatInitFlight())
-        assertEquals(ChatInitRules.RESTORE_FAILED, p.getString("status"))
+        assertEquals(ChatInitRules.PENDING_CONFIRM, p.getString("status"))
         assertEquals("the chain is not written", 0, f.chain.attempts)
     }
 
@@ -271,8 +272,20 @@ class ChatInitTest {
     fun aStoredRecoveryFailureCounterProtectsAndTheEvaluationDoesNotRun() {
         val f = Fixture()
         val p = ChatInitFlow.runWithStore(f.m, "A", account, "r1", storeWith(2), ChatInitFlight())
-        assertEquals(ChatInitRules.RESTORE_FAILED, p.getString("status"))
+        assertEquals(ChatInitRules.PENDING_CONFIRM, p.getString("status"))
         assertEquals("not_evaluated", f.dev.ui.state)
+        assertEquals("no write reached the chain", 0, f.chain.attempts)
+    }
+
+    /**
+     * Source guard (mutation: put the restore_failed status back in [ChatInitRules] or any flow branch, and this turns red). The word is
+     * allowed in comments only; no executable line names it.
+     */
+    @Test
+    fun theSourceNoLongerNamesRestoreFailedAsAStatus() {
+        val code = File("src/main/java/network/conet/chat/nativekey/ChatInit.kt").readLines(Charsets.UTF_8)
+            .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }
+        assertTrue("no executable line names restore_failed", code.none { it.contains("restore_failed") || it.contains("RESTORE_FAILED") })
     }
 
     @Test
