@@ -30,17 +30,59 @@ class G0PlanBVectorsTest {
         assertEquals(20, doc.getJSONArray("cases").length())
     }
 
+    /**
+     * Every case runs. A failure is keyed by the case id, and by the variant for a cold-start case that runs per variant (`GB-03[pageCopyOfZ]`).
+     * The failure set must equal [KNOWN_STALE_VECTORS] exactly (J769): a failure outside the list is red, and a listed case that passes is red too.
+     */
     @Test
     fun everyCaseMatchesItsExpectation() {
-        val failures = mutableListOf<String>()
+        val failures = LinkedHashMap<String, String>()
         val list = doc.getJSONArray("cases")
         for (i in 0 until list.length()) {
             val c = list.getJSONObject(i)
+            val id = c.getString("id")
             val problems = if (c.getString("phase") == "coldStart") runCold(c) else runManual(c)
-            VectorResultLog.record("g0PlanB", c.getString("id"), problems)
-            failures += problems.map { "${c.getString("id")}: $it" }
+            VectorResultLog.record("g0PlanB", id, problems)
+            for (p in problems) failures.getOrPut(failureKey(id, p)) { "$id: $p" }
         }
-        assertEquals(emptyList<String>(), failures)
+        assertFailuresAreTheKnownStale(failures)
+    }
+
+    /** The key of one problem: the case id, plus the variant when the problem carries the `[variant] ` tag that [runCold] writes. */
+    private fun failureKey(id: String, problem: String): String {
+        val variant = Regex("^\\[(\\w+)\\] ").find(problem)?.groupValues?.get(1)
+        return if (variant == null) id else "$id[$variant]"
+    }
+
+    private fun assertFailuresAreTheKnownStale(failures: Map<String, String>) {
+        val stray = failures.keys - KNOWN_STALE_VECTORS.keys
+        val healed = KNOWN_STALE_VECTORS.keys - failures.keys
+        assertTrue(
+            "清单外用例失败（须修复，不得加入清单）：" + stray.joinToString("; ") { failures[it] ?: it },
+            stray.isEmpty(),
+        )
+        assertTrue("清单内用例意外通过，请从 KNOWN_STALE_VECTORS 移除：$healed", healed.isEmpty())
+        assertEquals(KNOWN_STALE_VECTORS.keys.sorted(), failures.keys.sorted())
+    }
+
+    companion object {
+        /**
+         * 已知陈旧向量清单（J769 通则，机制同 GateStateVectorsTest.KNOWN_STALE_VECTORS）。键为「用例 id」或「用例 id[变体]」。
+         * 每条都是向量本身与现行规范不一致，不是 SDK 缺口。不得用 skip、exclude 或改名绕过。
+         */
+        val KNOWN_STALE_VECTORS: Map<String, KnownStale> = mapOf(
+            "GB-03[pageCopyOfZ]" to KnownStale(
+                reason = "v4 向量要求「设备上有他户 Z 页面副本时不删不写、保留标记」（Z 页阻断）。与 J762 及冷启动第 8 条冲突：" +
+                    "add7 已去掉持有 W 阻断，页面只删本组，Z 页不在擦除范围内，现实现按「只清本组、须能落定」执行（3852aa1）。",
+                backlog = "D284 出 v5（协议修正）；v4 文件不改，实现不改回",
+            ),
+            "GB-07b[pageCopyOfZ]" to KnownStale(
+                reason = "同 GB-03[pageCopyOfZ]：noAccount 标记、他户 Z 页面副本；v4 要求阻断，与 J762 及第 8 条冲突，现实现按 add7 执行。",
+                backlog = "D284 出 v5（协议修正）；v4 文件不改，实现不改回",
+            ),
+        )
+
+        data class KnownStale(val reason: String, val backlog: String)
     }
 
     /**

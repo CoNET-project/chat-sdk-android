@@ -12,8 +12,9 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * accountCleanupOld is disabled (interface seat v179 §199): the command answers not_available and deletes nothing. Driven through the real entry
- * [BeamioConetChatModule.handleCommand] with a temporary files directory, so nothing outside the test is touched.
+ * accountCleanupOld, without a session: the command does not act, answers a refusal (not_ready or not_available) and deletes nothing. With a session the
+ * run only isolates the old accounts' items and deletes nothing (AccountCleanupWiring.isolatedFromDeletion); this test does not drive that path.
+ * Driven through the real entry [BeamioConetChatModule.handleCommand] with a temporary files directory, so nothing outside the test is touched.
  */
 class AccountCleanupDisabledTest {
     private lateinit var context: Context
@@ -41,7 +42,7 @@ class AccountCleanupDisabledTest {
     }
 
     @Test
-    fun accountCleanupOldIsARefusalAndDeletesNothing() {
+    fun accountCleanupOldWithoutASessionActsNotAndDeletesNothing() {
         val out = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         BeamioConetChatModule.handleCommand(
             context,
@@ -51,8 +52,8 @@ class AccountCleanupDisabledTest {
         fun ackNow(): JSONObject? = synchronized(out) { out.mapNotNull { it.optJSONObject("event") }.lastOrNull { it.optString("type") == "ack" } }
         for (i in 0 until 60) { if (ackNow() != null) break; Thread.sleep(50) }
         val ack = ackNow()
-        // With no session, the readiness gate answers not_ready before the command runs; with a session the command answers not_available. Either way it
-        // is a refusal, never ok, and nothing is deleted.
+        // Without a session the readiness gate answers not_ready before the command runs (not_available is also accepted). Either way it is a refusal,
+        // never ok, and nothing is deleted. With a session the run isolates only; that path is not driven here.
         assertTrue(ack?.optString("error") in setOf("not_ready", "not_available"))
         assertFalse(ack?.optBoolean("ok") ?: true)
         assertEquals("keep", File(dir, "conet-chat/history-sentinel.bin").readText())
