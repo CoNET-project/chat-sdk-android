@@ -5,11 +5,13 @@ package network.conet.chat.nativekey
  * first identity (ruling R3, 2026-12-08, under the cold-start rule 10: a label is not an owner proof).
  *
  *  1. the private key pairs with the supplied public key (fingerprint, subkey and the whole ring);
- *  2. the key's owner label equals the account derived from the mnemonic (a filter only: the label alone is not proof);
+ *  2. the owner is the account that passed the wallet gate in this same run ([gateEoa], the mnemonic-derived account), and the legacy copy's
+ *     owner label (the candidate's [candidateEoa]) names that same account. The label only selects the candidate; it is never the proof alone;
  *  3. the on-chain AddressPGP registration of the account holds the same fingerprint.
  *
  * All three must pass. Any mismatch refuses the adoption, and nothing is written from the legacy key: the original stays where it is.
- * Unknown (a cryptographic operation that could not be confirmed) keeps the caller's retry, as before. The proof runs before any write.
+ * Unknown (a cryptographic operation that could not be confirmed, or no gate account readable now) keeps the caller's retry and never generates a key.
+ * The proof runs before any write.
  */
 internal object LegacyAdoptionProof {
     sealed class Verdict {
@@ -21,7 +23,8 @@ internal object LegacyAdoptionProof {
     fun verify(
         armor: String,
         publicArmor: String?,
-        ownerEoa: String?,
+        candidateEoa: String?,
+        gateEoa: String?,
         accountEoa: String,
         onChainFingerprint: String?,
     ): Verdict {
@@ -32,8 +35,11 @@ internal object LegacyAdoptionProof {
             is LocalPgpImportCheck.Result.Invalid -> return Verdict.Refuse("keypair_mismatch")
             is LocalPgpImportCheck.Result.Unknown -> return Verdict.Unknown
         }
-        // 2. owner: the label must name this account (the mnemonic-derived EOA).
-        if (ownerEoa == null || !ownerEoa.equals(accountEoa, ignoreCase = true)) return Verdict.Refuse("owner_mismatch")
+        // 2. owner: the wallet gate of this run must name this account (no gate account readable now is unknown, never a refusal that lets a
+        //    new key be generated), and the label of the legacy copy must name that same gate account.
+        if (gateEoa == null) return Verdict.Unknown
+        if (!gateEoa.equals(accountEoa, ignoreCase = true)) return Verdict.Refuse("gate_mismatch")
+        if (candidateEoa == null || !candidateEoa.equals(gateEoa, ignoreCase = true)) return Verdict.Refuse("owner_mismatch")
         // 3. chain: the on-chain registration must hold this same key. No registration is not a proof.
         if (onChainFingerprint == null || !onChainFingerprint.equals(valid.identity.fingerprint, ignoreCase = true)) {
             return Verdict.Refuse("chain_mismatch")

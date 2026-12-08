@@ -114,8 +114,11 @@ internal object KpgpUpgrade {
                 if (copy == null || !copy.eoa.equals(eoa, ignoreCase = true)) null else copy.privateArmor
             },
             legacyPublicArmor = { legacySnapshot?.publicArmor },
-            // R3 (2026-12-08): the owner label of the legacy copy, one of the three proofs (see LegacyAdoptionProof). A filter, not proof alone.
-            legacyOwnerEoa = { legacySnapshot?.eoa?.takeIf { it.isNotEmpty() } },
+            // R3 (2026-12-08): the owner label of the legacy copy only selects the candidate; it is not proof (see LegacyAdoptionProof).
+            legacyCandidateEoa = { legacySnapshot?.eoa?.takeIf { it.isNotEmpty() } },
+            // The owner proof: the account that passed the wallet gate in this run. A store account is the one the store resolved for this session;
+            // otherwise the vault's valid-phrase account (the function ShellRecord's validPhraseOf uses). Null when neither is readable now.
+            legacyGateEoa = { storeAccount?.eoa ?: NativeWallet.vault(app).liveValidAccount() },
             // One route for the whole run: the stored roster in random order, the first node that AddressPGP and GuardianNodesInfoV6 both record
             // (the PWA's pickRecordedMailbox rule); a failed read picks nothing. Memoized, so the decision and the submission use the same node.
             chooseRoute = routeOnce,

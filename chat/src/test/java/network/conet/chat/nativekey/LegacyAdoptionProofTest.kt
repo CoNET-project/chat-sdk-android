@@ -8,6 +8,7 @@ import java.security.SecureRandom
 /**
  * R3 (2026-12-08, cold-start rule 10): a legacy PGP key is adopted only when all three proofs pass, and any mismatch is refused before any write.
  * Each proof has its own case, so removing one check turns exactly its case red. The control case shows the checks do not refuse everything.
+ * J1070 D-2: the owner proof is the gate account of the same run, not the label alone. The label only selects the candidate.
  */
 class LegacyAdoptionProofTest {
     private val random = SecureRandom()
@@ -20,7 +21,7 @@ class LegacyAdoptionProofTest {
     @Test
     fun allThreeProofsAdoptTheLegacyKey() {
         val legacy = RecKeys.generate(account, random)
-        val v = LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, account, legacy.identity.fingerprint)
+        val v = LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, account, account, legacy.identity.fingerprint)
         assertTrue("all three proofs pass: the key is adopted", v is LegacyAdoptionProof.Verdict.Adopt)
     }
 
@@ -29,16 +30,35 @@ class LegacyAdoptionProofTest {
     fun aKeypairMismatchIsRefusedBeforeAnyWrite() {
         val legacy = RecKeys.generate(account, random)
         val other = RecKeys.generate(account, random)
-        val v = LegacyAdoptionProof.verify(legacy.privateArmor, other.publicArmor, account, account, legacy.identity.fingerprint)
+        val v = LegacyAdoptionProof.verify(legacy.privateArmor, other.publicArmor, account, account, account, legacy.identity.fingerprint)
         assertEquals("keypair_mismatch", refusal(v))
     }
 
-    /** Proof 2 (owner label): a label that names another account is refused before any write, even when the pair and the chain match. */
+    /** Proof 2 (owner): a label that names another account is refused before any write, even when the pair and the chain match. */
     @Test
     fun anOwnerLabelNamingAnotherAccountIsRefusedBeforeAnyWrite() {
         val legacy = RecKeys.generate(account, random)
-        val v = LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, otherAccount, account, legacy.identity.fingerprint)
+        val v = LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, otherAccount, account, account, legacy.identity.fingerprint)
         assertEquals("owner_mismatch", refusal(v))
+    }
+
+    /**
+     * J1070 D-2: a label that names this account is not proof on its own. The owner is the gate account of this run; when that account is another
+     * one, the key is refused before any write, although the label, the pair and the chain all match.
+     */
+    @Test
+    fun aLabelAloneIsNotProofWhenTheGateAccountIsAnother() {
+        val legacy = RecKeys.generate(account, random)
+        val v = LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, otherAccount, account, legacy.identity.fingerprint)
+        assertEquals("gate_mismatch", refusal(v))
+    }
+
+    /** J1070 D-2: no gate account readable now is unknown (the caller retries), never a refusal that would let a new key be generated. */
+    @Test
+    fun noGateAccountNowIsUnknownAndNeverARefusal() {
+        val legacy = RecKeys.generate(account, random)
+        val v = LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, null, account, legacy.identity.fingerprint)
+        assertTrue("unknown keeps the retry", v is LegacyAdoptionProof.Verdict.Unknown)
     }
 
     /** Proof 3 (chain): a registration with another fingerprint, or no registration at all, is refused before any write. */
@@ -48,11 +68,11 @@ class LegacyAdoptionProofTest {
         val other = RecKeys.generate(account, random)
         assertEquals(
             "chain_mismatch",
-            refusal(LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, account, other.identity.fingerprint)),
+            refusal(LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, account, account, other.identity.fingerprint)),
         )
         assertEquals(
             "chain_mismatch",
-            refusal(LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, account, null)),
+            refusal(LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, account, account, null)),
         )
     }
 }

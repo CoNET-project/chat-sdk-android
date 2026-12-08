@@ -37,8 +37,10 @@ class FirstIdentityCoordinatorTest {
         var legacy: Boolean? = false
         var trustedLegacy: String? = null
         var trustedLegacyPublic: String? = null
-        /** The owner label of the legacy copy (R3 proof 2). The account itself by default, so only a test that sets it differently changes it. */
+        /** The owner label of the legacy copy (candidate selection for R3 proof 2). The account itself by default, so only a test that sets it differently changes it. */
         var trustedLegacyOwner: String? = account
+        /** The wallet-gate account of this run (R3 proof 2, J1070 D-2). The account itself by default; a test that sets another one must not adopt. */
+        var trustedGateEoa: String? = account
         var routeId: String? = route
         var routeUnreadable = false
         /** What the identity read answers, one entry per read; the last one repeats. */
@@ -74,7 +76,8 @@ class FirstIdentityCoordinatorTest {
             legacyKeyPresent = { legacy },
             legacyArmor = { trustedLegacy },
             legacyPublicArmor = { trustedLegacyPublic },
-            legacyOwnerEoa = { trustedLegacyOwner },
+            legacyCandidateEoa = { trustedLegacyOwner },
+            legacyGateEoa = { trustedGateEoa },
             generate = {
                 if (failOnGenerate) throw AssertionError("a key was generated")
                 generated++
