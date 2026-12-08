@@ -215,11 +215,12 @@ class CallKeyVectorsV3Test {
 
         /**
          * FC-62 and FC-63: the two usable encryption subkeys tie on creation time, and the vector holds the subkey another implementation selects.
-         * FC-74: an RSA primary with an RSA encryption subkey, refused as deny_mismatch. This side verifies only the SDK's key form (EdDSA 22 primary,
-         * ECDH 18 subkey, SHA-2), so it selects no subkey for FC-74. The encryption field is not used under a deny, so these three are asserted on
-         * the verdict only. The shared algorithm table records the field.
+         * FC-68: the newest subkey is an EdDSA signing subkey, so the key is outside the verifiable set and no encryption subkey is selected, although
+         * the record names the older encryption subkey. FC-74: an RSA primary with an RSA encryption subkey, refused as deny_mismatch. This side verifies
+         * only the SDK's key form (EdDSA 22 primary, ECDH 18 subkey, SHA-2). The encryption field is not used under a deny, so these four are asserted
+         * on the verdict only. The shared algorithm table records the field.
          */
-        private val ENCRYPTION_NOT_ASSERTED = setOf("FC-62", "FC-63", "FC-74")
+        private val ENCRYPTION_NOT_ASSERTED = setOf("FC-62", "FC-63", "FC-68", "FC-74")
 
         private const val ROUTE_KEY_ID = "0A1F020087998A06"
     }

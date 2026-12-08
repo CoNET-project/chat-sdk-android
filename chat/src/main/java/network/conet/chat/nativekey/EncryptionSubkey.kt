@@ -117,7 +117,8 @@ internal object EncryptionSubkey {
     /**
      * The choice among the subkeys. With [strict] (the pinned path) every subkey's binding must verify: a binding that does not, or cannot be
      * verified, denies the choice, and so does a subkey without one. A revoked or expired encryption-capable subkey is skipped in both modes; only the
-     * encryption-capable subkeys decide expiry and revocation, and at least one usable one is enough.
+     * encryption-capable subkeys decide expiry and revocation, and at least one usable one is enough. In both modes every subkey must be ECDH (18): a
+     * signing subkey, or any other algorithm, denies the choice and is not skipped.
      */
     private fun among(r: Ring, nowMs: Long, strict: Boolean): Reading {
         if (r.master.version != 4) return Reading.Denied("primary_version")
@@ -131,6 +132,7 @@ internal object EncryptionSubkey {
         }
         val usable = ArrayList<Pair<PGPPublicKey, Selected>>()
         for ((i, sub) in r.subs.withIndex()) {
+            if (sub.algorithm != 18) return Reading.Denied("subkey_algorithm") // every subkey is the SDK's ECDH (18); a signing subkey denies too
             if (!sub.isEncryptionKey || !encryptionFlag(sub)) continue
             if (sub.isRevoked || expired(sub, nowMs)) continue
             when (val rd = binding(r, i)) {

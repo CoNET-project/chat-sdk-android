@@ -5,8 +5,10 @@ import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.bcpg.sig.KeyFlags
 import org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator
 import org.bouncycastle.crypto.generators.RSAKeyPairGenerator
+import org.bouncycastle.crypto.generators.X25519KeyPairGenerator
 import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
 import org.bouncycastle.crypto.params.RSAKeyGenerationParameters
+import org.bouncycastle.crypto.params.X25519KeyGenerationParameters
 import org.bouncycastle.openpgp.PGPKeyRingGenerator
 import org.bouncycastle.openpgp.PGPSignature
 import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator
@@ -301,6 +303,50 @@ class EncryptionSubkeyTest {
         val b = rsaSubkeyRing()
         assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.soleBytes(b, now)))
         assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.pinnedChoiceBytes(b, now)))
+    }
+
+    /**
+     * An EdDSA primary with an ECDH (18) encryption subkey and a newer EdDSA signing subkey, bound by the primary. The signing subkey is not the SDK's
+     * ECDH (18) subkey, so the key is outside the verifiable set.
+     */
+    private fun eddsaSigningSubkeyRing(): ByteArray {
+        val random = SecureRandom()
+        val ed = Ed25519KeyPairGenerator().apply { init(Ed25519KeyGenerationParameters(random)) }.generateKeyPair()
+        val master = BcPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, ed, Date(now - 30 * day))
+        val masterHashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.CERTIFY_OTHER or KeyFlags.SIGN_DATA) }.generate()
+        val gen = PGPKeyRingGenerator(
+            PGPSignature.POSITIVE_CERTIFICATION, master, "synthetic-eddsa-signing-subkey", BcPGPDigestCalculatorProvider().get(HashAlgorithmTags.SHA1),
+            masterHashed, null, BcPGPContentSignerBuilder(master.publicKey.algorithm, HashAlgorithmTags.SHA256), null,
+        )
+        val x = X25519KeyPairGenerator().apply { init(X25519KeyGenerationParameters(random)) }.generateKeyPair()
+        val encHashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.ENCRYPT_COMMS or KeyFlags.ENCRYPT_STORAGE) }.generate()
+        gen.addSubKey(BcPGPKeyPair(PublicKeyAlgorithmTags.ECDH, x, Date(now - 2 * day)), encHashed, null)
+        val signing = Ed25519KeyPairGenerator().apply { init(Ed25519KeyGenerationParameters(random)) }.generateKeyPair()
+        val signHashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.SIGN_DATA) }.generate()
+        gen.addSubKey(BcPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, signing, Date(now - day)), signHashed, null)
+        return gen.generatePublicKeyRing().encoded
+    }
+
+    /**
+     * The negative control: a newer EdDSA signing subkey must not be skipped on the selection path. Any subkey that is not ECDH (18) denies the
+     * selection, as it already does on the sole and the pinned path.
+     */
+    @Test fun anEdDsaSigningSubkeyDeniesTheEncryptionSelection() {
+        val b = eddsaSigningSubkeyRing()
+        assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.selectableBytes(b, now)))
+        assertEquals("denied:subkey_algorithm", reasonOf(EncryptionSubkey.pinnedChoiceBytes(b, now)))
+        assertEquals("denied:multiple_subkeys", reasonOf(EncryptionSubkey.soleBytes(b, now)))
+    }
+
+    /**
+     * The positive control: the SDK's form (EdDSA 22 primary, one ECDH 18 encryption subkey, SHA-2) is usable on every path, so the deny above is the
+     * subkey algorithm and not the fixture.
+     */
+    @Test fun theSdkKeyFormIsUsableOnEverySelectionPath() {
+        val k = SubkeyFixture.build(listOf(SubSpec(1 * day)), now)
+        assertEquals(k.subFingerprints[0], EncryptionSubkey.selectBytes(k.binary, now)?.fingerprint)
+        assertTrue(reasonOf(EncryptionSubkey.soleBytes(k.binary, now)), EncryptionSubkey.soleBytes(k.binary, now) is EncryptionSubkey.Reading.Usable)
+        assertTrue(reasonOf(EncryptionSubkey.pinnedChoiceBytes(k.binary, now)), EncryptionSubkey.pinnedChoiceBytes(k.binary, now) is EncryptionSubkey.Reading.Usable)
     }
 
     /** The only subkey expired is denied on first contact. */
