@@ -129,7 +129,7 @@ object BeamioChatPgpStore {
      * determinable and equals the current account; otherwise null, so nothing is copied and no error is raised. It never writes and never clears:
      * the original stays in place.
      */
-    fun legacyCopy(context: Context, currentEoa: String?): LegacyCopy? {
+    internal fun legacyCopy(context: Context, currentEoa: String?): LegacyCopy? {
         val p = prefs(context)
         val privateArmor = p.getString(KEY_PRIVATE, "").orEmpty()
         if (privateArmor.isEmpty()) return null
@@ -283,7 +283,7 @@ object BeamioChatPgpStore {
      * Throws [IOException] like [load].
      */
     @Throws(IOException::class)
-    fun loadForAccount(context: Context, eoa: String): Secrets? {
+    internal fun loadForAccount(context: Context, eoa: String): Secrets? {
         val account = eoa.trim().lowercase()
         if (!ACCOUNT_RE.matches(account)) return null
         return accountSecretsFrom(prefs(context)) { groupPrefs(context, account) }
@@ -309,7 +309,7 @@ object BeamioChatPgpStore {
      * (decided 2026-12-08). Empty for a value that is not an account. Throws [IOException] like [loadForAccount].
      */
     @Throws(IOException::class)
-    fun loadRouteForAccount(context: Context, eoa: String): String {
+    internal fun loadRouteForAccount(context: Context, eoa: String): String {
         val account = eoa.trim().lowercase()
         if (!ACCOUNT_RE.matches(account)) return ""
         return routeFromGroup(groupPrefs(context, account))
