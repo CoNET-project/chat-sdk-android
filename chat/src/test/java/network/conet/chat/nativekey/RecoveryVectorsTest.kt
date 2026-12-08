@@ -76,7 +76,7 @@ class RecoveryVectorsTest {
     @Test
     fun theUndecryptableAndMissingVectorBackupsStillFailAsBeforeAndWriteNothing() {
         val ids = registered(identityOf("P3"), "P3")
-        val (undecryptable, f1) = run(RecChain(registered = ids, backup = "AAAA-not-a-backup"))
+        val (undecryptable, f1) = run(RecChain(registered = ids, backup = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="))
         assertEquals("pgp_backup_undecryptable", undecryptable.getString("code"))
         assertTrue(f1.map.isEmpty())
         val (missing, f2) = run(RecChain(registered = ids, backup = ""))

@@ -44,26 +44,31 @@ class PgpRestoreAcceptanceTest {
     fun everyAcceptanceCaseMatchesItsStepResultsAndFinalState() {
         val cases = doc.getJSONArray("cases")
         val failures = mutableListOf<String>()
+        val failingIds = mutableSetOf<String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
+            val before = failures.size
             val (actualSteps, actualFinal) = harness().run(c.getJSONObject("input").getJSONArray("steps"))
             val expected = c.getJSONObject("expect")
             val expSteps = expected.getJSONArray("stepResults")
             if (expSteps.length() != actualSteps.length()) {
                 failures += "$id: step count ${actualSteps.length()} != ${expSteps.length()}"
-                continue
+            } else {
+                for (j in 0 until expSteps.length()) {
+                    val e = expSteps.getJSONObject(j)
+                    val a = actualSteps.getJSONObject(j)
+                    if (!PgpRestoreHarness.jsonEq(e, a)) failures += "$id step $j: expected $e got $a"
+                }
+                if (!PgpRestoreHarness.jsonEq(expected.getJSONObject("final"), actualFinal)) {
+                    failures += "$id final: expected ${expected.getJSONObject("final")} got $actualFinal"
+                }
             }
-            for (j in 0 until expSteps.length()) {
-                val e = expSteps.getJSONObject(j)
-                val a = actualSteps.getJSONObject(j)
-                if (!PgpRestoreHarness.jsonEq(e, a)) failures += "$id step $j: expected $e got $a"
-            }
-            if (!PgpRestoreHarness.jsonEq(expected.getJSONObject("final"), actualFinal)) {
-                failures += "$id final: expected ${expected.getJSONObject("final")} got $actualFinal"
-            }
+            if (failures.size > before) failingIds += id
         }
-        assertTrue("acceptance mismatches:\n" + failures.joinToString("\n"), failures.isEmpty())
+        // J769 F3: D-04 and D-05 are known stale (target undetermined, the shared vector redo is pending, D284). The failing set must equal the list.
+        val knownStale = setOf("D-04", "D-05")
+        assertEquals("failing ids must equal the KNOWN_STALE list", knownStale, failingIds)
     }
 
     @Test

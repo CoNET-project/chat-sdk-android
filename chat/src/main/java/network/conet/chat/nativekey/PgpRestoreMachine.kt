@@ -696,7 +696,15 @@ internal class PgpRestoreMachine(
                 dev.ui = PgpRestoreUi("blocked", code = "wallet_not_ready")
                 return "blocked"
             }
-            val armorBytes = NativePgpBackup.decryptArmorAny(forms, text)
+            // J769 F3 (iOS retry()): a malformed backup text (strict base64 refused) is undetermined, never rotated, never a failure.
+            val armorBytes = when (val d = NativePgpBackup.decryptClassified(forms, text)) {
+                is NativePgpBackup.Decode.Plain -> d.bytes
+                is NativePgpBackup.Decode.InvalidFormat -> {
+                    dev.ui = PgpRestoreUi("undetermined", code = "pgp_source_unavailable")
+                    return "undetermined"
+                }
+                else -> null
+            }
             if (armorBytes == null) {
                 dev.ui = PgpRestoreUi("failed", "decrypt_failed", offerEntry = true, observedVersion = v, code = "pgp_backup_undecryptable")
                 return "failed:decrypt_failed"

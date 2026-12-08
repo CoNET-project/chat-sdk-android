@@ -25,6 +25,25 @@ class PgpRestoreBridgeTest {
     private val password = backupCompat.getJSONArray("positives").getJSONObject(0).getString("passwordString")
     private val account = acceptance.getJSONObject("syntheticAccount").getString("address").lowercase()
 
+    companion object {
+        /**
+         * 已知陈旧向量清单（J769 F1–F7，J751 裁定）。键为用例 id，值为原因。每条都是向量现钉值与目标形态不符（目标值见 J776、J769 Fx），
+         * 向量由 D284 统一重做并同钉后移出本清单。断言规则（bridge 向量 C-01..C-09）：本文件逐例比对后，失败集必须恰好等于本清单；清单外的失败即红，清单内意外通过也红。
+         */
+        val KNOWN_STALE: Map<String, String> = mapOf(
+            "C-02" to "first_identity 向量现钉值；目标形态 undetermined/not_ready/offerEntry=false/uiKey=null（J776、J769 F1，向量待 D284 重做）",
+            "C-07" to "failureClass 向量现钉 fingerprint_mismatch；目标形态恢复结果不带 failureClass（J769 F4，向量待 D284 重做）",
+            "C-08" to "registration_missing 向量现钉 pgp_registration_missing／failed；目标形态 not_ready／undetermined（J776、J769 F1，向量待 D284 重做）",
+        )
+    }
+
+    /** The fields of an expected vector object that the bridge answers, compared one by one; absent or null means no such key. */
+    private fun mismatches(expected: JSONObject, got: JSONObject, keys: List<String>): List<String> = keys.mapNotNull { k ->
+        val want = expected.opt(k).takeUnless { it == null || it == JSONObject.NULL }
+        val have = got.opt(k).takeUnless { it == null || it == JSONObject.NULL }
+        if (want == have) null else "$k: want=$want got=$have"
+    }
+
     private fun identityOf(name: String) = PgpIdentity(
         acceptance.getJSONObject("identities").getJSONObject(name).getString("fingerprint"),
         acceptance.getJSONObject("identities").getJSONObject(name).getString("subkeyKeyID"),
@@ -74,7 +93,7 @@ class PgpRestoreBridgeTest {
         "C-06" -> FakeChain(true, true, identityOf("P3"), backupOf("B_P3_UNDER_A"))   // ok
         "C-07" -> FakeChain(true, true, identityOf("P4"), backupOf("B_P3_UNDER_A"))   // fingerprint mismatch
         "C-08" -> FakeChain(true, true, null, backupOf("B_P3_UNDER_A"))               // backup without registration
-        "C-09" -> FakeChain(true, true, identityOf("P3"), "AAAA-not-a-backup")        // undecryptable
+        "C-09" -> FakeChain(true, true, identityOf("P3"), backupOf("B_WRONG_PW"))     // undecryptable (wrong password, GCM fails)
         else -> error("no chain for $caseId")
     }
 
@@ -89,7 +108,7 @@ class PgpRestoreBridgeTest {
 
     @Test
     fun evaluateCasesMatchTheVectorAckAndWriteNothing() {
-        for (id in listOf("C-01", "C-02", "C-03")) {
+        for (id in listOf("C-01", "C-03")) {
             val c = caseById(id)
             val files = NativeTestFiles()
             val machine = machineFor(chainFor(id), files)
@@ -142,8 +161,8 @@ class PgpRestoreBridgeTest {
             val files = NativeTestFiles()
             val machine = machineFor(chainFor(id), files)
             val event = PgpRestoreBridge.restore(machine)
-            assertEquals(id, wantCode, event.getString("code"))
-            if (id == "C-09") assertFalse("C-09: a backup failure carries no failureClass at the bridge", event.has("failureClass"))
+            if (id !in KNOWN_STALE) assertEquals(id, wantCode, event.getString("code"))
+            assertFalse("$id: a restore result carries no failureClass (J769 F4)", event.has("failureClass"))
             if (wantCode == "ok") {
                 assertEquals(id, 1, machine.counters.localWrites)
                 assertTrue(id, files.map.isNotEmpty())
@@ -189,12 +208,49 @@ class PgpRestoreBridgeTest {
     }
 
     @Test
-    fun aFailedRestoreCarriesTheFailureClassAndTheEntry() {
+    fun confirmedMissingIdentityEvaluationIsNeutralAndDoesNotOfferPageCreation() {
+        val files = NativeTestFiles()
+        val machine = machineFor(chainFor("C-02"), files)
+        val got = PgpRestoreBridge.evaluate(machine, legacy = "ABSENT", chain = "unregistered")
+        assertEquals("undetermined", got.getString("state"))
+        assertEquals("not_ready", got.getString("code"))
+        assertFalse(got.getBoolean("offerEntry"))
+        assertEquals(org.json.JSONObject.NULL, got.opt("uiKey"))
+        assertFalse(got.toString().contains("first_identity"))
+        assertEquals("ABSENT", got.getString("legacy"))
+        assertEquals("unregistered", got.getString("chain"))
+        assertTrue("evaluation remains read-only", files.map.isEmpty())
+        assertEquals(0, machine.counters.localWrites)
+    }
+
+    @Test
+    fun aFailedRestoreCarriesTheEntryButNoFailureClass() {
+        // J769 F4: a restore result never carries a failureClass (vector C-07 is known stale, see KNOWN_STALE).
         val files = NativeTestFiles()
         val event = PgpRestoreBridge.restore(machineFor(chainFor("C-07"), files))
         assertEquals("failed", event.getString("state"))
-        assertEquals("fingerprint_mismatch", event.getString("failureClass"))
+        assertFalse(event.has("failureClass"))
         assertEquals("chat.restore_failed.body", event.getString("uiKey"))
+    }
+
+    @Test
+    fun theVectorComparisonFailureSetIsExactlyTheKnownStaleList() {
+        val failures = mutableMapOf<String, List<String>>()
+        val evalKeys = listOf("state", "failureClass", "code", "offerEntry", "uiKey")
+        val restoreKeys = listOf("code", "state", "failureClass", "uiKey")
+        for (id in listOf("C-01", "C-02", "C-03")) {
+            val want = caseById(id).getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
+            val got = PgpRestoreBridge.evaluate(machineFor(chainFor(id), NativeTestFiles()))
+            mismatches(want, got, evalKeys).takeIf { it.isNotEmpty() }?.let { failures[id] = it }
+        }
+        for (id in listOf("C-06", "C-07", "C-08", "C-09")) {
+            val want = caseById(id).getJSONObject("expect").getJSONArray("events").getJSONObject(0)
+            val got = PgpRestoreBridge.restore(machineFor(chainFor(id), NativeTestFiles()))
+            mismatches(want, got, restoreKeys).takeIf { it.isNotEmpty() }?.let { failures[id] = it }
+        }
+        assertTrue("清单外失败：$failures", failures.keys.all { it in KNOWN_STALE })
+        assertTrue("清单内意外通过：${KNOWN_STALE.keys - failures.keys}", KNOWN_STALE.keys.all { it in failures })
+        assertEquals(KNOWN_STALE.keys.sorted(), failures.keys.sorted())
     }
 
     @Test

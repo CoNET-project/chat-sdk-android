@@ -110,6 +110,8 @@ internal class FirstIdentityCoordinator(
     private val rotationPermit: RotationPermit? = null,
     private val readRotationPermit: () -> RotationPermit? = { null },
     private val recheckRecovery: () -> Boolean = { false },
+    /** J782 registration-missing guard: true when the chain still holds a backup for this account. Read only when the registry shows no key. */
+    private val chainBackupPresent: () -> Boolean = { false },
 ) {
     /**
      * [FULL]: every step below (S0 to S6). [RECONCILE_ONLY]: only an active key's registration is reconciled with the same key. [ROTATE]: the
@@ -219,6 +221,9 @@ internal class FirstIdentityCoordinator(
         val chain = readKey()
         if (chain is RegisteredKeyRead.Unknown) return Result.RetryLater(if (dead != null) "dead_slot_chain_unknown" else "chain_unreadable")
         if (chain is RegisteredKeyRead.Present && mode != Mode.ROTATE) return Result.Recovery("registered")
+        // J782 (iOS ca41b50 isRegistered + backup): a backup with no registration is a registration_missing. Nothing is generated, written or
+        // submitted; the run waits and the next run decides again. A failing backup read counts as present (fail closed).
+        if (chain is RegisteredKeyRead.Absent && (try { chainBackupPresent() } catch (_: Exception) { true })) return Result.RetryLater("registration_missing")
         // A readable private key is never erased merely because its metadata is missing or the registry is absent.
         if (dead != null && dead != "orphan") return Result.RetryLater("local_key_unreadable")
         val rotating = chain is RegisteredKeyRead.Present

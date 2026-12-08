@@ -21,10 +21,13 @@ internal object PgpRestoreBridge {
 
     private fun isBackupFailure(code: String?): Boolean = code != null && code in BACKUP_FAILURE_CODES
 
-    // first_identity is an internal initialization decision. The public bridge reports a neutral
-    // pending state while the SDK's idempotent initializer prepares/registers the identity.
-    private fun stateOf(ui: PgpRestoreUi): String = when (ui.state) {
-        "blocked", "first_identity" -> "undetermined"
+    // first_identity is an internal initialization decision, and registration_missing (a backup with no registration, J782 guard) is the same
+    // neutral "no data" form at this boundary (J776, J769 F1). The public bridge reports a pending state while the SDK initializes the identity.
+    private fun neutral(ui: PgpRestoreUi): Boolean = ui.state == "first_identity" || ui.code == "pgp_registration_missing"
+
+    private fun stateOf(ui: PgpRestoreUi): String = when {
+        neutral(ui) -> "undetermined"
+        ui.state == "blocked" -> "undetermined"
         else -> ui.state
     }
 
@@ -36,12 +39,13 @@ internal object PgpRestoreBridge {
     fun evaluate(machine: PgpRestoreMachine, devId: String = DEVICE, legacy: String = "unknown", chain: String = "unknown"): JSONObject {
         machine.evaluate(devId)
         val ui = machine.devices.getValue(devId).ui
+        val neutralForm = neutral(ui)
         return JSONObject()
             .put("state", stateOf(ui))
-            .put("failureClass", if (isBackupFailure(ui.code)) JSONObject.NULL else ui.failureClass ?: JSONObject.NULL)
-            .put("code", if (ui.state == "first_identity") "not_ready" else ui.code?.takeUnless { it.startsWith("first_identity") } ?: JSONObject.NULL)
-            .put("offerEntry", ui.offerEntry && ui.state != "first_identity")
-            .put("uiKey", if (ui.state == "first_identity") JSONObject.NULL else ui.uiKey() ?: JSONObject.NULL)
+            .put("failureClass", if (neutralForm || isBackupFailure(ui.code)) JSONObject.NULL else ui.failureClass ?: JSONObject.NULL)
+            .put("code", if (neutralForm) "not_ready" else ui.code ?: JSONObject.NULL)
+            .put("offerEntry", if (neutralForm) false else ui.offerEntry)
+            .put("uiKey", if (neutralForm) JSONObject.NULL else ui.uiKey() ?: JSONObject.NULL)
             .put("legacy", legacy)
             .put("chain", chain)
     }
@@ -56,15 +60,17 @@ internal object PgpRestoreBridge {
         // The request was accepted and the material it needs became unavailable before any write (the passcode package is not provided, or the storage
         // cannot be read): one `cancelled`, no data, nothing written (vector C-28). Nothing here reads a UI lock.
         if (ui.state == "blocked" && ui.code == "wallet_not_ready") return JSONObject().put("code", "cancelled")
+        val neutralForm = neutral(ui)
         val state = stateOf(ui)
-        val code = when (state) {
-            "ok" -> if (step.alreadyExists) "already_exists" else ui.code ?: "ok"
-            "undetermined" -> ui.code?.takeUnless { it.startsWith("first_identity") } ?: "not_ready"
+        val code = when {
+            neutralForm -> "not_ready"
+            state == "ok" -> if (step.alreadyExists) "already_exists" else ui.code ?: "ok"
+            state == "undetermined" -> ui.code?.takeUnless { it.startsWith("first_identity") } ?: "not_ready"
             else -> ui.code ?: "pgp_source_unavailable"
         }
+        // J769 F4 / J747: a restore or initialization result never carries a failureClass; an explicit null is read the same as an absent key.
         val out = JSONObject().put("code", code).put("state", state)
-        if (!isBackupFailure(code)) ui.failureClass?.let { out.put("failureClass", it) }
-        if (ui.state != "first_identity") ui.uiKey()?.let { out.put("uiKey", it) }
+        if (!neutralForm) ui.uiKey()?.let { out.put("uiKey", it) }
         return out
     }
 

@@ -180,7 +180,7 @@ class StoreAccountPgpRecoveryTest {
     fun theFailuresOfThePageRestoreOfferTheUserEntryAndNeverGenerate() {
         val cases = mapOf(
             "pgp_backup_missing" to FakeChain(record = own.identity, backup = ""),
-            "pgp_backup_undecryptable" to FakeChain(record = own.identity, backup = "AAAA-not-a-backup"),
+            "pgp_backup_undecryptable" to FakeChain(record = own.identity, backup = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="),
             "pgp_fingerprint_mismatch" to FakeChain(record = other.identity, backup = backupOf(own, canonical)),
         )
         for ((code, chain) in cases) {

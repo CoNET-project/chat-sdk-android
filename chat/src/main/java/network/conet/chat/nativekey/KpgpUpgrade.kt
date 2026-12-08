@@ -94,6 +94,7 @@ internal object KpgpUpgrade {
             k = store,
             readKey = { readSingleTimed(eoa).registeredKey() },
             readIdentity = { ProductionIdentityRead.read(eoa) },
+            chainBackupPresent = { readSingleTimed(eoa).backupText().isNotEmpty() },
             legacyKeyPresent = {
                 try {
                     when (LegacyArmorRestore.candidate(eoa, legacySnapshot)) {

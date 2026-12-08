@@ -24,6 +24,9 @@ internal class FiWorld(val account: String = "0x" + "ab".repeat(20)) {
 
     /** What the registered-key read answers (the S1 read). */
     var keyRead: RegisteredKeyRead = RegisteredKeyRead.Absent
+
+    /** J782 guard input: whether the chain holds a backup for this account (default: none). */
+    var backupPresent: () -> Boolean = { false }
     var legacy: Boolean? = false
     var trustedLegacy: String? = null
     var routeId: String? = route
@@ -83,6 +86,7 @@ internal class FiWorld(val account: String = "0x" + "ab".repeat(20)) {
         rotationPermit = rotationPermit,
         readRotationPermit = { rotationProbe() },
         recheckRecovery = { recoveryStillDefinitive() },
+        chainBackupPresent = { backupPresent() },
     )
 
     /** The identity of the key that is pending now (null when the pending slot cannot be read or is empty). */
