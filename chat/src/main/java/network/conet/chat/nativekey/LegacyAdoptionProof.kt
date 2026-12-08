@@ -10,7 +10,8 @@ package network.conet.chat.nativekey
  *  3. the on-chain AddressPGP registration of the account holds the same fingerprint.
  *
  * All three must pass. Any mismatch refuses the adoption, and nothing is written from the legacy key: the original stays where it is.
- * Unknown (a cryptographic operation that could not be confirmed, or no gate account readable now) keeps the caller's retry and never generates a key.
+ * No gate account readable now refuses too ("gate_unavailable"): this run skips the legacy import and continues, and no retry is scheduled for it.
+ * Unknown (a cryptographic operation that could not be confirmed) keeps the caller's retry and never generates a key.
  * The proof runs before any write.
  */
 internal object LegacyAdoptionProof {
@@ -35,9 +36,9 @@ internal object LegacyAdoptionProof {
             is LocalPgpImportCheck.Result.Invalid -> return Verdict.Refuse("keypair_mismatch")
             is LocalPgpImportCheck.Result.Unknown -> return Verdict.Unknown
         }
-        // 2. owner: the wallet gate of this run must name this account (no gate account readable now is unknown, never a refusal that lets a
-        //    new key be generated), and the label of the legacy copy must name that same gate account.
-        if (gateEoa == null) return Verdict.Unknown
+        // 2. owner: the wallet gate of this run must name this account (no gate account readable now refuses: the legacy import is skipped for this
+        //    run, and no retry is scheduled for it), and the label of the legacy copy must name that same gate account.
+        if (gateEoa == null) return Verdict.Refuse("gate_unavailable")
         if (!gateEoa.equals(accountEoa, ignoreCase = true)) return Verdict.Refuse("gate_mismatch")
         if (candidateEoa == null || !candidateEoa.equals(gateEoa, ignoreCase = true)) return Verdict.Refuse("owner_mismatch")
         // 3. chain: the on-chain registration must hold this same key. No registration is not a proof.

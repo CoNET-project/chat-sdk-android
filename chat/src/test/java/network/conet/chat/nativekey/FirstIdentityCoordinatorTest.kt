@@ -190,6 +190,27 @@ class FirstIdentityCoordinatorTest {
         assertNotEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
     }
 
+    /**
+     * With no gate account readable now, this run skips the legacy import and continues. It does not stop with a retry, and the legacy copy is left
+     * untouched; the first identity is generated and registered as before.
+     */
+    @Test
+    fun aNoGateAccountNowSkipsTheLegacyImportInThisRunWithoutRetryOrWrite() {
+        val w = World()
+        val legacy = RecKeys.generate(account, random)
+        w.legacy = true
+        w.trustedLegacy = legacy.privateArmor
+        w.trustedLegacyPublic = legacy.publicArmor
+        w.trustedGateEoa = null
+        w.chainHoldsOurKeyAfterPosts(1) { w.pendingIdentity() ?: w.activeIdentity() }
+        val r = w.coordinator().run()
+        assertEquals("registered", r.code)
+        assertEquals("the legacy import is skipped: one generated key", 1, w.generated)
+        assertNotEquals(legacy.identity.subkeyKeyId, w.activeIdentity()!!.subkeyKeyId)
+        assertEquals("the legacy copy stays where it is", legacy.privateArmor, w.trustedLegacy)
+        assertFalse("no retry reason is logged for the legacy key", w.logs.any { it.contains("legacy_key_unconfirmed") })
+    }
+
     @Test fun aDefinitivelyDamagedOwnedLegacyCopyRemainsWhileFirstGenerationProceeds() {
         val w = World()
         w.legacy = true

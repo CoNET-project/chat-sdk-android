@@ -26,6 +26,16 @@ internal object KpgpUpgrade {
     const val FIRST_IDENTITY_REGISTERED = "first_identity_registered"
     const val FIRST_IDENTITY_RETRY = "first_identity_retry"
 
+    /**
+     * The owner proof's gate account of this run: the vault's valid-phrase account, the reading ShellRecord's gate uses (validPhraseOf(eoa) equal to
+     * eoa). It counts only when it is [eoa] itself. A store account ([storeEoa] non-null) is a stored value that passed no gate in this run, so it is
+     * never the gate, even when it names [eoa]. Null when no gate account is readable now.
+     */
+    internal fun legacyGateEoaOf(eoa: String, storeEoa: String?, liveValid: () -> String?): String? {
+        if (storeEoa != null) return null
+        return liveValid()?.takeIf { it.equals(eoa, ignoreCase = true) }
+    }
+
     /** The production first-identity run for [eoa]. [storeAccount] is the store account of a vault with no record (its key signs the registration). */
     private fun firstIdentity(
         app: Context,
@@ -116,9 +126,8 @@ internal object KpgpUpgrade {
             legacyPublicArmor = { legacySnapshot?.publicArmor },
             // R3 (2026-12-08): the owner label of the legacy copy only selects the candidate; it is not proof (see LegacyAdoptionProof).
             legacyCandidateEoa = { legacySnapshot?.eoa?.takeIf { it.isNotEmpty() } },
-            // The owner proof: the account that passed the wallet gate in this run. A store account is the one the store resolved for this session;
-            // otherwise the vault's valid-phrase account (the function ShellRecord's validPhraseOf uses). Null when neither is readable now.
-            legacyGateEoa = { storeAccount?.eoa ?: NativeWallet.vault(app).liveValidAccount() },
+            // The owner proof: the account that passed the wallet gate in this run (see [legacyGateEoaOf]).
+            legacyGateEoa = { legacyGateEoaOf(eoa, storeAccount?.eoa) { NativeWallet.vault(app).liveValidAccount() } },
             // One route for the whole run: the stored roster in random order, the first node that AddressPGP and GuardianNodesInfoV6 both record
             // (the PWA's pickRecordedMailbox rule); a failed read picks nothing. Memoized, so the decision and the submission use the same node.
             chooseRoute = routeOnce,

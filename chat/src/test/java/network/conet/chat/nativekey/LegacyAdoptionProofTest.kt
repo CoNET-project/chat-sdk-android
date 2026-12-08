@@ -1,6 +1,7 @@
 package network.conet.chat.nativekey
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.SecureRandom
@@ -53,12 +54,16 @@ class LegacyAdoptionProofTest {
         assertEquals("gate_mismatch", refusal(v))
     }
 
-    /** J1070 D-2: no gate account readable now is unknown (the caller retries), never a refusal that would let a new key be generated. */
+    /**
+     * No gate account readable now refuses for this run ("gate_unavailable"). It is not Unknown: no retry is scheduled, and the legacy key is left
+     * untouched.
+     */
     @Test
-    fun noGateAccountNowIsUnknownAndNeverARefusal() {
+    fun noGateAccountNowRefusesForThisRunAndIsNeverUnknown() {
         val legacy = RecKeys.generate(account, random)
         val v = LegacyAdoptionProof.verify(legacy.privateArmor, legacy.publicArmor, account, null, account, legacy.identity.fingerprint)
-        assertTrue("unknown keeps the retry", v is LegacyAdoptionProof.Verdict.Unknown)
+        assertEquals("gate_unavailable", refusal(v))
+        assertFalse("never a retry", v is LegacyAdoptionProof.Verdict.Unknown)
     }
 
     /** Proof 3 (chain): a registration with another fingerprint, or no registration at all, is refused before any write. */
