@@ -225,7 +225,8 @@ object BeamioConetChatModule {
         }
     }
 
-    class PendingAck(val plaintext: String, val from: String, val viaDomain: String, val at: Long)
+    /** [silentBusy] keeps the silent mark of a deferred offer, so its replay is silent too (the busy answer is not asked again). */
+    class PendingAck(val plaintext: String, val from: String, val viaDomain: String, val at: Long, val silentBusy: Boolean = false)
 
     private val lock = Any()
     private var session: Session? = null
@@ -300,6 +301,15 @@ object BeamioConetChatModule {
     @Volatile
     @JvmField
     var callControlObserver: ((type: String, callId: String, sessionId: String, from: String) -> Unit)? = null
+
+    /**
+     * The shell's busy answer (contract G1, C5). Before the caller key judgement of an admitted incoming offer, the SDK asks [provider] whether another
+     * call of this device is in progress, passing that call's own callId and sessionId. True means busy: the offer is then handed over silently and is
+     * not judged. Not registered (a browser, an older shell): not busy. Registration only; a later call replaces the earlier provider.
+     */
+    fun setNativeBusyProvider(provider: (excludingCallId: String, excludingSessionId: String) -> Boolean) {
+        network.conet.chat.nativekey.NativeBusyGate.register(provider)
+    }
 
     /**
      * The caller key verdict of an incoming call, once per call, on the main thread. `verdict` is one of `pass_same`, `pass_first_contact`,
@@ -1201,7 +1211,7 @@ object BeamioConetChatModule {
                 if (listen.isRunning()) emitStatus("listening", "attached") else resumeListen()
                 checkOwnRoute(ctx, s, "page attach")
                 for ((hash, p) in s.pendingAcks.entries.toList()) {
-                    emitInboundMessage(p.plaintext, p.from, hash, p.viaDomain)
+                    emitInboundMessage(p.plaintext, p.from, hash, p.viaDomain, p.silentBusy)
                 }
             } else {
                 startListen(ctx, s)
@@ -4394,7 +4404,7 @@ object BeamioConetChatModule {
             // Redelivered before the app confirmed it (page reloaded or was
             // suspended): hand it over again. The app deduplicates by sendId.
             val pending = s.pendingAcks[armorHash] ?: return
-            emitInboundMessage(pending.plaintext, pending.from, armorHash, pending.viaDomain)
+            emitInboundMessage(pending.plaintext, pending.from, armorHash, pending.viaDomain, pending.silentBusy)
             return
         }
         verifyEnvelope(ctx, plaintext) { from ->
@@ -4416,15 +4426,15 @@ object BeamioConetChatModule {
             }
             // Call control: one signal per frame, from the signed text (InboundCallControl). An admission refusal drops the whole frame.
             // The page-facing tail of the frame: the deferred ack or the emit with its receipts.
-            fun deliverFrame() {
+            fun deliverFrame(silentBusy: Boolean = false) {
                 if (s.deferAck && armorHash.isNotEmpty()) {
                     prunePendingAcks(s)
-                    s.pendingAcks[armorHash] = PendingAck(plaintext, from, viaDomain, System.currentTimeMillis())
+                    s.pendingAcks[armorHash] = PendingAck(plaintext, from, viaDomain, System.currentTimeMillis(), silentBusy)
                     // On disk until the app confirms it: survives the page not running.
                     if (armor.isNotEmpty()) BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)
-                    emitInboundMessage(plaintext, from, armorHash, viaDomain)
+                    emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
                 } else {
-                    emitInboundMessage(plaintext, from, armorHash, viaDomain)
+                    emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
                     emitDualReceipts(ctx, s, plaintext, armorHash, from)
                 }
             }
@@ -4438,32 +4448,47 @@ object BeamioConetChatModule {
                     val signalJson = CallControlGate.signedSignal(plaintext)?.signalJson
                     val offerCreatedAt = network.conet.chat.nativekey.CallKeyNotes.offerCreatedAt(signalJson)
                     val epoch = network.conet.chat.nativekey.CallKeyStore.epochOf(s.eoa)
-                    offerCreatedAt?.let {
-                        network.conet.chat.nativekey.CallKeyNotes.offerSeen(ctx, s.eoa, d.callId, d.sessionId, it, now, epoch) { keyNoteSinkFor(s.eoa) }
-                    }
-                    network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
-                        s.eoa, d.callId, d.sessionId, d.from,
-                        network.conet.chat.nativekey.CallKeyJudgeFlow.keepUntil(
-                            offerCreatedAt, network.conet.chat.nativekey.CallKeyNotes.offerExpiresAt(signalJson), now,
-                        ),
-                        now,
-                        network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa, epoch),
-                        onFirst = { v ->
-                            network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, offerCreatedAt, epoch, v, now) {
-                                keyNoteSinkFor(s.eoa)
+                    // A call of this device in progress comes first (contract G1, H1, I1). A silenced offer is never judged: it writes the busy
+                    // note and reaches the page marked silentBusy. Otherwise the judgement runs as before.
+                    network.conet.chat.nativekey.NativeBusyGate.routeOffer(
+                        s.eoa, d.callId, d.sessionId,
+                        silent = {
+                            VoiceV4CallStage.markEnded(d.callId, d.sessionId)
+                            network.conet.chat.nativekey.CallBusyNote.write(
+                                network.conet.chat.nativekey.CallKeyNotes.storeOf(ctx), s.eoa, d.callId, d.sessionId, d.from,
+                                offerCreatedAt, now, epoch,
+                            ) { keyNoteSinkFor(s.eoa) }
+                            deliverFrame(silentBusy = true)
+                        },
+                        judge = {
+                            offerCreatedAt?.let {
+                                network.conet.chat.nativekey.CallKeyNotes.offerSeen(ctx, s.eoa, d.callId, d.sessionId, it, now, epoch) { keyNoteSinkFor(s.eoa) }
+                            }
+                            network.conet.chat.nativekey.CallKeyJudgeFlow.shared.request(
+                                s.eoa, d.callId, d.sessionId, d.from,
+                                network.conet.chat.nativekey.CallKeyJudgeFlow.keepUntil(
+                                    offerCreatedAt, network.conet.chat.nativekey.CallKeyNotes.offerExpiresAt(signalJson), now,
+                                ),
+                                now,
+                                network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa, epoch),
+                                onFirst = { v ->
+                                    network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, offerCreatedAt, epoch, v, now) {
+                                        keyNoteSinkFor(s.eoa)
+                                    }
+                                },
+                            ) { verdict ->
+                                if (verdict.passed) main.post {
+                                    if (currentSession() !== s) return@post
+                                    try {
+                                        callControlObserver?.invoke(d.type, d.callId, d.sessionId, d.from)
+                                    } catch (e: Exception) {
+                                        Log.w(TAG, "call control observer failed: ${e.message}")
+                                    }
+                                    deliverFrame()
+                                }
                             }
                         },
-                    ) { verdict ->
-                        if (verdict.passed) main.post {
-                            if (currentSession() !== s) return@post
-                            try {
-                                callControlObserver?.invoke(d.type, d.callId, d.sessionId, d.from)
-                            } catch (e: Exception) {
-                                Log.w(TAG, "call control observer failed: ${e.message}")
-                            }
-                            deliverFrame()
-                        }
-                    }
+                    )
                     return@verifyEnvelope
                 } else main.post {
                     try {
@@ -4478,18 +4503,23 @@ object BeamioConetChatModule {
         }
     }
 
-    private fun emitInboundMessage(plaintext: String, from: String, armorHash: String, viaDomain: String) {
-        emitEvent(
-            JSONObject().put("type", "event:message").put(
-                "payload",
-                JSONObject()
-                    .put("line", plaintext)
-                    .put("from", from)
-                    .put("armorHash", armorHash)
-                    .put("viaDomain", viaDomain)
-                    .put("plain", false),
-            ),
-        )
+    private fun emitInboundMessage(plaintext: String, from: String, armorHash: String, viaDomain: String, silentBusy: Boolean = false) {
+        emitEvent(JSONObject().put("type", "event:message").put("payload", inboundPayload(plaintext, from, armorHash, viaDomain, silentBusy)))
+    }
+
+    /**
+     * The `event:message` payload of an inbound message. [silentBusy] marks an offer silenced because this device was busy (contract I1). It is a
+     * local flag beside `line`, not part of the signed offer, and it is present only on a silenced offer.
+     */
+    internal fun inboundPayload(plaintext: String, from: String, armorHash: String, viaDomain: String, silentBusy: Boolean = false): JSONObject {
+        val payload = JSONObject()
+            .put("line", plaintext)
+            .put("from", from)
+            .put("armorHash", armorHash)
+            .put("viaDomain", viaDomain)
+            .put("plain", false)
+        if (silentBusy) payload.put("silentBusy", true)
+        return payload
     }
 
     /**

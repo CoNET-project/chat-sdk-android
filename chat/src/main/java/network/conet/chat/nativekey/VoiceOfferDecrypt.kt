@@ -77,31 +77,40 @@ object VoiceOfferDecrypt {
     fun decryptVerifiedV4Offer(app: Context, armoredCiphertext: String, localEoa: String, nowMs: Long): V4Result {
         val verified = verifyV4(decryptVoiceOffer(app, armoredCiphertext), localEoa, nowMs)
         if (verified is V4Result.Verified) {
-            // The caller key judgement starts once the offer is verified. The flow tells the shell the verdict, and a verdict that does not
-            // pass ends the call; the accept gate refuses until a pass.
-            val expiresAt = CallKeyJudgeFlow.keepUntil(
-                (verified.offer.opt("createdAt") as? Number)?.toLong(),
-                (verified.offer.opt("expiresAt") as? Number)?.toLong(),
-                nowMs,
-            )
+            val createdAt = (verified.offer.opt("createdAt") as? Number)?.toLong()
             val epoch = CallKeyStore.epochOf(localEoa)
-            (verified.offer.opt("createdAt") as? Number)?.toLong()?.let { createdAt ->
-                CallKeyNotes.offerSeen(app, localEoa, verified.callId, verified.sessionId, createdAt, nowMs, epoch) {
-                    network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
-                }
-            }
-            CallKeyJudgeFlow.shared.request(
-                localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
-                CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa, epoch),
-                onFirst = { v ->
-                    CallKeyNotes.onFirstVerdict(
-                        app, localEoa, verified.callId, verified.sessionId, verified.from,
-                        (verified.offer.opt("createdAt") as? Number)?.toLong(), epoch, v, nowMs,
-                    ) {
+            // A call of this device in progress comes first (contract G1, H1). A silenced offer is still returned Verified: the shell arbitrates
+            // the refusal, and the accept gate refuses it because it is never judged.
+            NativeBusyGate.routeOffer(
+                localEoa, verified.callId, verified.sessionId,
+                silent = {
+                    VoiceV4CallStage.markEnded(verified.callId, verified.sessionId)
+                    CallBusyNote.write(CallKeyNotes.storeOf(app), localEoa, verified.callId, verified.sessionId, verified.from, createdAt, nowMs, epoch) {
                         network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
                     }
                 },
-            ) { }
+                judge = {
+                    // The caller key judgement starts once the offer is verified. The flow tells the shell the verdict, and a verdict that does not
+                    // pass ends the call; the accept gate refuses until a pass.
+                    val expiresAt = CallKeyJudgeFlow.keepUntil(createdAt, (verified.offer.opt("expiresAt") as? Number)?.toLong(), nowMs)
+                    createdAt?.let { at ->
+                        CallKeyNotes.offerSeen(app, localEoa, verified.callId, verified.sessionId, at, nowMs, epoch) {
+                            network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
+                        }
+                    }
+                    CallKeyJudgeFlow.shared.request(
+                        localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
+                        CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa, epoch),
+                        onFirst = { v ->
+                            CallKeyNotes.onFirstVerdict(
+                                app, localEoa, verified.callId, verified.sessionId, verified.from, createdAt, epoch, v, nowMs,
+                            ) {
+                                network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
+                            }
+                        },
+                    ) { }
+                },
+            )
         }
         return verified
     }
