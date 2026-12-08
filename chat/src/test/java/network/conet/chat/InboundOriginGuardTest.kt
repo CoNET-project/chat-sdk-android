@@ -105,6 +105,6 @@ class InboundOriginGuardTest {
         // T15: a frame awaiting the app's confirmation is still handed over again as before.
         val b = body("handleInbound")
         assertTrue(b.contains("val pending = s.pendingAcks[armorHash] ?: return"))
-        assertTrue(b.contains("emitInboundMessage(pending.plaintext, pending.from, armorHash, pending.viaDomain)"))
+        assertTrue(b.contains("emitInboundMessage(pending.plaintext, pending.from, armorHash, pending.viaDomain, pending.silentBusy)"))
     }
 }
