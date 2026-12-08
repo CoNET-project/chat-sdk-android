@@ -458,6 +458,16 @@ internal fun migrationAccountOfName(name: String): String? {
 }
 
 /**
+ * add7: a page file belongs to the account the clear is for only when its name is attributable to that account (the page's own owner read).
+ * No current account, another account's name, or an unattributable name is not owned, so it is kept.
+ */
+internal fun pageOwnedBy(name: String, eoa: String?): Boolean {
+    val account = eoa?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+    val owner = CleanupOwners.pageOwner(name) as? OwnerRead.Known ?: return false
+    return owner.accountKey.substringBefore(':') == account
+}
+
+/**
  * Deletes one file and checks that it is gone. The check is [VaultFiles.exists], not a read: a name that holds something a read does not
  * return (a directory) is still present. Any exception or a name still present is a failure.
  */
@@ -540,7 +550,7 @@ internal class IdentityClear(
     }
 
     /**
-     * Start-up redo (PY.8 第 5 项): when `clear_pending` is set and no wallet key is held, finish steps (3) to (7). The refusals were
+     * Start-up redo (PY.8 第 5 项): when `clear_pending` is set, finish steps (3) to (7); a held wallet does not block it (add7). The refusals were
      * already decided before `clear_pending` was set, so they are not repeated. Returns null when nothing was interrupted.
      */
     fun redoIfInterrupted(): String? {
@@ -551,9 +561,9 @@ internal class IdentityClear(
         val owner = flags.clearPendingOwner()
         if (owner == PendingOwner.Unknown) return IdentityClearCode.CLEAR_INCOMPLETE
         if (owner == PendingOwner.Absent) return null
-        // r3rk: while clear_pending is set and W is held (or unreadable), the redo does not run and the block stays, until clearIdentity
-        // completes the clear. A null result is returned only when nothing was interrupted, so it is the only way the block lifts.
-        if (holdsWallet() != false) return IdentityClearCode.CLEAR_INCOMPLETE
+        // add7 (identityClear option a, J763 and J762): the wallet is kept by the clear, so holding W does not block the finish. The completion
+        // judgement is the account's own chat data (the redo's steps). Only a store that cannot say whether W is held (null) keeps the block.
+        if (holdsWallet() == null) return IdentityClearCode.CLEAR_INCOMPLETE
         // G0 plan B: the automatic finish needs the recorded account only, with every read successful. Otherwise nothing is deleted or written.
         if (runCatching { redoSafe(owner) }.getOrNull() != true) return IdentityClearCode.CLEAR_INCOMPLETE
         return redo()

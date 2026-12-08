@@ -94,7 +94,7 @@ class BeamioChatPgpStoreEntriesTest {
             prefs,
             true,
             body("publicKeyArmor" to publicKey, "entryDomains" to JSONArray()),
-        )
+        ) { FakePrefs() }
         assertFalse(ok)
         assertEquals("no commit may follow an unreadable stored list", 0, prefs.commits)
         assertEquals("not json", prefs.values["entryDomainsJson"])
@@ -104,9 +104,12 @@ class BeamioChatPgpStoreEntriesTest {
     @Test
     fun aReadableStoredListIsKeptWhenTheBodyOmitsIt() {
         val prefs = FakePrefs(mutableMapOf("entryDomainsJson" to "[\"a.example\"]"))
-        assertTrue(BeamioChatPgpStore.upsertInto(prefs, true, body("publicKeyArmor" to publicKey)))
+        val group = FakePrefs()
+        val account = "0x1111111111111111111111111111111111111111"
+        assertTrue(BeamioChatPgpStore.upsertInto(prefs, true, body("publicKeyArmor" to publicKey, "eoa" to account)) { group })
         assertEquals(1, prefs.commits)
         assertEquals("[\"a.example\"]", prefs.values["entryDomainsJson"])
-        assertEquals(publicKey, prefs.values["userPgpPublicArmor"])
+        assertEquals("the public key goes to the account's group", publicKey, group.values["userPgpPublicArmor"])
+        assertFalse("the legacy record never receives the public key", prefs.values.containsKey("userPgpPublicArmor"))
     }
 }

@@ -5,7 +5,7 @@
   "fieldPlacement": {
     "provisionIdentity": "payload 平铺：{eoa, pgpPublicKeyArmored, ownRouteArmoredPublicKey, nodes}",
     "init": "payload.identity 嵌套：{identity: {eoa, pgpPublicKeyArmored, ownRouteArmoredPublicKey}, conetRpcUrl, chainId, nodes, ...}。公开字段不得放在 payload 顶层。",
-    "basis": "两端 SDK 的现状：iOS handleInit 与 Android handleInit 均读取 payload.identity；provisionIdentity 两端均读取 payload 平铺字段。"
+    "basis": "J587 口径（Peter 2026-12-07 裁定）：init 不读取请求中的账户字段，当前账户按 pwaWalletSync 助记词派生；provisionIdentity 两端均读取 payload 平铺字段。"
   },
   "forbiddenKeysCaseInsensitive": [
     "privatekeyhex",
@@ -238,8 +238,14 @@
           }
         ]
       },
+      "precondition": {
+        "sessionAccount": "0x39581c72b8c7d0de85ff22cf3ae178ae813957aa",
+        "nativeState": "has_key_readback_ok"
+      },
       "expect": {
-        "ok": true
+        "ok": true,
+        "ready": true,
+        "eoa": "0x39581c72b8c7d0de85ff22cf3ae178ae813957aa"
       }
     },
     {
@@ -256,9 +262,13 @@
           }
         ]
       },
+      "precondition": {
+        "sessionAccount": null,
+        "nativeState": "no_key"
+      },
       "expect": {
         "ok": false,
-        "error": "missing_identity"
+        "error": "not_ready"
       }
     },
     {

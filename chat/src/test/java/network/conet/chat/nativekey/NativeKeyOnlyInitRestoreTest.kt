@@ -171,6 +171,16 @@ class NativeKeyOnlyInitRestoreTest {
         return answer.optJSONObject("result") ?: answer
     }
 
+    /** The account of the live session the module holds after an accepted init (the private `session` of the module, read by reflection). */
+    private fun sessionEoaNow(): String? {
+        val f = BeamioConetChatModule::class.java.getDeclaredField("session")
+        f.isAccessible = true
+        val session = f.get(BeamioConetChatModule) ?: return null
+        val e = session.javaClass.getDeclaredField("eoa")
+        e.isAccessible = true
+        return e.get(session) as String
+    }
+
     // ---- a: a key-only A3 account, valid init ----
 
     /** Records the init answer for a key-only A3 account with a valid payload (the premise of F2 option (i)). */
@@ -199,15 +209,26 @@ class NativeKeyOnlyInitRestoreTest {
 
     // ---- c: refused payloads change nothing ----
 
+    /** 第 9 条 (1): init does not read the request's account field, so a payload without it is not refused; the account is the phrase's. */
     @Test
-    fun cPayloadWithoutTheEoaFieldIsRefusedAndNothingChanges() {
+    fun cPayloadWithoutTheEoaFieldIsNotReadAndNothingChanges() {
         corruptA3()
         val before = vaultSnapshot()
-        val body = cmd("init", "payload" to JSONObject().put("identity", JSONObject()))
-        val answer = reply(body)
-        assertEquals(answer.toString(), "missing_identity", answer.getString("error"))
+        val node = JSONObject().put("ip", "192.0.2.1").put("domain", "node.example.invalid").put("region", "test").put("armoredPublicKey", "")
+        val payload = JSONObject().put("identity", JSONObject()).put("nodes", JSONArray().put(node))
+        val answer = reply(cmd("init", "payload" to payload))
+        assertEquals(answer.toString(), "ready", answer.getString("type"))
+        assertFalse(answer.toString(), answer.has("error"))
         assertEquals("vault files unchanged", before, vaultSnapshot())
         assertStillKeyOnlyA3()
+    }
+
+    /** 第 9 条 (2): the session account is the one the phrase derives, whatever account the payload names. */
+    @Test
+    fun fPayloadForAnotherAccountKeepsThePhraseAccount() {
+        val init = reply(validInit(otherEoa))
+        assertEquals("the init is accepted: $init", "ready", init.getString("type"))
+        assertEquals("the session account is the phrase's, not the payload's", eoa, sessionEoaNow())
     }
 
     /**
@@ -225,12 +246,14 @@ class NativeKeyOnlyInitRestoreTest {
         assertStillKeyOnlyA3()
     }
 
+    /** 第 9 条 (1): a non-canonical account field is not read, so it is not refused either. */
     @Test
-    fun cPayloadWithANonCanonicalEoaIsRefusedAndNothingChanges() {
+    fun cPayloadWithANonCanonicalEoaIsNotReadAndNothingChanges() {
         corruptA3()
         val before = vaultSnapshot()
         val answer = reply(validInit(eoa.uppercase().replaceFirst("0X", "0x")))
-        assertEquals(answer.toString(), "bad_identity", answer.getString("error"))
+        assertEquals(answer.toString(), "ready", answer.getString("type"))
+        assertFalse(answer.toString(), answer.has("error"))
         assertEquals("vault files unchanged", before, vaultSnapshot())
         assertStillKeyOnlyA3()
     }

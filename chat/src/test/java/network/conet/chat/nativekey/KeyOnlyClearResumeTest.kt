@@ -155,13 +155,12 @@ class KeyOnlyClearResumeTest {
         assertEquals(PendingOwner.Absent, ClearFlagFiles(files).clearPendingOwner())
     }
 
-    /** An interrupted clear with the wallet still held is not redone at start-up (the block stays). */
+    /** add7 (J762, J763): an interrupted clear with the wallet held is redone at start-up; the held wallet does not block it, and the marker settles. */
     @Test
-    fun aHeldWalletKeepsTheRedoBlocked() {
+    fun aHeldWalletDoesNotBlockTheRedo() {
         val files = NativeTestFiles()
         assertTrue(ClearFlagFiles(files).setClearPending(x))
-        val before = files.map.toMap()
-        assertEquals(IdentityClearCode.CLEAR_INCOMPLETE, clearer(files, holds = true, backup = true, current = x).redoIfInterrupted())
-        assertEquals(before, files.map.toMap())
+        assertEquals(IdentityClearCode.OK, clearer(files, holds = true, backup = true, current = x).redoIfInterrupted())
+        assertEquals(PendingOwner.Absent, ClearFlagFiles(files).clearPendingOwner())
     }
 }

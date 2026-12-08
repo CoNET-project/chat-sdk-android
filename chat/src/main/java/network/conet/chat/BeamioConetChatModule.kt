@@ -83,9 +83,9 @@ import network.conet.chat.nativekey.migrationAccountOfName
 import network.conet.chat.nativekey.OrphanSweepRule
 import network.conet.chat.nativekey.SignRequestRule
 import network.conet.chat.nativekey.orphanSweepMayRun
-import network.conet.chat.nativekey.eraseBackupFlagsOfUnknownAccount
 import java.io.File
 import network.conet.chat.nativekey.NativeWalletVault
+import network.conet.chat.nativekey.pageOwnedBy
 import network.conet.chat.nativekey.ChatRouteRegister
 import network.conet.chat.nativekey.AccountCreateGuard
 import network.conet.chat.nativekey.NoKeyGate
@@ -838,11 +838,8 @@ object BeamioConetChatModule {
             ack(reqId, false, error = "missing_payload")
             return
         }
-        val idEoa = payload.optJSONObject("identity")?.let { id ->
-            normalizeAddress(id.optString("eoaAddress", "").ifBlank { id.optString("eoa", "") })
-        }.orEmpty()
         // identity.native-keys.v1 (spec 25.19.2, 25.19.3, 25.20.1): the contract checks the init payload before any state
-        // changes. Key material is refused, and the EOA must be canonical.
+        // changes. Key material is refused. The request's EOA is not read (冷启动唯一变量第 9 条 (1)).
         when (val checked = IdentityProvisionContract.validate(IdentityProvisionContract.Command.INIT, payload)) {
             is IdentityProvisionContract.Result.Reject -> {
                 Log.w(TAG, "init refused: ${checked.error}")
@@ -872,6 +869,13 @@ object BeamioConetChatModule {
                 return
             }
         }
+        // 冷启动唯一变量第 9 条 (2): the session account is the one the native record derives from its phrase. The account field of the request
+        // is never read. Without a readable record the answer is not_ready (no phrase yet), and nothing changes.
+        val idEoa = (vaultNow as? NativeWalletVault.State.Ready)?.eoa?.let { normalizeAddress(it) }
+            ?: run {
+                ack(reqId, false, error = NoKeyGate.NOT_READY)
+                return
+            }
         // A listen started without the page (call push) for this wallet: the page
         // takes it over as it is. No reconnect, and the messages it holds unconfirmed
         // are handed to the page below.
@@ -910,18 +914,16 @@ object BeamioConetChatModule {
         // recursive and rejects every forbidden key name (key_over_bridge_refused), so these two reads only ever see empty values. They are kept
         // until P-IMP-PGP removes them (spec 25.19.4 step 4); see BridgeKeyAuditTest.
         var pgpArmorInInit = ""
-        var pgpPassphraseInInit = ""
+        val pgpPassphraseInInit = ""
+        s.eoa = idEoa
         payload.optJSONObject("identity")?.let { id ->
-            s.eoa = normalizeAddress(id.optString("eoaAddress", "").ifBlank { id.optString("eoa", "") })
             pgpArmorInInit = id.optString("pgpPrivateKeyArmored", "")
-            s.pgpPublicKeyArmored = id.optString("pgpPublicKeyArmored", "")
-            pgpPassphraseInInit = id.optString("pgpPassphrase", "")
-            s.ownRouteArmoredPublicKey = id.optString("ownRouteArmoredPublicKey", "")
-                .ifBlank { id.optString("routePublicKeyArmored", "") }
+            // The request's public key, passphrase and route are not adopted: session keys come only from this account's stored group,
+            // or from the SDK's own restore or create.
             s.mailboxIp = id.optString("mailboxIp", "")
         }
         if (s.ownRouteArmoredPublicKey.isEmpty() || s.pgpPublicKeyArmored.isEmpty()) {
-            (try { BeamioChatPgpStore.load(ctx) } catch (_: IOException) { null })?.let { kc ->
+            (try { BeamioChatPgpStore.loadForAccount(ctx, s.eoa) } catch (_: IOException) { null })?.let { kc ->
                 if (s.pgpPublicKeyArmored.isEmpty()) s.pgpPublicKeyArmored = kc.publicKeyArmor
                 if (s.ownRouteArmoredPublicKey.isEmpty()) s.ownRouteArmoredPublicKey = kc.routePublicKeyArmor
                 if (s.mailboxIp.isEmpty()) s.mailboxIp = kc.mailboxIp
@@ -954,7 +956,7 @@ object BeamioConetChatModule {
         // The EOA is what G2 needs (§25.26.4c). The PGP key is not required here: a recovered wallet has none until pgpRestore
         // runs, and pgpRestore needs G2 (§25.30.2 step 1). PGP-dependent chat features stay off until then.
         if (s.eoa.isEmpty()) {
-            ack(reqId, false, error = "missing_identity")
+            ack(reqId, false, error = NoKeyGate.NOT_READY)
             return
         }
 
@@ -1147,14 +1149,18 @@ object BeamioConetChatModule {
         }
     }
 
-    /** True when the stored PGP material cannot be read: the init answer then reports PGP as unknown (never absent). Read only. */
-    private fun pgpStoreUnreadable(ctx: Context): Boolean =
-        try {
-            BeamioChatPgpStore.load(ctx)
-            false
+    /**
+     * True when the stored PGP material cannot be read: the init answer then reports PGP as unknown (never absent). Read only. add6 (J753 ②):
+     * the current account's group is read; with no current account the answer is unknown (true).
+     */
+    private fun pgpStoreUnreadable(ctx: Context): Boolean {
+        val account = activePointerOf(ctx)?.lowercase() ?: return true
+        return try {
+            BeamioChatPgpStore.loadForAccount(ctx, account) == null
         } catch (_: Exception) {
             true
         }
+    }
 
     private fun finishInit(ctx: Context, reqId: Any, s: Session, attach: Boolean) {
         val verifiedGeneration = network.conet.chat.nativekey.AccountPointerEvents.establishVerifiedOwner(
@@ -1300,7 +1306,9 @@ object BeamioConetChatModule {
         val vault = NativeWallet.vault(ctx)
         // An unreadable store is unknown: the listen does not start (false), never taken for an absent account (25.52Y.84).
         // Unknown (unreadable) stored identity is treated as not there: the listen does not start and nothing is written.
-        val pgp = try { BeamioChatPgpStore.load(ctx) } catch (_: IOException) { null }
+        // add6 (J753 ②): the store is read at the current account's group; with no current account the listen does not start (not_ready).
+        val listenAccount = activePointerOf(ctx)?.lowercase() ?: return false
+        val pgp = try { BeamioChatPgpStore.loadForAccount(ctx, listenAccount) } catch (_: IOException) { null }
         val vaultState: NativeWalletVault.State? = try { vault.state() } catch (_: Exception) { null }
         val pgpReady = try {
             NativeWallet.pgp(ctx).state() is NativePgpVault.State.Ready
@@ -1435,7 +1443,8 @@ object BeamioConetChatModule {
      * route falls back to the one this process recorded for the account after a verified registration; the roster is the stored one.
      */
     private fun readPendingMaterials(ctx: Context, eoa: String): PendingMaterials {
-        val pgp = try { BeamioChatPgpStore.load(ctx) } catch (_: IOException) { null }
+        // add6 (J753 ②): the store is the group of [eoa], the account these materials belong to (not the single legacy slot).
+        val pgp = try { BeamioChatPgpStore.loadForAccount(ctx, eoa) } catch (_: IOException) { null }
         val pgpVaultReady = try {
             NativeWallet.pgp(ctx).state() is NativePgpVault.State.Ready
         } catch (_: Exception) {
@@ -1808,7 +1817,6 @@ object BeamioConetChatModule {
     private fun identityClear(ctx: Context, eoa: String?): IdentityClear {
         val page = pageRecordFiles(ctx)
         val flags = ClearFlagFiles(page)
-        val vault = NativeWallet.vault(ctx)
         val vaultFiles = NativeWallet.migrationFiles(ctx)
         fun holds(): Boolean? = holdsWallet(ctx, vaultFiles, page)
         // (1a): N and M, the migration's own check, with no removal (PY.8 第 1 项).
@@ -1843,29 +1851,20 @@ object BeamioConetChatModule {
                 if (!migrationRecordsOk) {
                     false
                 } else {
-                    // The snapshot is dropped in a finally block: an exception in forget() must not leave a stale Ready (25.52Y.75 review).
-                    val vaultOk = try {
-                        vault.forget()
-                    } finally {
-                        vault.invalidateSnapshot()
-                    }
-                    val pagesOk = page.names().filter { !isFlagFile(it) }.map { eraseChecked(page, it) }.all { it }
+                    // add7 (J763): the vault (native_wallet_v1, MNEM) is kept by the identity clear; it is never forgotten here.
+                    val vaultOk = true
+                    // add7: this account's own page files only. A name that cannot be attributed to the account is kept.
+                    val pagesOk = page.names().filter { !isFlagFile(it) && pageOwnedBy(it, eoa) }.map { eraseChecked(page, it) }.all { it }
                     // 2026-11-22: the shipped wallet key (BeamioChatWalletKeyStore) is never removed by the identity clear; it is kept as it is.
                     val keystoreOk = true
                     // B4: the published PGP store (BeamioChatPgpStore, every key including the private armor) is never removed here.
                     val pgpOk = true
                     // B5: the migration wallet is kept; this clear removes none of it.
                     val migrationWalletOk = true
-                    // PY.10/PY.11 and r3qv: the recovery-backup flag goes with W only. A failure of the PGP page copy or the PGP envelopes does
-                    // not decide the flag (r3qx); it still makes step (3) incomplete, and the redo completes those deletions.
-                    // r3rd (b): the PGP page copy (pgpOk) is not part of W; it is still removed in (3), after (1a) and (1c).
+                    // add7: the recovery-backup flags go with W (PY.10/PY.11), and W is kept by this clear, so no flag is erased here. A failure of the
+                    // page files or the PGP envelopes still makes step (3) incomplete; the redo completes those deletions.
                     val wOk = vaultOk && pagesOk && keystoreOk && migrationWalletOk
-                    // With no account known, the flags of every account are removed (the W is gone, so none is stale).
-                    // G0 plan B: an automatic finish for the recorded account X clears X's flag only, not every account's.
-                    val flagOwner = eoa ?: (flags.clearPendingOwner() as? PendingOwner.Owned)?.eoa
-                    val flagOk = wOk && (flagOwner?.let { flags.clearRecoveryBackupConfirmed(it) }
-                        ?: eraseBackupFlagsOfUnknownAccount(page.names()) { eraseChecked(page, it) })
-                    wOk && flagOk && pgpOk && nativePgpOk
+                    wOk && pgpOk && nativePgpOk
                 }
             },
             // B6: the inbox (conet_chat_inbox_v1.json, a published file) is not removed by the identity clear.
@@ -1928,7 +1927,10 @@ object BeamioConetChatModule {
             scheduleSnapshotRefresh(ctx)
             return
         }
-        runCatching { identityClear(ctx, recoveryAccountOf(ctx)).redoIfInterrupted() }
+        // add7: the redo finishes the account that clear_pending names (its own group only), not the vault's current account; a no-account marker
+        // names none, so no page is attributed and none is erased.
+        val markerAccount = (ClearFlagFiles(pageRecordFiles(ctx)).clearPendingOwner() as? PendingOwner.Owned)?.eoa
+        runCatching { identityClear(ctx, markerAccount).redoIfInterrupted() }
             .onSuccess { code ->
                 code?.let { Log.i(TAG, "identity clear redo result=$it") }
                 clearRedoBlocked = code == IdentityClearCode.CLEAR_INCOMPLETE
@@ -2031,7 +2033,7 @@ object BeamioConetChatModule {
     private fun recoveryAccountOf(ctx: Context): String? {
         // 25.52Y.75: the snapshot. An unknown snapshot is not an account and not "no account" either: the caller must check that it is known.
         (NativeWallet.vault(ctx).snapshotState() as? NativeWalletVault.State.Ready)?.let { return it.eoa }
-        return BeamioChatPgpStore.legacyCopy(ctx)?.eoa?.takeIf { PgpMigrationPolicy.EOA_RE.matches(it) }
+        return BeamioChatPgpStore.legacyCopyOwner(ctx)?.takeIf { PgpMigrationPolicy.EOA_RE.matches(it) }
     }
 
     /**
@@ -2864,7 +2866,7 @@ object BeamioConetChatModule {
      * No key, phrase or confirmation passes through the payload: the confirmation is the native screen's record (CleanupConfirmation).
      */
     private fun accountCleanupOldCommand(body: JSONObject) {
-        // Enabled (v196/v3): gate, then ReadBackCheck, then the exact-owner deletion under CleanupJournal.
+        // Gate, then ReadBackCheck, then the isolation run only: an old account's items are never listed or removed (isolatedFromDeletion, add4b, J587).
         val ctx = appContext
         io.execute {
             // The dispatch (AccountCleanupDispatch) runs the same AccountCleanupRun the bridge builds; the module only supplies the context.
@@ -2883,7 +2885,8 @@ object BeamioConetChatModule {
     /**
      * The run of one accountCleanupOld, built per call: the old-account set is enumerated from this device for the new account of this call (decision
      * every identifiable account but the new one). The read-back verdict is the native re-read against the payload accountKey (v191); the page's
-     * automatic confirmation (v193) records the marker only on a passing read-back, then the run deletes exact-owner items of the old accounts.
+     * automatic confirmation (v193) records the marker only on a passing read-back. Then the run only isolates the old accounts' items: nothing is
+     * deleted (add4b, J587 "只隔离、不删"); the adapters are wrapped by isolatedFromDeletion.
      */
     private fun activePointerOf(ctx: Context): String? = (NativeWallet.vault(ctx).snapshotState() as? NativeWalletVault.State.Ready)?.eoa
 
@@ -2930,7 +2933,7 @@ object BeamioConetChatModule {
                 // SNAP-06 production read of each old account's local history (three-valued; unknown is kept and retried).
                 hasUnsent = { network.conet.chat.nativekey.AccountCleanupWiring.historyUnsentRead(it) },
                 mnemPhrase = { bytes -> NativeWallet.vault(ctx).phraseItemOf(bytes) },
-            ),
+            ).map { AccountCleanupWiring.isolatedFromDeletion(it) },
         )
         // SNAP-01: the verdict and the auto-confirmation use the one snapshot taken at the start of this run.
         val verdict = network.conet.chat.nativekey.AccountCleanupWiring.readBackVerdict(accountKey, snap)
@@ -3262,7 +3265,8 @@ object BeamioConetChatModule {
                     null
                 }
                 fromRoster ?: try {
-                    BeamioChatPgpStore.loadRoutePublicArmor(app).takeIf { it.isNotEmpty() }
+                    // add6 (J753 ②): the route of the session's own account group; no session account is no route (null).
+                    eoa?.let { BeamioChatPgpStore.loadRouteForAccount(app, it).takeIf { route -> route.isNotEmpty() } }
                 } catch (_: Exception) {
                     null
                 }
@@ -4282,6 +4286,7 @@ object BeamioConetChatModule {
             BeamioChatPgpStore.upsertFromWeb(
                 ctx,
                 JSONObject()
+                    .put("eoa", s.eoa)
                     .put("routePublicKeyArmor", v.routeArmor),
             )
             val roster = BeamioChatPgpStore.loadSiNodes(ctx)

@@ -168,11 +168,12 @@ class G0PlanBRedoTest {
         }
     }
 
-    /** The module wires the scope rule into the redo, and the redo's flag erase is limited to the recorded account. */
+    /** The module wires the scope rule into the redo, and the redo finishes the account that clear_pending names (add7), not the vault's current one. */
     @Test
     fun theModuleWiresTheScopeRule() {
         val module = File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8)
         assertTrue(module.contains("redoSafe = { owner -> redoScopeSafeFor(ctx, owner, page) }"))
-        assertTrue(module.contains("(flags.clearPendingOwner() as? PendingOwner.Owned)?.eoa"))
+        assertTrue(module.contains("(ClearFlagFiles(pageRecordFiles(ctx)).clearPendingOwner() as? PendingOwner.Owned)?.eoa"))
+        assertTrue(module.contains("identityClear(ctx, markerAccount).redoIfInterrupted()"))
     }
 }

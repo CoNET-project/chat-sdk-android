@@ -159,6 +159,20 @@ internal object AccountCleanupWiring {
             // The legacy PGP record and the isolated wallet copy have a fixed name (not derived from an address): they are not in the deletion set (v210 230).
         )
     }
+
+    /**
+     * add4b stop-delete (J745, J587 "只隔离、不删"): the automatic run never removes an old account's data. An old account's items are not listed,
+     * so the run neither deletes nor counts them. The new account's items and the unattributed items pass through unchanged, so their counts do
+     * not move. A removal is refused as well. Used by the production run only (accountCleanupRunFor); the adapters themselves are unchanged.
+     */
+    fun isolatedFromDeletion(adapter: CleanupAdapter): CleanupAdapter = object : CleanupAdapter {
+        override fun scan(newAccountKey: String): AccountCleanupOld.Scan {
+            val scan = adapter.scan(newAccountKey)
+            return AccountCleanupOld.Scan(scan.items.filter { it.accountKey == null || it.accountKey == newAccountKey }, scan.complete)
+        }
+
+        override fun remove(item: AccountCleanupOld.Item): Boolean = false
+    }
 }
 
 /**

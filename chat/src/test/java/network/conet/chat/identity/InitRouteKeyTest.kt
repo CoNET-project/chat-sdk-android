@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The route public key is optional in `init` (r3aj, §25.30.2, §25.48.10). An omitted key is accepted and stays absent; a present
- * key must be PGP public armor, under the PWA's name and under the legacy alias. The contract decides this; the module only stores
- * what it accepts.
+ * Since J587 the contract does not check the route public key of `init` (r3aj, §25.30.2, §25.48.10 describe the earlier rule): an omitted,
+ * empty or non-armor value under either name is accepted and never answers bad_identity. A private armor is still refused as key material
+ * (key_over_bridge_refused), and provisionIdentity keeps its route check.
  */
 class InitRouteKeyTest {
     private val eoa = "0x9858effd232b4033e47d90003d41ec34ecaeda94"
@@ -29,26 +29,32 @@ class InitRouteKeyTest {
         assertEquals(error, (r as IdentityProvisionContract.Result.Reject).error)
     }
 
+    // 冷启动唯一变量第 9 条 (1)(2): init does not read the request's account, so an accepted init carries no EOA (Accept("")); the session
+    // account is the one the phrase derives (decided by the caller). The payload's eoa is not compared, in either direction.
+
     @Test
     fun anInitWithoutTheRouteKeyIsAccepted() {
         val r = initVerdict(init())
-        assertEquals(IdentityProvisionContract.Result.Accept(eoa), r)
+        assertEquals(IdentityProvisionContract.Result.Accept(""), r)
     }
 
     @Test
     fun anInitWithTheRouteKeyAsPublicArmorIsAccepted() {
         val r = initVerdict(init("ownRouteArmoredPublicKey" to route))
-        assertEquals(IdentityProvisionContract.Result.Accept(eoa), r)
+        assertEquals(IdentityProvisionContract.Result.Accept(""), r)
     }
 
     @Test
-    fun anEmptyRouteKeyIsNotAStandInForAnOmittedOne() {
-        assertRejected(init("ownRouteArmoredPublicKey" to ""), "bad_identity")
+    fun anEmptyRouteKeyInInitIsAcceptedNotBadIdentity() {
+        assertEquals(IdentityProvisionContract.Result.Accept(""), initVerdict(init("ownRouteArmoredPublicKey" to "")))
     }
 
     @Test
-    fun aRouteKeyThatIsNotArmorIsRefused() {
-        assertRejected(init("ownRouteArmoredPublicKey" to "synthetic-route-public-0001"), "bad_identity")
+    fun aRouteKeyThatIsNotArmorInInitIsAcceptedNotBadIdentity() {
+        assertEquals(
+            IdentityProvisionContract.Result.Accept(""),
+            initVerdict(init("ownRouteArmoredPublicKey" to "synthetic-route-public-0001")),
+        )
     }
 
     @Test
@@ -58,9 +64,9 @@ class InitRouteKeyTest {
     }
 
     @Test
-    fun theLegacyRouteAliasIsValidatedWhenPresent() {
-        assertRejected(init("routePublicKeyArmored" to ""), "bad_identity")
-        assertEquals(IdentityProvisionContract.Result.Accept(eoa), initVerdict(init("routePublicKeyArmored" to route)))
+    fun theLegacyRouteAliasIsNotCheckedInInit() {
+        assertEquals(IdentityProvisionContract.Result.Accept(""), initVerdict(init("routePublicKeyArmored" to "")))
+        assertEquals(IdentityProvisionContract.Result.Accept(""), initVerdict(init("routePublicKeyArmored" to route)))
     }
 
     @Test

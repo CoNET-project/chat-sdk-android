@@ -178,7 +178,6 @@ class BridgeKeyAuditTest {
             "BeamioConetChatModule.kt" to listOf(
                 // Read, but unreachable: validate(INIT) refuses these names first (A4 finding F1). Removal belongs to P-IMP-PGP.
                 "pgpArmorInInit = id.optString(\"pgpPrivateKeyArmored\", \"\")",
-                "pgpPassphraseInInit = id.optString(\"pgpPassphrase\", \"\")",
                 // Refusal list of pgpRestore (PGP_RESTORE_REFUSED): a request naming one of them is refused. Only membership is tested.
                 "\"privateKeyHex\", \"privateKeyArmored\", \"privateKeyArmor\", \"pgpPrivateKeyArmored\", \"pgpPassphrase\", \"passphrase\",",
                 "\"walletPrivateKey\", \"mnemonic\", \"recoveryCode\", \"pin\", \"password\", \"accountPassword\",",

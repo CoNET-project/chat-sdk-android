@@ -32,6 +32,8 @@ object BeamioChatPgpStore {
     private const val KEY_EOA = "recipientEoa"
     /** The web-written EOA while a legacy private armor exists (2026-11-20, option A): the owner EOA [KEY_EOA] is not rewritten. */
     private const val KEY_EOA_WEB = "recipientEoaWeb"
+    /** Marks, inside an account's group file, that the one-time copy from the legacy record has been made. */
+    private const val KEY_COPIED = "legacyCopiedToGroup"
     private const val TAG = "BeamioChatPgp"
 
     /**
@@ -124,16 +126,38 @@ object BeamioChatPgpStore {
     /** The legacy account record as stored: the account, the private armor and the public armor. Read only, no write path. */
     data class LegacyCopy(val eoa: String, val privateArmor: String, val publicArmor: String)
 
-    /** The legacy record L (r3as §25.52.3), or `null` when no private armor is stored. Never writes and never clears. */
-    fun legacyCopy(context: Context): LegacyCopy? {
+    /**
+     * The legacy record L (r3as §25.52.3) for the migration of [currentEoa] (add7, J602 and J753 ③). It is returned only when its owner is
+     * determinable and equals the current account; otherwise null, so nothing is copied and no error is raised. It never writes and never clears:
+     * the original stays in place.
+     */
+    fun legacyCopy(context: Context, currentEoa: String?): LegacyCopy? {
         val p = prefs(context)
         val privateArmor = p.getString(KEY_PRIVATE, "").orEmpty()
         if (privateArmor.isEmpty()) return null
+        val owner = p.getString(KEY_EOA, "").orEmpty().trim().lowercase()
+        if (!legacyOwnerMatches(owner, currentEoa)) return null
         return LegacyCopy(
-            eoa = p.getString(KEY_EOA, "").orEmpty().trim().lowercase(),
+            eoa = owner,
             privateArmor = privateArmor,
             publicArmor = p.getString(KEY_PUBLIC, "").orEmpty(),
         )
+    }
+
+    /**
+     * The add7 owner rule for the legacy record: its owner must be determinable (not empty) and equal the current account (case-insensitive).
+     * No current account, an empty owner, or another owner does not match, so nothing is copied or read.
+     */
+    internal fun legacyOwnerMatches(owner: String, currentEoa: String?): Boolean {
+        val current = currentEoa?.trim()?.lowercase() ?: return false
+        return owner.isNotEmpty() && owner.trim().lowercase() == current
+    }
+
+    /** The owner (EOA) of the legacy record L when it holds a private armor, read only; empty or absent owner is null. Owner read only: no key is returned. */
+    internal fun legacyCopyOwner(context: Context): String? {
+        val p = prefs(context)
+        if (p.getString(KEY_PRIVATE, "").orEmpty().isEmpty()) return null
+        return p.getString(KEY_EOA, "").orEmpty().trim().lowercase().ifEmpty { null }
     }
 
     /**
@@ -230,14 +254,102 @@ object BeamioChatPgpStore {
 
     fun upsertFromWeb(context: Context, body: JSONObject): Boolean {
         val p = prefs(context)
-        return upsertInto(p, lastPrefsSecure, body)
+        return upsertInto(p, lastPrefsSecure, body) { account -> groupPrefs(context, account) }
+    }
+
+    /** The account form of an EOA: lower-case `0x` and 40 hex digits. Only this form names a group file. */
+    private val ACCOUNT_RE = Regex("^0x[0-9a-f]{40}$")
+
+    /**
+     * The name suffix of an account's group files. It comes from the account digest the chat history store uses, so one account's public key
+     * and route never sit in another account's file. The account is always a required argument: there is no current-account default, so a
+     * background task cannot write one account's rows into another account's group.
+     */
+    internal fun groupSuffix(eoa: String): String =
+        "." + ChatHistoryFileNames.localDigestOf(ChatHistoryFileNames.localName(eoa))
+
+    /** The group file of [eoa] for the public and route material (encrypted; the plain fallback holds no private key either). */
+    private fun groupPrefs(context: Context, eoa: String): SharedPreferences {
+        val suffix = groupSuffix(eoa)
+        return try {
+            EncryptedSharedPreferences.create(
+                context.applicationContext,
+                PREFS + suffix,
+                MasterKey.Builder(context.applicationContext).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            ).also { lastPrefsSecure = true }
+        } catch (error: Exception) {
+            Log.w(TAG, "group store unavailable: ${error.javaClass.simpleName}")
+            lastPrefsSecure = false
+            context.applicationContext.getSharedPreferences(PREFS_PLAIN + suffix, Context.MODE_PRIVATE)
+        }
     }
 
     /**
-     * Writes the body's public fields over the stored ones. When the stored entry domains cannot be read the whole upsert is
-     * refused and nothing is written, so an unknown stored list is never replaced by an empty one.
+     * Copies the legacy public and route material into the group of [eoa], once. Only a legacy record labelled with [eoa] as its owner
+     * (KEY_EOA) is copied; unlabelled legacy material is not read. A group that already holds a public key keeps it. The legacy record is
+     * never changed. The copy is marked in the group, so a later read does not repeat it. Returns true when the group was written.
      */
-    internal fun upsertInto(p: SharedPreferences, secure: Boolean, body: JSONObject): Boolean {
+    internal fun copyLegacyIntoGroup(legacy: SharedPreferences, group: SharedPreferences, eoa: String): Boolean {
+        if (group.getString(KEY_COPIED, "").orEmpty().isNotEmpty()) return false
+        val owner = legacy.getString(KEY_EOA, "").orEmpty().trim().lowercase()
+        val legacyPublic = legacy.getString(KEY_PUBLIC, "").orEmpty()
+        if (owner.isEmpty() || owner != eoa.lowercase() || legacyPublic.isEmpty()) return false
+        val editor = group.edit().putString(KEY_COPIED, "1")
+        if (group.getString(KEY_PUBLIC, "").orEmpty().isEmpty()) {
+            editor.putString(KEY_PUBLIC, legacyPublic)
+            val legacyRoute = legacy.getString(KEY_ROUTE, "").orEmpty()
+            if (legacyRoute.isNotEmpty() && group.getString(KEY_ROUTE, "").orEmpty().isEmpty()) {
+                editor.putString(KEY_ROUTE, legacyRoute)
+            }
+        }
+        return editor.commit()
+    }
+
+    /**
+     * The stored material of account [eoa]: its public and route armor come from its own group, after the one-time legacy copy; the other
+     * fields come from the legacy record as before. Null for a value that is not an account. Throws [IOException] like [load].
+     */
+    @Throws(IOException::class)
+    fun loadForAccount(context: Context, eoa: String): Secrets? {
+        val account = eoa.trim().lowercase()
+        if (!ACCOUNT_RE.matches(account)) return null
+        val legacy = prefs(context)
+        val base = loadFrom(legacy)
+        val group = groupPrefs(context, account)
+        copyLegacyIntoGroup(legacy, group, account)
+        return base.copy(
+            publicKeyArmor = group.getString(KEY_PUBLIC, "").orEmpty(),
+            routePublicKeyArmor = group.getString(KEY_ROUTE, "").orEmpty(),
+        )
+    }
+
+    /**
+     * add6 (J753 ②): the route armor of account [eoa] from its own group, after the same one-time legacy copy as [loadForAccount]. Empty for a
+     * value that is not an account. Throws [IOException] like [loadForAccount].
+     */
+    @Throws(IOException::class)
+    fun loadRouteForAccount(context: Context, eoa: String): String {
+        val account = eoa.trim().lowercase()
+        if (!ACCOUNT_RE.matches(account)) return ""
+        val group = groupPrefs(context, account)
+        copyLegacyIntoGroup(prefs(context), group, account)
+        return group.getString(KEY_ROUTE, "").orEmpty()
+    }
+
+    /**
+     * Writes the body's public fields over the stored ones. The public key and route go only to the group of the body's account
+     * ([groupOf]); the legacy record keeps its other fields and never receives them. When the stored entry domains cannot be read the whole
+     * upsert is refused and nothing is written, so an unknown stored list is never replaced by an empty one. A body without an account
+     * is refused.
+     */
+    internal fun upsertInto(
+        p: SharedPreferences,
+        secure: Boolean,
+        body: JSONObject,
+        groupOf: (String) -> SharedPreferences,
+    ): Boolean {
         val prev = try {
             loadFrom(p)
         } catch (_: IOException) {
@@ -257,20 +369,36 @@ object BeamioChatPgpStore {
             }
             else -> prev.entryDomains
         }
-        val secrets = Secrets(
-            publicKeyArmor = body.optString("publicKeyArmor", "").trim()
-                .ifBlank { prev.publicKeyArmor },
+        val account = body.optString("eoa", "").trim().lowercase()
+        if (!ACCOUNT_RE.matches(account)) {
+            Log.w(TAG, "upsert refused: no account for the public material")
+            return false
+        }
+        val group = groupOf(account)
+        val groupPublic = group.getString(KEY_PUBLIC, "").orEmpty()
+        val groupRoute = group.getString(KEY_ROUTE, "").orEmpty()
+        val publicIn = body.optString("publicKeyArmor", "").trim().ifBlank { groupPublic }
+        val routeIn = body.optString("routePublicKeyArmor", "").trim().ifBlank { groupRoute }
+        var groupOk = true
+        if (secure) {
+            val editor = group.edit()
+            if (publicIn.isNotEmpty()) editor.putString(KEY_PUBLIC, publicIn)
+            if (routeIn.contains("BEGIN PGP PUBLIC KEY")) editor.putString(KEY_ROUTE, routeIn)
+            groupOk = editor.commit()
+        }
+        // The legacy record gets no public key and no route: those are written to the account's group only.
+        val legacySecrets = Secrets(
+            publicKeyArmor = "",
             pgpKeyId = body.optString("pgpKeyId", "").trim()
                 .ifBlank { prev.pgpKeyId },
-            routePublicKeyArmor = body.optString("routePublicKeyArmor", "").trim()
-                .ifBlank { prev.routePublicKeyArmor },
+            routePublicKeyArmor = "",
             entryDomains = domains,
             siNodes = prev.siNodes,
             mailboxIp = prev.mailboxIp,
-            eoa = body.optString("eoa", "").trim()
-                .ifBlank { prev.eoa },
+            eoa = account,
         )
-        return saveInto(p, secure, secrets)
+        val legacyOk = saveInto(p, secure, legacySecrets)
+        return groupOk && legacyOk
     }
 
     /** PWA roster payloads are ignored. The shell refreshes `getAllNodes` itself. */
