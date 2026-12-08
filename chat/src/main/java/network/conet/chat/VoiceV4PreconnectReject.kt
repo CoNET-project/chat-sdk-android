@@ -1,6 +1,7 @@
 package network.conet.chat
 
 import android.content.Context
+import android.util.Log
 import network.conet.chat.nativekey.AccountPointerEvents
 import network.conet.chat.nativekey.AddressPgpChain
 import network.conet.chat.nativekey.AddressPgpConfig
@@ -13,6 +14,7 @@ import network.conet.chat.nativekey.RegistryEndpoint
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The reject of a call the device refuses before it is connected (`voice_call_reject_v1`), prepared by the SDK for the host to send.
@@ -32,7 +34,7 @@ data class VoiceV4PreparedReject(
  *
  * This is an extension of [BeamioConetChatModule] in its own file, so the module file is not changed. The account is the native account
  * pointer ([AccountPointerEvents.ownerEoa]); no account answers null. The chain reads run off the main thread. [done] is called once, on the
- * main thread, with null when any check does not pass.
+ * main thread, with null when any check does not pass or the preparation fails.
  */
 fun BeamioConetChatModule.voiceV4PreparePreconnectReject(
     context: Context,
@@ -42,10 +44,8 @@ fun BeamioConetChatModule.voiceV4PreparePreconnectReject(
 ) {
     val localEoa = AccountPointerEvents.ownerEoa()
     val deps = VoiceV4PreconnectReject.productionDeps(context)
-    VoiceV4PreconnectReject.worker.execute {
-        VoiceV4PreconnectReject.prepare(deps, localEoa, offer, reason, System.currentTimeMillis()) { prepared ->
-            MainPoster.post { done(prepared) }
-        }
+    VoiceV4PreconnectReject.submit(deps, localEoa, offer, reason, System.currentTimeMillis()) { prepared ->
+        MainPoster.post { done(prepared) }
     }
 }
 
@@ -61,6 +61,7 @@ internal object VoiceV4PreconnectReject {
     private val EOA = Regex("^0x[0-9a-f]{40}$")
     /** The form of a primary fingerprint in a pin, as [CallerKeyJudge] writes it. */
     private const val PIN_SCHEME = "openpgp:"
+    private const val TAG = "BeamioConetChat"
 
     /**
      * The judging thread of the call-key flow. The reject judges its caller on the same single thread as the incoming judgements, so the
@@ -174,6 +175,30 @@ internal object VoiceV4PreconnectReject {
         deps.encrypt(plain.toString(), channel) { result ->
             val armor = result.getOrNull()?.takeIf { it.contains("BEGIN PGP MESSAGE") }
             done(armor?.let { VoiceV4PreparedReject(it, local, userPgp, route) })
+        }
+    }
+
+    /**
+     * [prepare] on the judging thread, behind a guard. A failure (any [Exception]) is logged by its class name only and answers null, the failure
+     * value of the entry; nothing is sent, so the caller's ring timeout ends the call. [Error]s are not caught. [done] is called at most once.
+     */
+    internal fun submit(
+        deps: Deps,
+        localEoa: String?,
+        offer: JSONObject,
+        reason: String,
+        nowMs: Long,
+        done: (VoiceV4PreparedReject?) -> Unit,
+    ) {
+        worker.execute {
+            val once = AtomicBoolean(false)
+            val answer: (VoiceV4PreparedReject?) -> Unit = { if (once.compareAndSet(false, true)) done(it) }
+            try {
+                prepare(deps, localEoa, offer, reason, nowMs, answer)
+            } catch (e: Exception) {
+                Log.w(TAG, "preconnect reject failed: ${e.javaClass.simpleName}")
+                answer(null)
+            }
         }
     }
 

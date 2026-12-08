@@ -1,6 +1,7 @@
 package network.conet.chat.nativekey
 
 import android.content.Context
+import android.util.Log
 import network.conet.chat.VoiceV4CallStage
 import java.io.File
 import java.util.concurrent.Executors
@@ -44,6 +45,7 @@ internal class CallKeyJudgeFlow(
         const val RING_WINDOW_MS = 60_000L
 
         private const val MAX_SETTLED = 1000
+        private const val TAG = "BeamioConetChat"
         private const val MAX_HELD = 50
         private val EOA = Regex("^0x[0-9a-f]{40}$")
 
@@ -193,7 +195,13 @@ internal class CallKeyJudgeFlow(
             } catch (_: Exception) {
                 CallerKeyJudge.Verdict.UNCONFIRMED
             }
-            settle(key, pending, verdict)
+            // The settle runs the observer, the first-verdict note and the waiters on this thread. A failure there is logged by its class name and
+            // the thread survives; the callbacks after the failing one in the same settle are not run.
+            try {
+                settle(key, pending, verdict)
+            } catch (e: Exception) {
+                Log.w(TAG, "judgement callback failed: ${e.javaClass.simpleName}")
+            }
         }
     }
 

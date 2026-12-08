@@ -33,6 +33,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -178,5 +179,80 @@ class VoiceV4PreconnectRejectQueueTest {
         val j = JSONObject(plain!!)
         assertEquals("voice_call_reject_v1", j.getString("type"))
         assertTrue("the caller's preconnect guard accepts the reject", VoiceV4PreconnectGuard.valid(j, local, caller, now))
+    }
+
+    /** Records what the JVM's default uncaught-exception handler receives, for the length of [body]. */
+    private fun withUncaughtRecorder(seen: ConcurrentLinkedQueue<Throwable>, body: () -> Unit) {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> seen.add(e) }
+        try {
+            body()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+    }
+
+    /**
+     * A preparation that fails on the judging thread. The failure is caught and the entry answers null, so nothing is sent; no uncaught exception
+     * reaches the JVM handler; and the next judgement queued on the same thread still completes. The failure is injected at the epoch read, which the
+     * preparation makes only after the offer checks pass.
+     */
+    @Test fun aFailedRejectPreparationAnswersNullAndTheJudgingThreadGoesOn() {
+        val seen = ConcurrentLinkedQueue<Throwable>()
+        withUncaughtRecorder(seen) {
+            val d = deps()
+            val failing = VoiceV4PreconnectReject.Deps(
+                store = d.store,
+                config = d.config,
+                rpcFor = d.rpcFor,
+                epochOf = { throw RuntimeException("injected") },
+                encrypt = d.encrypt,
+                cache = VoiceV4PreconnectReject.JudgeCache(),
+            )
+            // A list that allows the null answer: a concurrent queue refuses it, and that refusal would hide the answer.
+            val answers = java.util.concurrent.CopyOnWriteArrayList<VoiceV4PreparedReject?>()
+            val answered = CountDownLatch(1)
+            VoiceV4PreconnectReject.submit(failing, local, offer, "declined", now) {
+                answers.add(it)
+                answered.countDown()
+            }
+            assertTrue("the failed preparation still answers", answered.await(5, TimeUnit.SECONDS))
+            assertEquals("a failed preparation answers null: nothing is sent", listOf<VoiceV4PreparedReject?>(null), answers.toList())
+
+            val next = CountDownLatch(1)
+            CallKeyJudgeFlow.shared.request(
+                local, "after-${UUID.randomUUID()}", "after-session-${UUID.randomUUID()}", "0x" + "c4".repeat(20),
+                now + 60_000L, now, { CallerKeyJudge.Verdict.UNCONFIRMED },
+            ) { next.countDown() }
+            assertTrue("the next judgement on the thread completes", next.await(5, TimeUnit.SECONDS))
+            // A failing thread reports to the handler at its exit; the pause lets that report arrive before the check.
+            Thread.sleep(100)
+            assertTrue("no uncaught exception reaches the JVM handler: ${seen.map { it.javaClass.name }}", seen.isEmpty())
+        }
+    }
+
+    /**
+     * A callback that fails on the judging thread (the first requester's answer runs in the settle, on that thread). The failure is caught, no uncaught
+     * exception reaches the JVM handler, and the next judgement on the thread still completes.
+     */
+    @Test fun aFailingCallbackOnTheJudgingThreadLeavesTheThreadRunning() {
+        val seen = ConcurrentLinkedQueue<Throwable>()
+        withUncaughtRecorder(seen) {
+            val from = "0x" + "c5".repeat(20)
+            CallKeyJudgeFlow.shared.request(
+                local, "callback-${UUID.randomUUID()}", "callback-session-${UUID.randomUUID()}", from,
+                now + 60_000L, now, { CallerKeyJudge.Verdict.UNCONFIRMED },
+            ) { throw RuntimeException("injected") }
+
+            val next = CountDownLatch(1)
+            CallKeyJudgeFlow.shared.request(
+                local, "callback-next-${UUID.randomUUID()}", "callback-next-session-${UUID.randomUUID()}", from,
+                now + 60_000L, now, { CallerKeyJudge.Verdict.UNCONFIRMED },
+            ) { next.countDown() }
+            assertTrue("the judgement after the failing callback completes", next.await(5, TimeUnit.SECONDS))
+            // A failing thread reports to the handler at its exit; the pause lets that report arrive before the check.
+            Thread.sleep(100)
+            assertTrue("no uncaught exception reaches the JVM handler: ${seen.map { it.javaClass.name }}", seen.isEmpty())
+        }
     }
 }
