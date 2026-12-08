@@ -381,7 +381,8 @@ internal class PgpMigrationEngine(
 
     /**
      * The source selection of §25.52D.9 and SR-01 to SR-07. P has priority over L. When both are present and both readable, a different
-     * public fingerprint is `fingerprint_mismatch` (thrown, so nothing is written). Returns the record used, or `null` when there is none.
+     * public fingerprint is `fingerprint_mismatch` (thrown). The run then writes no key, vault or identity; its only write is the last
+     * code `fingerprint_mismatch` (the lastCode write in run()). Returns the record used, or `null` when there is none.
      * The size limit of P is checked by the caller.
      */
     private fun selectLegacy(): LegacyRecord? {
