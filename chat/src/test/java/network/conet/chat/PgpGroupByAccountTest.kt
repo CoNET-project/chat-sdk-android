@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * The public key and the route are kept per account. Each account reads and writes only its own group; a legacy record labelled with an
- * account is not copied by any read path (the copy helper stays unreferenced; see OldSlotReadsByAccountTest); an unlabelled legacy record is not read; an upsert without an account is
+ * account is not copied by any read path (the copy helper is removed; see OldSlotReadsByAccountTest); an upsert without an account is
  * refused; the init path adopts no public key, passphrase or route from the request. Synthetic data only.
  */
 class PgpGroupByAccountTest {
@@ -30,6 +30,8 @@ class PgpGroupByAccountTest {
 
     /** Minimal in-memory preference store (string values only, as the store uses). */
     private class FakePrefs(val values: MutableMap<String, String> = mutableMapOf()) : SharedPreferences {
+        /** How many times the store was opened for writing: a read path that writes shows up here. */
+        var edits = 0
         override fun getAll(): Map<String, *> = values.toMap()
         override fun getString(key: String?, defValue: String?): String? = values[key] ?: defValue
         override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
@@ -38,7 +40,10 @@ class PgpGroupByAccountTest {
         override fun getFloat(key: String?, defValue: Float): Float = defValue
         override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
         override fun contains(key: String?): Boolean = values.containsKey(key)
-        override fun edit(): SharedPreferences.Editor = Editor()
+        override fun edit(): SharedPreferences.Editor {
+            edits++
+            return Editor()
+        }
         override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
         override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
 
@@ -87,39 +92,44 @@ class PgpGroupByAccountTest {
         assertFalse("the legacy single slot never receives a route", legacy.values.containsKey(routeKey))
     }
 
+    /**
+     * JVM call-point test with fake stores (no Robolectric): the account read of a labelled legacy record copies nothing. A's group gets no
+     * edit and holds no key after the read, the legacy record is neither changed nor written, and the read returns no legacy key or route.
+     */
     @Test
-    fun aLabelledLegacyRecordIsCopiedIntoItsOwnersGroupOnceAndKept() {
+    fun theAccountReadOfALabelledLegacyRecordCopiesNothingAndWritesNothing() {
         val legacy = FakePrefs(mutableMapOf("recipientEoa" to accountA, publicKeyKey to legacyPub, routeKey to legacyRoute))
+        val legacyBefore = LinkedHashMap(legacy.values)
         val groupA = FakePrefs()
-        assertTrue(BeamioChatPgpStore.copyLegacyIntoGroup(legacy, groupA, accountA))
-        assertEquals("the legacy public key is copied into A's group", legacyPub, groupA.values[publicKeyKey])
-        assertEquals("the legacy route is copied into A's group", legacyRoute, groupA.values[routeKey])
-        assertEquals("the legacy public key is kept", legacyPub, legacy.values[publicKeyKey])
-        assertEquals("the legacy route is kept", legacyRoute, legacy.values[routeKey])
-        legacy.values[publicKeyKey] = "CHANGED-AFTER-COPY"
-        assertFalse("the copy is made once", BeamioChatPgpStore.copyLegacyIntoGroup(legacy, groupA, accountA))
-        assertEquals("the group keeps the copied key", legacyPub, groupA.values[publicKeyKey])
+        val secrets = BeamioChatPgpStore.accountSecretsFrom(legacy) { groupA }
+        assertEquals("the legacy public key is not returned for A", "", secrets.publicKeyArmor)
+        assertEquals("the legacy route is not returned for A", "", secrets.routePublicKeyArmor)
+        assertTrue("A's group holds nothing after the read", groupA.values.isEmpty())
+        assertEquals("A's group is not written by the read", 0, groupA.edits)
+        assertEquals("the legacy record is unchanged by the read", legacyBefore, legacy.values)
+        assertEquals("the legacy record is not written by the read", 0, legacy.edits)
     }
 
+    /** Positive control for the same read: A's own group material is returned, and the labelled legacy material is not mixed in. */
     @Test
-    fun aGroupThatAlreadyHoldsAPublicKeyIsNotOverwrittenByTheLegacyCopy() {
-        val legacy = FakePrefs(mutableMapOf("recipientEoa" to accountA, publicKeyKey to legacyPub))
-        val groupA = FakePrefs(mutableMapOf(publicKeyKey to pubA))
-        BeamioChatPgpStore.copyLegacyIntoGroup(legacy, groupA, accountA)
-        assertEquals("the key the group already holds is kept", pubA, groupA.values[publicKeyKey])
+    fun theAccountReadReturnsOnlyTheAccountsOwnGroupMaterial() {
+        val legacy = FakePrefs(mutableMapOf("recipientEoa" to accountA, publicKeyKey to legacyPub, routeKey to legacyRoute))
+        val groupA = FakePrefs(mutableMapOf(publicKeyKey to pubA, routeKey to routeA))
+        val secrets = BeamioChatPgpStore.accountSecretsFrom(legacy) { groupA }
+        assertEquals("A's own public key is returned", pubA, secrets.publicKeyArmor)
+        assertEquals("A's own route is returned", routeA, secrets.routePublicKeyArmor)
+        assertEquals("the read writes nothing to A's group", 0, groupA.edits)
     }
 
+    /** The route read writes nothing and returns only what the account's group holds. */
     @Test
-    fun anUnlabelledLegacyRecordIsNotReadAndAnotherAccountsRecordIsNotCopied() {
-        val unlabelled = FakePrefs(mutableMapOf(publicKeyKey to legacyPub, routeKey to legacyRoute))
-        val groupA = FakePrefs()
-        assertFalse("an unlabelled record is not read", BeamioChatPgpStore.copyLegacyIntoGroup(unlabelled, groupA, accountA))
-        assertFalse("nothing is written to A's group", groupA.values.containsKey(publicKeyKey))
-
-        val labelledForA = FakePrefs(mutableMapOf("recipientEoa" to accountA, publicKeyKey to legacyPub))
-        val groupB = FakePrefs()
-        assertFalse("A's record is not copied into B's group", BeamioChatPgpStore.copyLegacyIntoGroup(labelledForA, groupB, accountB))
-        assertFalse("nothing is written to B's group", groupB.values.containsKey(publicKeyKey))
+    fun theRouteReadWritesNothingToTheGroup() {
+        val empty = FakePrefs()
+        assertEquals("an empty group gives an empty route", "", BeamioChatPgpStore.routeFromGroup(empty))
+        assertEquals("the empty read writes nothing", 0, empty.edits)
+        val withRoute = FakePrefs(mutableMapOf(routeKey to routeA))
+        assertEquals("A's own route is returned", routeA, BeamioChatPgpStore.routeFromGroup(withRoute))
+        assertEquals("the route read writes nothing", 0, withRoute.edits)
     }
 
     @Test

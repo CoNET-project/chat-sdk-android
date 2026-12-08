@@ -92,9 +92,9 @@ class OldSlotReadsByAccountTest {
         }
     }
 
-    /** The copy helper has no caller: the store names it once, in its own definition. Restoring a call makes the count two and turns this red. */
+    /** The copy helper is removed (2026-12-08 D355 lc2): the store names it nowhere. A restored definition or call makes the count non-zero and turns this red. */
     @Test
-    fun theLegacyCopyHelperHasNoCaller() {
-        assertEquals("only the helper's own definition names copyLegacyIntoGroup", 1, count(store, """copyLegacyIntoGroup\(""" ))
+    fun theLegacyCopyHelperIsRemoved() {
+        assertEquals("the store names copyLegacyIntoGroup nowhere", 0, count(store, """copyLegacyIntoGroup\(""" ))
     }
 }

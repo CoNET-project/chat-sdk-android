@@ -32,8 +32,6 @@ object BeamioChatPgpStore {
     private const val KEY_EOA = "recipientEoa"
     /** The web-written EOA while a legacy private armor exists (2026-11-20, option A): the owner EOA [KEY_EOA] is not rewritten. */
     private const val KEY_EOA_WEB = "recipientEoaWeb"
-    /** Marks, inside an account's group file, that the one-time copy from the legacy record has been made. */
-    private const val KEY_COPIED = "legacyCopiedToGroup"
     private const val TAG = "BeamioChatPgp"
 
     /**
@@ -287,28 +285,6 @@ object BeamioChatPgpStore {
     }
 
     /**
-     * Copies the legacy public and route material into the group of [eoa], once. Only a legacy record labelled with [eoa] as its owner
-     * (KEY_EOA) is copied; unlabelled legacy material is not read. A group that already holds a public key keeps it. The legacy record is
-     * never changed. The copy is marked in the group, so a later read does not repeat it. Returns true when the group was written.
-     * No read path calls this helper: a legacy record is not copied by its label (decided 2026-12-08), so the helper stays unreferenced.
-     */
-    internal fun copyLegacyIntoGroup(legacy: SharedPreferences, group: SharedPreferences, eoa: String): Boolean {
-        if (group.getString(KEY_COPIED, "").orEmpty().isNotEmpty()) return false
-        val owner = legacy.getString(KEY_EOA, "").orEmpty().trim().lowercase()
-        val legacyPublic = legacy.getString(KEY_PUBLIC, "").orEmpty()
-        if (owner.isEmpty() || owner != eoa.lowercase() || legacyPublic.isEmpty()) return false
-        val editor = group.edit().putString(KEY_COPIED, "1")
-        if (group.getString(KEY_PUBLIC, "").orEmpty().isEmpty()) {
-            editor.putString(KEY_PUBLIC, legacyPublic)
-            val legacyRoute = legacy.getString(KEY_ROUTE, "").orEmpty()
-            if (legacyRoute.isNotEmpty() && group.getString(KEY_ROUTE, "").orEmpty().isEmpty()) {
-                editor.putString(KEY_ROUTE, legacyRoute)
-            }
-        }
-        return editor.commit()
-    }
-
-    /**
      * The stored material of account [eoa]: its public and route armor come from its own group only, and the legacy record is never copied into
      * it by its label (decided 2026-12-08). The other fields come from the legacy record as before. Null for a value that is not an account.
      * Throws [IOException] like [load].
@@ -317,9 +293,18 @@ object BeamioChatPgpStore {
     fun loadForAccount(context: Context, eoa: String): Secrets? {
         val account = eoa.trim().lowercase()
         if (!ACCOUNT_RE.matches(account)) return null
-        val legacy = prefs(context)
+        return accountSecretsFrom(prefs(context)) { groupPrefs(context, account) }
+    }
+
+    /**
+     * The read of [loadForAccount] over its two stores, as production calls it: the legacy record gives the other fields, and the public and route
+     * armor come from the account's group only. Nothing is written to either store. Internal, like [loadFrom] and [upsertInto], so the read path can
+     * be tested with fake stores (no Keystore on the JVM).
+     */
+    @Throws(IOException::class)
+    internal fun accountSecretsFrom(legacy: SharedPreferences, groupOf: () -> SharedPreferences): Secrets {
         val base = loadFrom(legacy)
-        val group = groupPrefs(context, account)
+        val group = groupOf()
         return base.copy(
             publicKeyArmor = group.getString(KEY_PUBLIC, "").orEmpty(),
             routePublicKeyArmor = group.getString(KEY_ROUTE, "").orEmpty(),
@@ -334,9 +319,12 @@ object BeamioChatPgpStore {
     fun loadRouteForAccount(context: Context, eoa: String): String {
         val account = eoa.trim().lowercase()
         if (!ACCOUNT_RE.matches(account)) return ""
-        val group = groupPrefs(context, account)
-        return group.getString(KEY_ROUTE, "").orEmpty()
+        return routeFromGroup(groupPrefs(context, account))
     }
+
+    /** The route read of [loadRouteForAccount] over the account's group: read only, nothing is written. Internal, for the JVM read-path test. */
+    internal fun routeFromGroup(group: SharedPreferences): String =
+        group.getString(KEY_ROUTE, "").orEmpty()
 
     /**
      * Writes the body's public fields over the stored ones. The public key and route go only to the group of the body's account
