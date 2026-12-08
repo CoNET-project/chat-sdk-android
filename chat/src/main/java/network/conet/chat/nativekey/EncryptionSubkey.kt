@@ -40,6 +40,12 @@ internal object EncryptionSubkey {
     /** The shortest primary key body this side reads. A shorter body is denied before the parser reads the keys. */
     private const val PRIMARY_BODY_MIN = 16
 
+    /**
+     * The OID of Curve25519 (1.3.6.1.4.1.3029.1.5.1, the legacy ECDH form the SDK creates): the only encryption-subkey curve this side verifies. Any
+     * other curve, NIST P-256 included, is denied with reason subkey_curve even when its algorithm ID is ECDH (18).
+     */
+    private val CURVE25519_OID = byteArrayOf(0x2B, 0x06, 0x01, 0x04, 0x01, 0x97.toByte(), 0x55, 0x01, 0x05, 0x01)
+
     /** How an armor reads for the judgement. */
     internal sealed class Reading {
         /** The encryption subkey is known and its binding signature verifies. */
@@ -133,6 +139,7 @@ internal object EncryptionSubkey {
         val usable = ArrayList<Pair<PGPPublicKey, Selected>>()
         for ((i, sub) in r.subs.withIndex()) {
             if (sub.algorithm != 18) return Reading.Denied("subkey_algorithm") // every subkey is the SDK's ECDH (18); a signing subkey denies too
+            if (!curve25519Subkey(r.raw.subs[i].body)) return Reading.Denied("subkey_curve") // ECDH on another curve (P-256 and the rest) denies too
             if (!sub.isEncryptionKey || !encryptionFlag(sub)) continue
             if (sub.isRevoked || expired(sub, nowMs)) continue
             when (val rd = binding(r, i)) {
@@ -166,6 +173,7 @@ internal object EncryptionSubkey {
     private fun binding(r: Ring, i: Int): Reading {
         val sub = r.subs[i]
         if (sub.algorithm != 18) return Reading.Denied("subkey_algorithm") // only the SDK's ECDH (18) encryption subkey
+        if (!curve25519Subkey(r.raw.subs[i].body)) return Reading.Denied("subkey_curve") // and only on Curve25519, checked before the binding
         val b = newestBinding(sub) ?: return Reading.Denied("no_binding")
         if (r.master.algorithm !in SIGNATURE_ALGORITHMS) return Reading.Denied("key_algorithm")
         val rawSub = r.raw.subs[i]
@@ -254,6 +262,18 @@ internal object EncryptionSubkey {
             p += n
         }
         return p == body.size
+    }
+
+    /**
+     * True when the subkey packet body is a version 4 ECDH (18) key on [CURVE25519_OID]: version, creation time, algorithm, then the OID length and the
+     * OID bytes. Any other body (another curve, another version, a short body) is false. Read from the raw packet, not from the parsed key.
+     */
+    private fun curve25519Subkey(body: ByteArray): Boolean {
+        if (body.size < 7 + CURVE25519_OID.size) return false
+        if ((body[0].toInt() and 0xff) != 4) return false
+        if ((body[5].toInt() and 0xff) != 18) return false
+        if ((body[6].toInt() and 0xff) != CURVE25519_OID.size) return false
+        return body.copyOfRange(7, 7 + CURVE25519_OID.size).contentEquals(CURVE25519_OID)
     }
 
     /** True when the ring has a primary key body shorter than [PRIMARY_BODY_MIN]. No primary key gives false: the parser reports that case itself. */
