@@ -3,6 +3,7 @@ package network.conet.chat.nativekey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -96,6 +97,49 @@ class RotationOnUnrecoverableTest {
         w.failOnGenerate = true
         assertEquals("retry_later:passcode_not_provided", w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run().code)
         assertTrue(w.posts.isEmpty())
+    }
+
+    @Test
+    fun aLockThatTurnsUnknownAfterTheNewKeyIsGeneratedSubmitsNothing() {
+        val w = FiWorld()
+        val other = w.otherKey()
+        w.keyRead = w.registeredKeyOf(other)
+        w.rotationPermit = RotationPermit(other.identity, "empty")
+        // Unlocked until the key is generated; then the lock cannot be told (UNKNOWN) before the submission.
+        w.lock = { if (w.generated == 0) LockState.UNLOCKED else LockState.UNKNOWN }
+        assertEquals("retry_later:not_ready", w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run().code)
+        assertEquals("the key was generated", 1, w.generated)
+        assertTrue("nothing submitted once the lock turned unknown", w.posts.isEmpty())
+    }
+
+    @Test
+    fun aPendingKeyOfAnInterruptedRotationThatNoLongerMatchesTheChainIsDecidedLocallyAndResumesTheSameKey() {
+        val w = FiWorld()
+        val old = w.otherKey()
+        val pending = w.otherKey()
+        w.keyRead = w.registeredKeyOf(old)
+        w.rotationPermit = RotationPermit(old.identity, "empty")
+        w.injectedKey = pending
+        // The first run generates the new key, submits it, and the chain keeps showing the old key: the rotation is not confirmed.
+        w.identity = { w.registeredOn(old.identity) }
+        assertEquals("retry_later:not_confirmed_in_window", w.coordinator(FirstIdentityCoordinator.Mode.ROTATE).run().code)
+        assertEquals(1, w.generated)
+        assertEquals(1, w.posts.size)
+        // A later start: the local pending key does not match the registration (identity_mismatch), and the chain backup is missing. Both are decided.
+        val chain = AddressPgpChain(true, backupOk = true, record = AddressPgpRead.Record("", old.publicArmor, "", exists = true), backup = "",
+            block = 1L, account = w.account.lowercase(), contract = AddressPgpConfig.default.contract.lowercase(), source = RegisteredPgpKey.Source.SINGLE)
+        val out = AutoRecovery.recover(w.account, w.dev.active, w.k, chain, null, { listOf("pw") }, 1L, w.random, null,
+            pendingArmor = { pending.privateArmor }) { LockState.UNLOCKED }
+        assertEquals("identity_mismatch", out.sources["pending"])
+        assertEquals("absent", out.sources["chain_backup"])
+        assertTrue("a pending key that no longer matches the chain is a decided source, not a retry", out.definitive)
+        assertNull("the decision itself activates nothing", w.activeIdentity())
+        // The rotation resumes with the same pending key: nothing is generated again and the same key id is submitted again.
+        w.failOnGenerate = true
+        assertEquals("retry_later:not_confirmed_in_window", w.coordinator().run().code)
+        assertEquals("the pending key is not generated again", 1, w.generated)
+        assertEquals(2, w.posts.size)
+        assertEquals("both submissions carry the same key id", pending.identity.subkeyKeyId, w.posts[1].getString("keyID"))
     }
 
     // ---- the definitive refusals of the recovery (AutoRecovery.Outcome.definitive) ---------------------------------------------------------

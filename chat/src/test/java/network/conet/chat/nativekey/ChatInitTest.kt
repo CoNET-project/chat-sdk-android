@@ -166,7 +166,7 @@ class ChatInitTest {
     fun aBackupThatDoesNotDecryptIsRestoreFailed() {
         val f = Fixture()
         f.chain.id = identityOf("P4")
-        f.chain.text = "not-a-backup"
+        f.chain.text = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
         val p = ChatInitFlow.run(f.m, "A", account, "r1", recoveryProtected = false, flight = ChatInitFlight())
         assertEquals(ChatInitRules.RESTORE_FAILED, p.getString("status"))
         assertEquals(0, f.chain.attempts)

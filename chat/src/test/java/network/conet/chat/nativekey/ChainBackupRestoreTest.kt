@@ -47,6 +47,13 @@ class ChainBackupRestoreTest {
     }
 
     @Test
+    fun aBackupThatOpensWithoutAPrivateKeyBlockIsInvalidPrivateNotUndecryptable() {
+        // J751 A2: it decrypts with the account key but holds no private key block: iOS invalid_private (a rotation class), not a wrong password.
+        val sealed = NativePgpBackup.encryptArmor(forms()!!.single(), "not a private key".toByteArray(), ByteArray(12))
+        assertEquals(ChainBackupRestore.Candidate.InvalidPrivate, ChainBackupRestore.candidate(FakeChain(record = id, backup = sealed), forms))
+    }
+
+    @Test
     fun historicalAsciiWhitespaceIsAcceptedButUnicodeWhitespaceIsNot() {
         val sealed = NativePgpBackup.encryptArmor(forms()!!.single(),
             "-----BEGIN PGP PRIVATE KEY BLOCK-----".toByteArray(), ByteArray(12))
@@ -54,6 +61,16 @@ class ChainBackupRestoreTest {
         assertTrue(ChainBackupRestore.candidate(FakeChain(record = id, backup = spaced), forms) is ChainBackupRestore.Candidate.Present)
         assertEquals(ChainBackupRestore.Candidate.InvalidFormat,
             ChainBackupRestore.candidate(FakeChain(record = id, backup = sealed.take(8) + '\u00a0' + sealed.drop(8)), forms))
+    }
+
+    @Test
+    fun aBackupThatOpensToBytesThatAreNotUtf8IsInvalidFormatNotInvalidPrivate() {
+        // J751 D304 p4 (J832 condition 1): iOS String(data:encoding:.utf8) is nil for these bytes, so iOS retries; here it is InvalidFormat (retry).
+        val notUtf8 = NativePgpBackup.encryptArmor(forms()!!.single(), byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x41), ByteArray(12))
+        assertEquals(ChainBackupRestore.Candidate.InvalidFormat, ChainBackupRestore.candidate(FakeChain(record = id, backup = notUtf8), forms))
+        // The same key with well-formed UTF-8 text that holds no private key block stays invalid_private.
+        val utf8 = NativePgpBackup.encryptArmor(forms()!!.single(), "not a private key".toByteArray(Charsets.UTF_8), ByteArray(12))
+        assertEquals(ChainBackupRestore.Candidate.InvalidPrivate, ChainBackupRestore.candidate(FakeChain(record = id, backup = utf8), forms))
     }
 
     @Test

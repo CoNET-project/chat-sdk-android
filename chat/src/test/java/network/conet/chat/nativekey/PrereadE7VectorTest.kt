@@ -118,6 +118,7 @@ class PrereadE7VectorTest {
         }
     }
 
+    // J751 A-3 (J781 ②): 仅测试用。P-01、P-02 等是 PWA 侧用例，SDK 不执行；此处排除不新增任何生产路径或可达入口。
     private val notForTheSdk = setOf("P-01", "P-02", "P-03", "P-06", "P-07", "P-08", "E71-03")
 
     @Test fun e7VectorsForTheNativeAnswer() {

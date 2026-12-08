@@ -32,11 +32,28 @@ internal object AutoRecovery {
         val sources: Map<String, String> = emptyMap(),
     )
 
-    /** The refusals of the chain backup's key that decide it (the key is not this account's, does not match, or does not verify). */
-    private val DEFINITIVE_REFUSALS = setOf(
+    /** The gate refusals that decide a candidate (the key is not this account's, or is not the registered one). They never make a source unresolved. */
+    private val DECIDED_REFUSALS = setOf(
         RecoveryChallengeGate.Failure.ACCOUNT_MISMATCH,
         RecoveryChallengeGate.Failure.IDENTITY_MISMATCH,
     )
+
+    /**
+     * J751 A2 (iOS ca41b50 recoverOrRotate): the states of the chain backup that are one of the four rotation classes. absent is backup_missing,
+     * auth_failed is backup_undecryptable, invalid_private is invalid_private, and identity_mismatch is fingerprint_mismatch. Nothing else rotates.
+     */
+    private val ROTATE_CHAIN_STATES = setOf("absent", "auth_failed", "invalid_private", "identity_mismatch")
+
+    /** The local source states that are decided and do not block a rotation: absent, a foreign account's copy, or a key that is not the registered one. */
+    private val LOCAL_DECIDED = setOf("absent", "account_mismatch", "identity_mismatch")
+
+    /**
+     * J751 A2: an outcome decides a replacement only when nothing is unresolved, the chain backup is one of the four classes, and every local source
+     * is decided. Any other outcome is a retry; nothing is rotated and nothing is written.
+     */
+    private fun rotationDecided(unresolved: Boolean, sources: Map<String, String>): Boolean =
+        !unresolved && (sources["chain_backup"] ?: "") in ROTATE_CHAIN_STATES &&
+            sources.all { (name, state) -> name == "chain_backup" || state == "absent" || state in LOCAL_DECIDED }
 
     /** `registration_unavailable`, with the sub-reason of the chain read when it has one (the SDK log only, never the bridge). */
     private fun unavailableCode(chain: PgpRestoreChain): String =
@@ -95,7 +112,7 @@ internal object AutoRecovery {
                 is RecoveryChallengeGate.Result.Refused -> {
                     lastReason = "${origin.wire}:${r.reason.wire}"
                     sources[origin.wire] = r.reason.wire
-                    if (r.reason !in DEFINITIVE_REFUSALS) unresolved = true
+                    if (r.reason !in DECIDED_REFUSALS) unresolved = true
                     false
                 }
             }
@@ -144,6 +161,11 @@ internal object AutoRecovery {
                     sources["chain_backup"] = "auth_failed"
                     lastReason = "backup_undecryptable"
                 }
+                // J751 A2: the backup opens with this account's key but holds no private key block (iOS invalid_private).
+                is ChainBackupRestore.Candidate.InvalidPrivate -> {
+                    sources["chain_backup"] = "invalid_private"
+                    lastReason = "invalid_private"
+                }
                 is ChainBackupRestore.Candidate.InvalidFormat -> {
                     unresolved = true
                     sources["chain_backup"] = "invalid_format"
@@ -151,9 +173,7 @@ internal object AutoRecovery {
                 }
             }
         }
-        val key = verified ?: return retry(lastReason, !unresolved && sources.values.all {
-            it == "absent" || it == "auth_failed" || it in DEFINITIVE_REFUSALS.map { f -> f.wire }
-        }, target, sources)
+        val key = verified ?: return retry(lastReason, rotationDecided(unresolved, sources), target, sources)
         // The chain read and the gate took time: a lock since then writes nothing (passcode_not_provided, or not_ready when it cannot be told).
         when (lock()) {
             LockState.UNLOCKED -> Unit

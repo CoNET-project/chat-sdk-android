@@ -109,7 +109,8 @@ internal object RecoveryChallengeGate {
         }
         val secret = try { NativePgp.parseSecret(candidateArmor) } catch (_: Exception) { null }
             ?: return Result.Refused(Failure.PARSE_UNSUPPORTED)
-        val subkey = NativePgpBackup.subkeyKeyId(secret) ?: return Result.Refused(Failure.IDENTITY_MISMATCH)
+        // J751 A2: a key with no subkey cannot be matched; iOS keyIdentity is nil here (retry, never a rotation), so it is not a fingerprint mismatch.
+        val subkey = NativePgpBackup.subkeyKeyId(secret) ?: return Result.Refused(Failure.PARSE_UNSUPPORTED)
         if (!secret.fingerprint.equals(reg.fingerprint, ignoreCase = true) || !subkey.equals(reg.subkeyKeyId, ignoreCase = true)) {
             return Result.Refused(Failure.IDENTITY_MISMATCH)
         }
