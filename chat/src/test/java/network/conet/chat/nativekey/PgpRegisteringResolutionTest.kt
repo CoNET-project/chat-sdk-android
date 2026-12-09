@@ -73,7 +73,7 @@ class PgpRegisteringResolutionTest {
         val chain = ScriptedChain()
         var confirmAbsence = false
         val ruleCalls = mutableListOf<Long>()
-        val m = PgpRestoreMachine(
+        val m = PgpRestoreObservedMachine(
             chain = chain,
             wallet = object : PgpRestoreWallet {
                 override fun ready(): Boolean = true

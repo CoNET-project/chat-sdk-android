@@ -154,13 +154,12 @@ internal data class PendingMeta(
     val phase: String = "pending",
 )
 
-/** One device: its own files and wrapping key, its vaults for the account, and its in-memory UI and crash flag. */
+/** One device: its own files and wrapping key, its vaults for the account, and its in-memory UI. */
 internal class PgpRestoreDevice(val id: String, val account: String, private val wrap: KeyWrap, val files: VaultFiles) {
     val active = NativePgpVault(wrap, files, account)
     val pending = NativePgpVault(wrap, files, account, NativePgpVault.Slot.PENDING)
     val old = NativePgpVault(wrap, files, account, NativePgpVault.Slot.OLD)
     var ui: PgpRestoreUi = PgpRestoreUi()
-    var crashed: Boolean = false
 
     fun pendingMeta(): PendingMeta? {
         val bytes = files.read(NativePgpVault.pendingMetaName(account)) ?: return null
@@ -373,11 +372,6 @@ internal class PgpRestoreMachine(
 
     private fun rejected(code: String) = Step("rejected", code = code)
 
-    private fun crash(dev: PgpRestoreDevice) {
-        dev.crashed = true
-        dev.ui = PgpRestoreUi()
-    }
-
     private fun identityOf(dev: PgpRestoreDevice): PgpIdentity? = dev.active.identity()
 
     /** The pending key of [dev] as a new key. Null when there is none. */
@@ -408,7 +402,7 @@ internal class PgpRestoreMachine(
     }
 
     /** Writes [key] to the chain (CAS checked by the caller), then to the device's active slot. */
-    private fun writeIdentity(dev: PgpRestoreDevice, key: PgpNewKey, crashAfterWrite: Boolean, idemKey: String) {
+    private fun writeIdentity(dev: PgpRestoreDevice, key: PgpNewKey, idemKey: String) {
         // G2 (review): the active slot must be confirmed empty before anything is registered. Otherwise nothing is written to the chain.
         if (dev.active.state() !is NativePgpVault.State.NoKey) {
             dev.ui = PgpRestoreUi("undetermined", code = "pgp_locked")
@@ -452,10 +446,6 @@ internal class PgpRestoreMachine(
             // the marker and the pending key, is reported as its own code, and is never cleared by absence here.
             // Interface (2026-11-20): the code is readback_failed; the Absent/Present split goes in failureClass only.
             dev.ui = PgpRestoreUi("undetermined", failureClass = if (back is IdentityRead.Absent) "readback_absent" else "readback_present", code = "readback_failed")
-            return
-        }
-        if (crashAfterWrite) {
-            crash(dev)
             return
         }
         // 5B 2(a): the local active write comes first. A failed write keeps the pending key and the marker, and no completed key is recorded.
@@ -752,16 +742,12 @@ internal class PgpRestoreMachine(
         return Step(evalRestore(dev, write = false))
     }
 
-    fun restore(devId: String, crashAt: String? = null): Step = synchronized(IN_FLIGHT) {
+    fun restore(devId: String): Step = synchronized(IN_FLIGHT) {
         val dev = devices.getValue(devId)
         retryPendingCleanup(dev)
         runCatching { orphanErased(dev) }
         val activeBefore = if (dev.active.state() is NativePgpVault.State.Ready) dev.active.identity() else null
         val r = evalRestore(dev)
-        if (crashAt == "after_store" && identityOf(dev) != null && r == "ok") {
-            crash(dev)
-            return Step("crashed")
-        }
         val alreadyExists = activeBefore != null && r == "ok" && activeBefore.sameAs(dev.active.identity())
         return Step(r, alreadyExists = alreadyExists)
     }
@@ -784,7 +770,7 @@ internal class PgpRestoreMachine(
     }
 
     /** The user confirms on the native screen. Generates a pending key once per idempotency key, after a CAS check. */
-    fun keygen(devId: String, idemKey: String, nativeConfirmed: Boolean, confirmSource: String = "native", crashAt: String? = null): Step = synchronized(IN_FLIGHT) {
+    fun keygen(devId: String, idemKey: String, nativeConfirmed: Boolean, confirmSource: String = "native"): Step = synchronized(IN_FLIGHT) {
         val dev = devices.getValue(devId)
         // Spec order (2026-11-20, step 1 before step 2): the native confirmation is checked before any idempotent short-circuit.
         if (confirmSource != "native") return rejected("confirmation_not_native")
@@ -828,10 +814,6 @@ internal class PgpRestoreMachine(
             return rejected("write_reverted")
         }
         dev.writePendingMeta(PendingMeta(idemKey, observed, dev.ui.origin ?: "replace"))
-        if (crashAt == "after_keygen") {
-            crash(dev)
-            return Step("crashed")
-        }
         return Step("ok")
     }
 
@@ -885,8 +867,17 @@ internal class PgpRestoreMachine(
         if (dev.clearPending()) runCatching { dev.files.delete(cleanupName(dev)) }
     }
 
-    /** Writes the pending key to the chain, if the chain still matches what the user saw (CAS). */
-    fun commit(devId: String, crashAt: String? = null, writeRevert: Boolean = false): Step = synchronized(IN_FLIGHT) {
+    /** Writes the pending key to the chain, if the chain still matches what the user saw (CAS). Runs [commitChecks], then [commitWrite]. */
+    fun commit(devId: String): Step = synchronized(IN_FLIGHT) {
+        commitChecks(devId)?.let { return it }
+        return commitWrite(devId)
+    }
+
+    /**
+     * The checks of a commit before the chain write: the answers that write nothing. Null when the write may go on. The split lets a caller
+     * hold a commit between its checks and its write; [commit] runs both in order.
+     */
+    fun commitChecks(devId: String): Step? = synchronized(IN_FLIGHT) {
         val dev = devices.getValue(devId)
         retryPendingCleanup(dev)
         if (!orphanErased(dev)) return eraseFailed()
@@ -912,16 +903,16 @@ internal class PgpRestoreMachine(
             val r = evalRestore(dev)
             return Step("rejected", code = "cas_conflict", reevaluated = r, idemKey = meta.idemKey)
         }
-        if (writeRevert) {
-            //  (2026-11-20): a rolled-back chain write is write_reverted, retryable without a second chain write (spec 3938). Internal only.
-            dev.ui = dev.ui.copy(code = "write_reverted")
-            return rejected("write_reverted")
-        }
+        return null
+    }
+
+    /** The chain write of a commit that passed [commitChecks], and the commit's answer. */
+    fun commitWrite(devId: String): Step = synchronized(IN_FLIGHT) {
+        val dev = devices.getValue(devId)
+        val meta = dev.pendingMeta() ?: return rejected("no_pending")
         val key = pendingKey(dev) ?: return rejected("no_pending")
-        val crashAfter = crashAt == "after_write"
-        writeIdentity(dev, key, crashAfter, meta.idemKey)
+        writeIdentity(dev, key, meta.idemKey)
         // (b) review 4: the write's own result decides the answer; an undetermined state is never reported as ok.
-        if (crashAfter) return Step("crashed")
         if (dev.ui.state != "ok") return Step("undetermined", code = dev.ui.code)
         return Step("ok")
     }
@@ -972,7 +963,6 @@ internal class PgpRestoreMachine(
         val dev = devices.getValue(devId)
         retryPendingCleanup(dev)
         runCatching { orphanErased(dev) }
-        dev.crashed = false
         // A disabled pending key (a failed erase) is never continued: retry_write, and no account answer.
         if (!disabledPendingCleared(dev)) return Step("undetermined", code = RETRY_WRITE)
         if (usablePending(dev)) {
@@ -994,7 +984,7 @@ internal class PgpRestoreMachine(
                 }
                 val emptyNow = chain.identity() == null && chain.backupText().isEmpty()
                 if (meta.observedVersion == chain.version() && (meta.kind != "first" || emptyNow)) {
-                    writeIdentity(dev, key, crashAfterWrite = false, idemKey = meta.idemKey)
+                    writeIdentity(dev, key, idemKey = meta.idemKey)
                     return Step("reconciled_write")
                 }
             }

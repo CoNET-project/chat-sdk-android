@@ -151,7 +151,7 @@ internal class PgpRestoreHarness(
                     .put("localSubkeyKeyID", local?.subkeyKeyId ?: JSONObject.NULL)
                     .put("pending", pendingJson)
                     .put("oldArmorWrapped", d.old.state() is NativePgpVault.State.Ready)
-                    .put("crashed", d.crashed)
+                    .put("crashed", w.machine.crashed(name))
                     .put("completedIdem", d.completedIdem() ?: JSONObject.NULL)
                     .put(
                         "ui",

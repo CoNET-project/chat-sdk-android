@@ -24,6 +24,27 @@ internal class PgpRestoreObservedMachine(
     /** True while [externalWrite] runs: the write is another client's, so the model does not count it as the machine's. */
     private var externalWriting = false
 
+    /** The devices whose crash flag is set. The machine no longer keeps the flag; the harness snapshot reads it from here. */
+    private val crashedDevices = mutableSetOf<String>()
+
+    /** True while a commit with crashAt = after_write runs (see [commitStep]). */
+    private var crashArmed = false
+
+    /** The identity the armed commit wrote, until the readback that follows the write. */
+    private var writtenThisCall: PgpIdentity? = null
+
+    /** The crash flag of [devId]. */
+    fun crashed(devId: String): Boolean = devId in crashedDevices
+
+    /** The test-side crash: the device's UI is reset and its flag set, as the machine did when it crashed. */
+    private fun crash(devId: String) {
+        crashedDevices += devId
+        devices.getValue(devId).ui = PgpRestoreUi()
+    }
+
+    /** Thrown from the observed readback after the armed write. An Error, so no catch of the machine (catch Exception) takes it. */
+    private class SimulatedCrash : Error("simulated crash after the write readback")
+
     private val observedChain: PgpRestoreChain = ObservedChain(chain)
 
     private val observedKeys: PgpRestoreKeys = object : PgpRestoreKeys {
@@ -43,7 +64,17 @@ internal class PgpRestoreObservedMachine(
         override fun backupReadable(): Boolean = target.backupReadable()
         override fun version(): Long = target.version()
         override fun identity(): PgpIdentity? = target.identity()
-        override fun reread(): PgpRestoreChain = ObservedChain(target.reread())
+        override fun reread(): PgpRestoreChain {
+            val read = target.reread()
+            // The readback that follows the armed write. It throws only when the readback holds the written identity: the point where the
+            // machine goes on to crash after its readback check. A readback that does not hold it returns normally (readback_failed stays).
+            val wrote = writtenThisCall
+            writtenThisCall = null
+            if (crashArmed && wrote != null && (read.identityRead() as? IdentityRead.Present)?.identity?.sameAs(wrote) == true) {
+                throw SimulatedCrash()
+            }
+            return ObservedChain(read)
+        }
         override fun identityRead(): IdentityRead = target.identityRead()
         override fun registeredKey(): RegisteredKeyRead = target.registeredKey()
         override fun registeredKeyFailure(): String? = target.registeredKeyFailure()
@@ -54,6 +85,7 @@ internal class PgpRestoreObservedMachine(
             // A write onto a chain that held a record is a replacement; the record is read before the write, as the model's rule needs.
             val priorHeld = runCatching { target.identity() != null || target.backupText().isNotEmpty() }.getOrDefault(false)
             target.write(identity, backupText)
+            if (crashArmed) writtenThisCall = identity
             if (!externalWriting) model.onMachineWrite(priorHeld)
         }
     }
@@ -83,7 +115,16 @@ internal class PgpRestoreObservedMachine(
 
     fun evaluate(devId: String): PgpRestoreMachine.Step = observed("evaluate", devId) { inner.evaluate(devId) }
 
-    fun restore(devId: String, crashAt: String? = null): PgpRestoreMachine.Step = observed("restore", devId) { inner.restore(devId, crashAt) }
+    fun restore(devId: String, crashAt: String? = null): PgpRestoreMachine.Step = observed("restore", devId) {
+        val step = inner.restore(devId)
+        // after_store: the active slot holds the identity after an ok restore; the crash comes after the store.
+        if (crashAt == "after_store" && step.result == "ok" && devices.getValue(devId).active.identity() != null) {
+            crash(devId)
+            PgpRestoreMachine.Step("crashed")
+        } else {
+            step
+        }
+    }
 
     fun tapEntry(devId: String): PgpRestoreMachine.Step = observed("tapEntry", devId) { inner.tapEntry(devId) }
 
@@ -96,10 +137,48 @@ internal class PgpRestoreObservedMachine(
         nativeConfirmed: Boolean,
         confirmSource: String = "native",
         crashAt: String? = null,
-    ): PgpRestoreMachine.Step = observed("keygen", devId) { inner.keygen(devId, idemKey, nativeConfirmed, confirmSource, crashAt) }
+    ): PgpRestoreMachine.Step = observed("keygen", devId) {
+        val step = inner.keygen(devId, idemKey, nativeConfirmed, confirmSource)
+        // after_keygen: the machine answers ok only after its pending write, so the crash comes after the pending key is stored.
+        if (crashAt == "after_keygen" && step.result == "ok") {
+            crash(devId)
+            PgpRestoreMachine.Step("crashed")
+        } else {
+            step
+        }
+    }
 
     fun commit(devId: String, crashAt: String? = null, writeRevert: Boolean = false): PgpRestoreMachine.Step =
-        observed("commit", devId) { inner.commit(devId, crashAt, writeRevert) }
+        observed("commit", devId) { commitStep(devId, crashAt, writeRevert) }
+
+    /**
+     * One commit with the test-side branches: writeRevert (the write_reverted answer after the checks and before any write) and after_write (the
+     * crash after the write's readback). Otherwise the machine's answer stands.
+     */
+    private fun commitStep(devId: String, crashAt: String?, writeRevert: Boolean): PgpRestoreMachine.Step {
+        if (writeRevert) {
+            inner.commitChecks(devId)?.let { return it }
+            val dev = devices.getValue(devId)
+            dev.ui = dev.ui.copy(code = "write_reverted")
+            return PgpRestoreMachine.Step("rejected", code = "write_reverted")
+        }
+        val armed = crashAt == "after_write"
+        crashArmed = armed
+        writtenThisCall = null
+        try {
+            val step = try {
+                inner.commit(devId)
+            } catch (e: SimulatedCrash) {
+                crash(devId)
+                return PgpRestoreMachine.Step("crashed")
+            }
+            // After its write phase the machine answers crashed whatever the write's result; the write phase answers only ok or undetermined.
+            return if (armed && (step.result == "ok" || step.result == "undetermined")) PgpRestoreMachine.Step("crashed") else step
+        } finally {
+            crashArmed = false
+            writtenThisCall = null
+        }
+    }
 
     /** The machine's retry answers through its commit branch, so the model reads it as a commit (its cas-conflict discard rule is the commit's). */
     fun retryWrite(devId: String): PgpRestoreMachine.Step = observed("commit", devId) { inner.retryWrite(devId) }
@@ -124,7 +203,11 @@ internal class PgpRestoreObservedMachine(
         return PgpRestoreMachine.Step("external")
     }
 
-    fun resume(devId: String): PgpRestoreMachine.Step = observed("resume", devId) { inner.resume(devId) }
+    fun resume(devId: String): PgpRestoreMachine.Step = observed("resume", devId) {
+        // A resume clears the device's crash flag (the machine did this before the flag moved here).
+        crashedDevices.remove(devId)
+        inner.resume(devId)
+    }
 
     /**
      * The production bridge's evaluation over this machine ([PgpRestoreBridge.evaluate] takes the machine itself). The bridge makes one

@@ -46,7 +46,7 @@ class PgpRegisteringTest {
         val files = NativeTestFiles()
         val dev = PgpRestoreDevice("A", account, NativeTestWrap(), files)
         val chain = RecordingChain()
-        val m = PgpRestoreMachine(
+        val m = PgpRestoreObservedMachine(
             chain = chain,
             wallet = object : PgpRestoreWallet {
                 override fun ready(): Boolean = true
