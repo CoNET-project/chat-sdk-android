@@ -70,7 +70,7 @@ internal object VoiceEphemeral {
 
     /**
      * The shell's prepare (v105 §112.3). Returns `{ok:true, channel:{sid, key, wk, temp, tempPgpFpr?, tempPgpArmor?}}` or `{ok:false, error}`.
-     * [keygen] is the PGP generator (a seam for tests; production uses NativePgpKeyGen.generate).
+     * [keygen] is the PGP generator; production uses NativePgpKeyGen.generate.
      */
     @Synchronized
     fun prepare(

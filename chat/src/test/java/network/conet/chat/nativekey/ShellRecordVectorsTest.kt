@@ -222,6 +222,7 @@ class ShellRecordVectorsTest {
             addressOf = { derived },
             pgpStep = { _, _ -> },
             outcome = outcome,
+            validPhraseOf = { eoa -> eoa },
         )
         val bridge = ShellRecordBridge(
             account = { ShellRecordAccount.Ready(store, ACCOUNT) },

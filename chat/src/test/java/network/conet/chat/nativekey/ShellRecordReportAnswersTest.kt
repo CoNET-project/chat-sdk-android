@@ -117,6 +117,7 @@ class ShellRecordReportAnswersTest {
             addressOf = { _ -> "0x" + "1".repeat(40) },
             pgpStep = { _, _ -> },
             outcome = outcome,
+            validPhraseOf = { eoa -> eoa },
         )
         assertEquals(ShellImportCode.ADDRESS_MISMATCH, flow.run(eoa, LegacyWalletRecord.Found(legacy.toString().toByteArray(Charsets.UTF_8)), null))
         assertEquals(ImportOutcome.NOT_DONE, outcome.get())
@@ -133,6 +134,7 @@ class ShellRecordReportAnswersTest {
             addressOf = { armor -> ShellRecordPolicy.addressOfArmor(armor) },
             pgpStep = { _, _ -> },
             outcome = outcome,
+            validPhraseOf = { eoa -> eoa },
         )
         val code = flow.run(eoa, LegacyWalletRecord.Found("not json".toByteArray(Charsets.UTF_8)), null)
         assertEquals(ShellImportCode.IMPORT_FAILED, code)

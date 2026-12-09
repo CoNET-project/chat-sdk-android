@@ -776,7 +776,7 @@ class BeamioConetChatHistoryStore(
     /**
      * Prewarm for a store that no page owns yet (protocol item 4): one head sync on this store's own queue, so it never waits behind a page
      * request. [budgetMs] stops the taking of new records only. A fetch already in flight is bounded by its connect and read timeouts, not by
-     * the budget, and readSnapshot runs to its own timeouts. [nowMs] and [shouldStop] are injected for tests. Never throws: every outcome
+     * the budget, and readSnapshot runs to its own timeouts. [nowMs] is the clock the budget is measured on and [shouldStop] an optional external cancel check; the defaults are the system clock and never cancel. Never throws: every outcome
      * is a [WarmResult], delivered to [done] on the queue.
      */
     fun warmSync(

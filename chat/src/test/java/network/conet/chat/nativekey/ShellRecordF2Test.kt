@@ -120,6 +120,7 @@ class ShellRecordF2Test {
                 addressOf = { null },
                 pgpStep = { _, _ -> },
                 outcome = outcome,
+                validPhraseOf = { eoa -> eoa },
             )
             val code = flow.run(ACCOUNT, LegacyWalletRecord.Found(legacy.toString().toByteArray(Charsets.UTF_8)), null)
             assertEquals("refused: $variant", ShellImportCode.IMPORT_FAILED, code)

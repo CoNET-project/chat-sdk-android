@@ -1004,9 +1004,9 @@ internal class ShellImportFlow(
     private val outcome: AtomicReference<ImportOutcome?>,
     /**
      * The account this device holds a valid phrase for (Y.163 第 32 项裁定 A): a legacy record is copied only for that account.
-     * Production passes the vault's valid-phrase account. The default is for tests that model a valid-phrase account and must not be used in production.
+     * Production passes the vault's valid-phrase account.
      */
-    private val validPhraseOf: (String) -> String? = { eoa -> eoa },
+    private val validPhraseOf: (String) -> String?,
 ) {
     fun run(eoa: String, wallet: LegacyWalletRecord, pgp: LegacyPgpSource?): ShellImportCode {
         var pgpConsumed = false

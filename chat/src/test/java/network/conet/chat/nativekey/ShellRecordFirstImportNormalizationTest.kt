@@ -28,6 +28,7 @@ class ShellRecordFirstImportNormalizationTest {
             addressOf = { armor -> ShellRecordPolicy.addressOfArmor(armor) },
             pgpStep = { _, _ -> },
             outcome = outcome,
+            validPhraseOf = { eoa -> eoa },
         )
         val code = flow.run(account, LegacyWalletRecord.Found(legacy.toString().toByteArray(Charsets.UTF_8)), null)
         return Triple(code, outcome.get(), store)

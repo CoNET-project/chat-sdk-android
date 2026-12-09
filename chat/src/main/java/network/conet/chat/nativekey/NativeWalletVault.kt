@@ -56,8 +56,8 @@ interface VaultFiles {
     fun exists(name: String): Boolean = read(name) != null
 
     /**
-     * Moves [from] to [to], which must not exist (25.52Y.128 第 3 項 (a)). The write path only. The default is a copy and a delete, for test
-     * doubles; the device implementation is one move, and never replaces.
+     * Moves [from] to [to], which must not exist (25.52Y.128 第 3 項 (a)). The write path only. The default is a copy and a delete (not atomic); the device
+     * implementation, AndroidVaultFiles, is one move and never replaces.
      */
     fun rename(from: String, to: String) {
         if (exists(to)) throw IOException("rename target exists")

@@ -45,6 +45,7 @@ class ShellRecordR445Test {
             addressOf = { null },
             pgpStep = { _, _ -> },
             outcome = outcome,
+            validPhraseOf = { eoa -> eoa },
         )
         val code = flow.run("0xnot-an-address", LegacyWalletRecord.Found("{}".toByteArray()), null)
         assertEquals(ShellImportCode.ACCOUNT_MISMATCH, code)

@@ -233,8 +233,8 @@ object BeamioConetChatModule {
     private var appContext: Context? = null
 
     /**
-     * The web emit of the last [handleCommand]. Internal, not private: the QA source set (chatQaHooks) swaps it through an extension of this
-     * object (25.52AX.3). The release source has no swap.
+     * The web emit of the last [handleCommand]. Internal, not private, so that an extension of this object can swap it (25.52AX.3). This tree
+     * has no such extension: no QA source set exists, and the release source has no swap.
      */
     private val router = network.conet.chat.nativekey.EventRouter()
 
@@ -3107,7 +3107,7 @@ object BeamioConetChatModule {
      * `accountCreateRegister`. The page gives the BeamioTag and the user's password; the native layer
      * checks the registry at one block, signs and seals the `/api/addUser` payload and answers it for the page to forward (the native layer never POSTs).
      * The password is read once into a byte array, used for the sealing, zeroed, and never logged: the log line holds the request's length fields only.
-     * The command is available in every build and has no build switch; it does not depend on the first-identity QA switch.
+     * The command is available in every build and has no build switch; it does not depend on a first-identity switch, which no longer exists (since 0.2.34 the first-identity state is sent in every build).
      */
     private fun accountCreateRegisterCommand(body: JSONObject) {
         val reqId = PgpDecryptInbound.reqIdOf(body)
