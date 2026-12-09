@@ -137,8 +137,82 @@ class PasscodeLockChecksTest {
         // restore write, activation, keygen (before generating and before the pending write), and the old-backup write
         assertTrue(src.indexOf("if (!wallet.ready()) {\n                dev.ui = PgpRestoreUi(\"blocked\", code = \"wallet_not_ready\")\n                return \"blocked\"\n            }\n            val putResult") > 0)
         assertTrue(src.contains("if (!wallet.ready()) return false\n        if (dev.active.put("))
-        assertTrue(src.contains("if (!wallet.ready()) return rejected(\"wallet_not_ready\")\n        counters.keygen++"))
-        assertTrue(src.contains("if (!wallet.ready()) return\n            if (dev.old.put("))
+        // keygen's two wallet checks (before the key is made and after it) are behavioural cases below; the counter line is gone from the machine.
+        assertTrue(src.contains("if (!wallet.ready()) return\n            dev.old.put("))
+    }
+
+    // ---- the key generation: the two wallet checks around the key ---------------------------------------------------------------------------
+
+    /** A wallet that answers ready for the first [openFor] questions after the setup, and locked after. */
+    private class CountingWallet : PgpRestoreWallet {
+        var openFor = Int.MAX_VALUE
+        var asked = 0
+        override fun ready(): Boolean = asked++ < openFor
+        override fun passwordString(): String? = null
+    }
+
+    /** Counts the keys the machine asks for. The key is asked for before the second wallet check, so a refusal there leaves one key made. */
+    private class CountingKeys(private val key: PgpNewKey) : PgpRestoreKeys {
+        var made = 0
+        override fun newKey(deviceId: String): PgpNewKey {
+            made++
+            return key
+        }
+    }
+
+    /** A chain with no identity and no backup: the first identity. Nothing is written to it in these cases. */
+    private class EmptyChain : PgpRestoreChain {
+        override fun chainReadable(): Boolean = true
+        override fun backupReadable(): Boolean = true
+        override fun version(): Long = 0L
+        override fun identity(): PgpIdentity? = null
+        override fun backupText(): String = ""
+        override fun write(identity: PgpIdentity, backupText: String) {
+            error("no chain write is expected in these cases")
+        }
+    }
+
+    /** The first identity, confirmed on the native screen: the device awaits its key. The wallet's question count starts again after this. */
+    private fun awaitingKey(env: PageEnv, wallet: CountingWallet, keys: CountingKeys): PgpRestoreObservedMachine {
+        val m = PgpRestoreObservedMachine(
+            chain = EmptyChain(),
+            wallet = wallet,
+            keys = keys,
+            ivFor = { error("no backup is written before the key is stored") },
+            devices = mapOf("A" to PgpRestoreDevice("A", account, env.wrap, env.files)),
+        )
+        m.restore("A")
+        m.tapEntry("A")
+        wallet.asked = 0
+        return m
+    }
+
+    @Test
+    fun aKeyIsNotMadeWhenTheWalletIsLockedBeforeTheFirstCheckOfTheKey() {
+        val env = PageEnv()
+        val wallet = CountingWallet()
+        val keys = CountingKeys(PgpNewKey(own.privateArmor, own.identity))
+        val m = awaitingKey(env, wallet, keys)
+        wallet.openFor = 0
+        val step = m.keygen("A", "idem-1", nativeConfirmed = true)
+        assertEquals("rejected", step.result)
+        assertEquals("wallet_not_ready", step.code)
+        assertEquals("no key is asked for", 0, keys.made)
+        assertTrue("no pending key is stored", m.devices.getValue("A").pending.state() is NativePgpVault.State.NoKey)
+    }
+
+    @Test
+    fun aMadeKeyIsNotStoredWhenTheWalletIsLockedAfterTheKeyIsMade() {
+        val env = PageEnv()
+        val wallet = CountingWallet()
+        val keys = CountingKeys(PgpNewKey(own.privateArmor, own.identity))
+        val m = awaitingKey(env, wallet, keys)
+        wallet.openFor = 1
+        val step = m.keygen("A", "idem-1", nativeConfirmed = true)
+        assertEquals("rejected", step.result)
+        assertEquals("wallet_not_ready", step.code)
+        assertEquals("the key is asked for once, before the second check", 1, keys.made)
+        assertTrue("the made key is not stored as pending", m.devices.getValue("A").pending.state() is NativePgpVault.State.NoKey)
     }
 
     // ---- production wiring ------------------------------------------------------------------------------------------------------------------
