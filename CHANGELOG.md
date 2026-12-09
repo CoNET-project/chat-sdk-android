@@ -1,6 +1,18 @@
 # Changelog
 
+## 0.2.39
+
+- The restore machine's test seams (crash points, external-write helper, counters and the observed machine) moved from the production source set to the shared acceptance source set. The production restore machine is intended to be behaviour-neutral; the counters are derived on the test side and checked against the shared vector.
+- The shared pgp-bridge command vector (`spec/pgp-bridge-command-vectors.v1.json`) is synced to the PWA authoritative copy, sha256 `6cf803fd8f81039a8d78b23425e529e8e4784e5e9526f84b181d8d0cb8fe5de1`. The restore-evaluate result has no `failureClass`. For an unregistered chain record it is `undetermined` with code `not_ready`, `offerEntry` false and `uiKey` null. The test pins this digest.
+- The bridge vector test's known-stale list is empty; every case in the vector must pass.
+- `ShellRecord`'s `validPhraseOf` parameter no longer has a default value; production call sites pass it explicitly.
+- `sdkVersion` reports 0.2.39. The hello capability list is unchanged from 0.2.38.
+- Repository tooling: the freeze-check self-test fixture and the QA identifier list are updated for 0.2.39, and a stale comment in the first-identity event routing is corrected. These do not change SDK behaviour.
+- Version 0.2.39 is not tagged and no AAR for it has been published to Maven in this change.
+
 ## 0.2.38
+
+> Note: the `0.2.38` coordinates on Maven are not a reliable reference. Different AAR builds have been published under that version number. Use the source at tag `v0.2.38` and these notes as the reference for 0.2.38, not an artifact fetched under that version.
 
 - Inbound chat lines are discarded whole when any nested layer has a `type` or `command` that starts with `voice` and is not one of the six call-signal types. `voice_message_v1` is allowed as a `type`. A discarded line emits only one info-level `event:log` entry; it is not stored, not acknowledged, and produces no message, receipt or UI event.
 - Nesting depth is not a reason to discard a line. The walk is bounded at 32 layers; a line that reaches that layer is discarded.

@@ -6,7 +6,7 @@ Native CoNET Chat module for Android apps. Implements the same `WorkerCommand` /
 
 | Item | Value |
 |---|---|
-| **Maven coordinates** | `network.conet:chat:0.2.38` |
+| **Maven coordinates** | `network.conet:chat:0.2.39` |
 | **Namespace** | `network.conet.chat` |
 | **minSdk** | 24 |
 | **Entry point** | `BeamioConetChatModule.handleCommand(context, body, emit)` |
@@ -77,7 +77,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("network.conet:chat:0.2.38")
+    implementation("network.conet:chat:0.2.39")
 }
 ```
 
@@ -164,7 +164,7 @@ Conformance tests read the shared vectors in `spec/chat-daemon-vectors.v1.json`
 ./scripts/publish-maven.sh             # writes ./maven/network/conet/chat/<version>/…
 ```
 
-Commit the generated `maven/` directory, tag `v<version>` and push; consumers then resolve from `raw.githubusercontent.com`. The version (latest `0.2.38`, tag `v0.2.38`) is set in `chat/build.gradle.kts` and `BeamioConetChatProtocol.SDK_VERSION`; keep them equal.
+Commit the generated `maven/` directory, tag `v<version>` and push; consumers then resolve from `raw.githubusercontent.com`. The version (latest `0.2.39`, tag `v0.2.39`) is set in `chat/build.gradle.kts` and `BeamioConetChatProtocol.SDK_VERSION`; keep them equal.
 
 ## Acceptance
 
