@@ -1,6 +1,6 @@
 {
   "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-06-p2b12",
+  "list_version": "sdk-android-qa-list/2026-12-08-p2b13",
   "owner_task": "strip-qa-sdk-android-20261205",
   "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
   "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
@@ -24,7 +24,14 @@
     ],
     "test_seam": [
       "receiptSendHook",
-      "commandRejectedCount"
+      "commandRejectedCount",
+      "crashAt",
+      "writeRevert",
+      "Counters",
+      "counters",
+      "crashAfterWrite",
+      "crashAfter",
+      "externalWrite"
     ],
     "candidate_switch": [
       "ACCOUNT_CREATE_REGISTER",
@@ -47,6 +54,13 @@
     "VaultDiagnostic": "QA source set class name (src/qa).",
     "receiptSendHook": "Removed in B5 (strip-qa, 2026-12-06): QA/JVM test seam of the receipt send, deleted from main; the QA copy stays on qa/sdk-android-hooks-20261205. Kept listed so a reintroduction is caught.",
     "commandRejectedCount": "Removed in B5 (strip-qa, 2026-12-06): in-process counter read by tests, deleted from main. Kept listed so a reintroduction is caught.",
+    "crashAt": "Test crash-point argument of the restore machine (after_store, after_keygen, after_write). Moved out of the formal machine (sdk-android S2c, 2026-12-08); the test-side wrapper reproduces it. Kept listed so a reintroduction is caught.",
+    "writeRevert": "Test branch of the restore machine's commit (write_reverted). Moved out of the formal machine (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
+    "Counters": "Former counter class of the restore machine. Removed from the formal machine (sdk-android S2b, 2026-12-08); the counters are derived on the test side. Kept listed so a reintroduction is caught.",
+    "counters": "Former counter field of the restore machine. Removed from the formal machine (sdk-android S2b, 2026-12-08). Kept listed so a reintroduction is caught.",
+    "crashAfterWrite": "Former crash parameter of the restore machine's write step. Removed from the formal machine (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
+    "crashAfter": "Former local of the restore machine's commit for the crash point. Removed from the formal machine (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
+    "externalWrite": "Former restore machine method that wrote the chain for another client. Moved to the test-side wrapper (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
     "ACCOUNT_CREATE_REGISTER": "Removed in B3a (strip-qa, 2026-12-06): the build switch is gone and the command is available in every build (the formal value was true). The command stays. Kept listed so a reintroduction is caught.",
     "chatAccountCreateRegister": "Removed in B3a with the switch above. Kept listed so a reintroduction is caught.",
     "buildTypes": "Gradle build variant block. The formal chain keeps one build (release publication). Any buildTypes/flavor block in the formal build chain is a blocking hit under 全局编程守则 去QA第4条 (2026-12-05)."
@@ -127,7 +141,7 @@
   ],
   "vendor_pins_note": "Pinned third-party minified bundles. Their token hits are reported as vendor_known and not blocking, only while the file sha256 and the expected hit count both match. Otherwise the file is scanned like any formal source.",
   "formal_buildconfig_expect": {
-    "VERSION_NAME": "0.2.38"
+    "VERSION_NAME": "0.2.39"
   },
   "formal_buildconfig_absent": [
     "WALLET_CREDENTIAL_QA"
