@@ -109,6 +109,34 @@ class PgpRestoreAcceptanceTest {
         }
     }
 
+    /**
+     * S2a (D481 续): the test-side counter model and the machine each give the vector's nine counters for every case: 59 cases x 9 names = 531
+     * occurrences, each compared with the vector's expected value. The model is never read from the machine's counters.
+     */
+    @Test
+    fun theTestSideCounterModelAndTheMachineMatchEveryVectorCounter() {
+        val names = listOf(
+            "keygen", "onchainWrites", "backupWrites", "registrations", "replacements",
+            "localWrites", "pendingDiscarded", "externalWrites", "walletWrites",
+        )
+        val cases = doc.getJSONArray("cases")
+        val failures = mutableListOf<String>()
+        var occurrences = 0
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val id = c.getString("id")
+            val want = c.getJSONObject("expect").getJSONObject("final").getJSONObject("counters")
+            val (model, machine) = harness().countersOf(c.getJSONObject("input").getJSONArray("steps"))
+            for (n in names) {
+                occurrences++
+                if (model.getInt(n) != want.getInt(n)) failures += "$id $n: model ${model.getInt(n)} vector ${want.getInt(n)}"
+                if (machine.getInt(n) != want.getInt(n)) failures += "$id $n: machine ${machine.getInt(n)} vector ${want.getInt(n)}"
+            }
+        }
+        assertEquals(531, occurrences)
+        assertTrue("counter mismatches (model or machine against the vector): $failures", failures.isEmpty())
+    }
+
     companion object {
         /** The steps of one case, by id, for other JVM tests that reuse the vector's scenarios. */
         internal fun stepsOf(doc: JSONObject, id: String): JSONArray {
