@@ -101,14 +101,16 @@ dependencies {
 
 // Local Maven layout used by `scripts/publish-maven.sh` (consumed over raw.githubusercontent.com).
 afterEvaluate {
+    // The testFixtures variants are a test artifact and are not part of the release publication.
+    // Skipping them keeps the test-fixtures AAR and its capability out of the POM and the module file.
+    val releaseComponent = components["release"] as org.gradle.api.component.AdhocComponentWithVariants
+    listOf(
+        "releaseTestFixturesVariantReleaseApiPublication",
+        "releaseTestFixturesVariantReleaseRuntimePublication",
+    ).forEach { releaseComponent.withVariantsFromConfiguration(configurations[it]) { skip() } }
     publishing {
         publications {
             register<MavenPublication>("release") {
-                // The testFixtures variants are a test artifact and are not part of the release publication.
-                // Skipping them keeps the test-fixtures AAR and its capability out of the POM and the module file.
-                val releaseComponent = components["release"] as org.gradle.api.component.AdhocComponentWithVariants
-                releaseComponent.withVariantsFromConfiguration(configurations["releaseTestFixturesApiElements"]) { skip() }
-                releaseComponent.withVariantsFromConfiguration(configurations["releaseTestFixturesRuntimeElements"]) { skip() }
                 from(releaseComponent)
                 groupId = "network.conet"
                 artifactId = "chat"

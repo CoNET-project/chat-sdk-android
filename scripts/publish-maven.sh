@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 GRADLE_ARGS=("$@")
 # Before anything is published: build the release AAR and POM that the publish step uses, and refuse any testFixtures variant or product.
 ./gradlew --no-daemon :chat:assembleRelease :chat:generatePomFileForReleasePublication ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
-python3 -I scripts/check-release-no-testfixtures.py "$(ls chat/build/outputs/aar/*release*.aar | head -1)" chat/build/publications/release/pom-default.xml
+python3 -I scripts/check-release-no-testfixtures.py "chat/build/outputs/aar/chat-release.aar" chat/build/publications/release/pom-default.xml
 ./gradlew --no-daemon :chat:testDebugUnitTest :chat:publishReleasePublicationToRepoMavenRepository ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
 
 # The version is the one the build computes, read from gradle itself.
