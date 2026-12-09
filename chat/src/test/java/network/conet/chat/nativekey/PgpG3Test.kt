@@ -43,9 +43,9 @@ class PgpG3Test {
         }
     }
 
-    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles, newKey: (String) -> PgpNewKey): PgpRestoreMachine {
+    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles, newKey: (String) -> PgpNewKey): PgpRestoreObservedMachine {
         val wrap = NativeTestWrap()
-        return PgpRestoreMachine(
+        return PgpRestoreObservedMachine(
             chain = chain,
             wallet = object : PgpRestoreWallet {
                 override fun ready(): Boolean = true
@@ -78,7 +78,7 @@ class PgpG3Test {
             m.keygen("A", "idem-2", nativeConfirmed = true)
         }
         t1.start(); t2.start(); t1.join(); t2.join()
-        assertEquals("one key generated", 1, m.counters.keygen)
+        assertEquals("one key generated", 1, m.model.keygen)
     }
 
     /** A chain whose write takes time, so a second commit can arrive while the first is in its write. */
@@ -108,7 +108,7 @@ class PgpG3Test {
         val calls = java.util.concurrent.atomic.AtomicInteger(0)
         val entered = CountDownLatch(1)
         val chain = RecordingChain()
-        fun newMachine(): PgpRestoreMachine = machine(chain, files) { _ ->
+        fun newMachine(): PgpRestoreObservedMachine = machine(chain, files) { _ ->
             calls.incrementAndGet()
             entered.countDown()
             Thread.sleep(400)

@@ -39,7 +39,7 @@ class PgpRetryWriteEraseTest {
         }
     }
 
-    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles) = PgpRestoreMachine(
+    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles) = PgpRestoreObservedMachine(
         chain = chain,
         wallet = object : PgpRestoreWallet {
             override fun ready(): Boolean = true
@@ -53,7 +53,7 @@ class PgpRetryWriteEraseTest {
     )
 
     /** A first identity offered, confirmed under idem-1: a pending key with its metadata exists. */
-    private fun pendingUnderIdem1(chain: Chain, files: NativeTestFiles): PgpRestoreMachine {
+    private fun pendingUnderIdem1(chain: Chain, files: NativeTestFiles): PgpRestoreObservedMachine {
         val m = machine(chain, files)
         m.restore("A"); m.tapEntry("A")
         assertEquals("ok", m.keygen("A", "idem-1", nativeConfirmed = true).result)
@@ -70,7 +70,7 @@ class PgpRetryWriteEraseTest {
         files.silentDeleteFailure = NativePgpVault.recName(account, NativePgpVault.Slot.PENDING)
         chain.id = identityOf("P3")
         assertEquals("retry_write", m.commit("A").code)
-        assertEquals("no discard is counted", 0, m.counters.pendingDiscarded)
+        assertEquals("no discard is counted", 0, m.model.pendingDiscarded)
         assertTrue("the pending key is kept", m.devices.getValue("A").pending.hasRecord())
     }
 
@@ -82,7 +82,7 @@ class PgpRetryWriteEraseTest {
         files.delete(NativePgpVault.pendingMetaName(account))
         files.silentDeleteFailure = NativePgpVault.recName(account, NativePgpVault.Slot.PENDING)
         assertEquals("retry_write", m.commit("A").code)
-        assertEquals("no discard is counted", 0, m.counters.pendingDiscarded)
+        assertEquals("no discard is counted", 0, m.model.pendingDiscarded)
         assertTrue("the pending key is kept", m.devices.getValue("A").pending.hasRecord())
     }
 
@@ -167,7 +167,7 @@ class PgpRetryWriteEraseTest {
         files.silentDeleteFailure = NativePgpVault.recName(account, NativePgpVault.Slot.PENDING)
         assertEquals("retry_write", m.resume("A").code)
         assertTrue("the pending key is kept", m.devices.getValue("A").pending.hasRecord())
-        assertEquals("nothing is reported as discarded", 0, m.counters.pendingDiscarded)
+        assertEquals("nothing is reported as discarded", 0, m.model.pendingDiscarded)
     }
 
     /** A delegating store that throws on reads of the pending slot (an exception injected into the orphan check). */

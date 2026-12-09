@@ -10,7 +10,7 @@ import java.security.MessageDigest
 
 /**
  * Acceptance group F (spec §25.30.8, registered r3o): every case of `pgp-restore-acceptance-vectors.v1.json` (59 cases,
- * synthetic, sha256 826603a1 pinned to SHA256-CURRENT) run against [PgpRestoreMachine] through [PgpRestoreHarness]. Each step result and
+ * synthetic, sha256 826603a1 pinned to SHA256-CURRENT) run against [PgpRestoreObservedMachine] through [PgpRestoreHarness]. Each step result and
  * the final state must match the vector item by item. The same cases run on a device in `PgpRestoreAcceptanceDeviceTest`.
  */
 class PgpRestoreAcceptanceTest {
@@ -110,11 +110,11 @@ class PgpRestoreAcceptanceTest {
     }
 
     /**
-     * S2a (D481 续): the test-side counter model and the machine each give the vector's nine counters for every case: 59 cases x 9 names = 531
-     * occurrences, each compared with the vector's expected value. The model is never read from the machine's counters.
+     * S2a, S2b (D481 续): the test-side counter model of the wrapper gives the vector's nine counters for every case: 59 cases x 9 names = 531
+     * occurrences, each compared with the vector's expected value. The machine keeps no counters (S2b); the model is never read from its state.
      */
     @Test
-    fun theTestSideCounterModelAndTheMachineMatchEveryVectorCounter() {
+    fun theTestSideCounterModelMatchesEveryVectorCounter() {
         val names = listOf(
             "keygen", "onchainWrites", "backupWrites", "registrations", "replacements",
             "localWrites", "pendingDiscarded", "externalWrites", "walletWrites",
@@ -126,15 +126,14 @@ class PgpRestoreAcceptanceTest {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
             val want = c.getJSONObject("expect").getJSONObject("final").getJSONObject("counters")
-            val (model, machine) = harness().countersOf(c.getJSONObject("input").getJSONArray("steps"))
+            val model = harness().countersOf(c.getJSONObject("input").getJSONArray("steps"))
             for (n in names) {
                 occurrences++
                 if (model.getInt(n) != want.getInt(n)) failures += "$id $n: model ${model.getInt(n)} vector ${want.getInt(n)}"
-                if (machine.getInt(n) != want.getInt(n)) failures += "$id $n: machine ${machine.getInt(n)} vector ${want.getInt(n)}"
             }
         }
         assertEquals(531, occurrences)
-        assertTrue("counter mismatches (model or machine against the vector): $failures", failures.isEmpty())
+        assertTrue("counter mismatches (model against the vector): $failures", failures.isEmpty())
     }
 
     companion object {

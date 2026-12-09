@@ -64,7 +64,7 @@ class PgpRestoreBridgeTest {
         override fun write(identity: PgpIdentity, backupText: String) = error("the restore never writes the chain")
     }
 
-    private fun machineFor(chain: PgpRestoreChain, files: NativeTestFiles, wrap: NativeTestWrap = NativeTestWrap()): PgpRestoreMachine = PgpRestoreMachine(
+    private fun machineFor(chain: PgpRestoreChain, files: NativeTestFiles, wrap: NativeTestWrap = NativeTestWrap()): PgpRestoreObservedMachine = PgpRestoreObservedMachine(
         chain = chain,
         wallet = object : PgpRestoreWallet {
             override fun ready(): Boolean = true
@@ -77,7 +77,7 @@ class PgpRestoreBridgeTest {
         devices = mapOf(PgpRestoreBridge.DEVICE to PgpRestoreDevice(PgpRestoreBridge.DEVICE, account, wrap, files)),
     )
 
-    private fun seedActive(machine: PgpRestoreMachine, backupLabel: String) {
+    private fun seedActive(machine: PgpRestoreObservedMachine, backupLabel: String) {
         val bytes = NativePgpBackup.decryptArmorAny(listOf(password), backupOf(backupLabel)) ?: error("synthetic backup did not decrypt")
         val armor = try { String(bytes, Charsets.UTF_8) } finally { bytes.fill(0) }
         assertEquals(NativePgpVault.Put.OK, machine.devices.getValue(PgpRestoreBridge.DEVICE).active.put(account, armor, ""))
@@ -108,7 +108,7 @@ class PgpRestoreBridgeTest {
     @Test
     fun malformedBackupIsTheNeutralNoDataForm() {
         val chain = FakeChain(true, true, identityOf("P3"), "not-base64 !!")
-        val got = PgpRestoreBridge.evaluate(machineFor(chain, NativeTestFiles()))
+        val got = machineFor(chain, NativeTestFiles()).bridgeEvaluate()
         assertEquals("undetermined", got.getString("state"))
         assertEquals("not_ready", got.getString("code"))
         assertFalse(got.getBoolean("offerEntry"))
@@ -121,7 +121,7 @@ class PgpRestoreBridgeTest {
     fun chainOrBackupReadFailureIsUndeterminedAndWritesNothing() {
         val text = backupOf("B_WRONG_PW")
         for (chain in listOf(FakeChain(false, true, identityOf("P3"), text), FakeChain(true, false, identityOf("P3"), text))) {
-            val got = PgpRestoreBridge.evaluate(machineFor(chain, NativeTestFiles()))
+            val got = machineFor(chain, NativeTestFiles()).bridgeEvaluate()
             assertEquals("undetermined", got.getString("state"))
             assertFalse(got.getBoolean("offerEntry"))
             assertFalse("no failureClass (J769 F4)", got.has("failureClass"))
@@ -134,7 +134,7 @@ class PgpRestoreBridgeTest {
             val c = caseById(id)
             val files = NativeTestFiles()
             val machine = machineFor(chainFor(id), files)
-            val got = PgpRestoreBridge.evaluate(machine)
+            val got = machine.bridgeEvaluate()
             val want = c.getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
             // J789 / J801 A3: C-01 (backup missing) is a failed recovery, so it is the neutral no-data form.
             val neutral = id == "C-01"
@@ -151,7 +151,7 @@ class PgpRestoreBridgeTest {
             }
             // Evaluation is read only: nothing is written to the native store.
             assertTrue("$id wrote nothing", files.map.isEmpty())
-            assertEquals(0, machine.counters.localWrites)
+            assertEquals(0, machine.model.localWrites)
         }
     }
 
@@ -159,12 +159,12 @@ class PgpRestoreBridgeTest {
     fun confirmedMissingIdentityRestoreIsNeutralAndDoesNotCreateOrClaimAKey() {
         val files = NativeTestFiles()
         val machine = machineFor(chainFor("C-02"), files)
-        val event = PgpRestoreBridge.restore(machine)
+        val event = machine.bridgeRestore()
         assertEquals("not_ready", event.getString("code"))
         assertEquals("undetermined", event.getString("state"))
         assertFalse(event.toString().contains("first_identity"))
         assertFalse(event.has("uiKey"))
-        assertEquals(0, machine.counters.localWrites)
+        assertEquals(0, machine.model.localWrites)
         assertTrue("restore does not create a key", files.map.isEmpty())
     }
 
@@ -172,10 +172,10 @@ class PgpRestoreBridgeTest {
     fun aMatchingEvaluationIsOkAndStillWritesNothing() {
         val files = NativeTestFiles()
         val machine = machineFor(chainFor("C-06"), files)
-        val got = PgpRestoreBridge.evaluate(machine)
+        val got = machine.bridgeEvaluate()
         assertEquals("ok", got.getString("state"))
         assertTrue(files.map.isEmpty())
-        assertEquals(0, machine.counters.localWrites)
+        assertEquals(0, machine.model.localWrites)
     }
 
     @Test
@@ -185,14 +185,14 @@ class PgpRestoreBridgeTest {
             val wantCode = c.getJSONObject("expect").getJSONArray("events").getJSONObject(0).getString("code")
             val files = NativeTestFiles()
             val machine = machineFor(chainFor(id), files)
-            val event = PgpRestoreBridge.restore(machine)
+            val event = machine.bridgeRestore()
             if (id !in KNOWN_STALE) assertEquals(id, wantCode, event.getString("code"))
             assertFalse("$id: a restore result carries no failureClass (J769 F4)", event.has("failureClass"))
             if (wantCode == "ok") {
-                assertEquals(id, 1, machine.counters.localWrites)
+                assertEquals(id, 1, machine.model.localWrites)
                 assertTrue(id, files.map.isNotEmpty())
             } else {
-                assertEquals(id, 0, machine.counters.localWrites)
+                assertEquals(id, 0, machine.model.localWrites)
                 assertTrue("$id wrote nothing", files.map.isEmpty())
             }
         }
@@ -205,11 +205,11 @@ class PgpRestoreBridgeTest {
         seedActive(machine, "B_P3_UNDER_A")
         val before = files.map.mapValues { it.value.toList() }
 
-        val event = PgpRestoreBridge.restore(machine)
+        val event = machine.bridgeRestore()
 
         assertEquals("already_exists", event.getString("code"))
         assertEquals("ok", event.getString("state"))
-        assertEquals("same local PGP fingerprint and subkey; no rewrite", 0, machine.counters.localWrites)
+        assertEquals("same local PGP fingerprint and subkey; no rewrite", 0, machine.model.localWrites)
         assertEquals(before, files.map.mapValues { it.value.toList() })
     }
 
@@ -218,25 +218,25 @@ class PgpRestoreBridgeTest {
         val differentFiles = NativeTestFiles()
         val different = machineFor(chainFor("C-06"), differentFiles)
         seedActive(different, "B_P4_UNDER_A")
-        val differentEvent = PgpRestoreBridge.restore(different)
+        val differentEvent = different.bridgeRestore()
         assertEquals("pgp_locked", differentEvent.getString("code"))
-        assertEquals(0, different.counters.localWrites)
+        assertEquals(0, different.model.localWrites)
 
         val wrap = NativeTestWrap()
         val lockedFiles = NativeTestFiles()
         val locked = machineFor(chainFor("C-06"), lockedFiles, wrap)
         seedActive(locked, "B_P3_UNDER_A")
         assertTrue(wrap.deleteKey())
-        val lockedEvent = PgpRestoreBridge.restore(locked)
+        val lockedEvent = locked.bridgeRestore()
         assertEquals("pgp_locked", lockedEvent.getString("code"))
-        assertEquals(0, locked.counters.localWrites)
+        assertEquals(0, locked.model.localWrites)
     }
 
     @Test
     fun confirmedMissingIdentityEvaluationIsNeutralAndDoesNotOfferPageCreation() {
         val files = NativeTestFiles()
         val machine = machineFor(chainFor("C-02"), files)
-        val got = PgpRestoreBridge.evaluate(machine, legacy = "ABSENT", chain = "unregistered")
+        val got = machine.bridgeEvaluate(legacy = "ABSENT", chain = "unregistered")
         assertEquals("undetermined", got.getString("state"))
         assertEquals("not_ready", got.getString("code"))
         assertFalse(got.getBoolean("offerEntry"))
@@ -245,7 +245,7 @@ class PgpRestoreBridgeTest {
         assertEquals("ABSENT", got.getString("legacy"))
         assertEquals("unregistered", got.getString("chain"))
         assertTrue("evaluation remains read-only", files.map.isEmpty())
-        assertEquals(0, machine.counters.localWrites)
+        assertEquals(0, machine.model.localWrites)
     }
 
     @Test
@@ -253,7 +253,7 @@ class PgpRestoreBridgeTest {
         // J769 F4: a restore result never carries a failureClass.
         val files = NativeTestFiles()
         val machine = machineFor(chainFor("C-07"), files)
-        val event = PgpRestoreBridge.restore(machine)
+        val event = machine.bridgeRestore()
         // J789 / J801 A3 / Peter 2026-12-08: a failed recovery shows the no-data form. The machine still records failed (SDK internal only).
         assertEquals("undetermined", event.getString("state"))
         assertEquals("not_ready", event.getString("code"))
@@ -269,12 +269,12 @@ class PgpRestoreBridgeTest {
         for (id in listOf("C-08", "C-09")) {
             val files = NativeTestFiles()
             val machine = machineFor(chainFor(id), files)
-            val event = PgpRestoreBridge.restore(machine)
+            val event = machine.bridgeRestore()
             assertEquals(id, "undetermined", event.getString("state"))
             assertEquals(id, "not_ready", event.getString("code"))
             assertFalse(id, event.has("uiKey"))
             assertFalse(id, event.has("failureClass"))
-            assertEquals(id, 0, machine.counters.localWrites)
+            assertEquals(id, 0, machine.model.localWrites)
             assertTrue("$id wrote nothing", files.map.isEmpty())
         }
     }
@@ -290,7 +290,7 @@ class PgpRestoreBridgeTest {
     fun pgpLockedStaysUndeterminedAndIsNotNeutralised() {
         val different = machineFor(chainFor("C-06"), NativeTestFiles())
         seedActive(different, "B_P4_UNDER_A")
-        val event = PgpRestoreBridge.restore(different)
+        val event = different.bridgeRestore()
         assertEquals("undetermined", event.getString("state"))
         assertEquals("pgp_locked", event.getString("code"))
         assertEquals("chat.restore_retry.body", event.getString("uiKey"))
@@ -303,7 +303,7 @@ class PgpRestoreBridgeTest {
         val restoreKeys = listOf("code", "state", "failureClass", "uiKey")
         for (id in listOf("C-01", "C-02", "C-03")) {
             val want = caseById(id).getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
-            val got = PgpRestoreBridge.evaluate(machineFor(chainFor(id), NativeTestFiles()))
+            val got = machineFor(chainFor(id), NativeTestFiles()).bridgeEvaluate()
             // The evaluate key set carries no failureClass (J769 F4): pinned as absence on both the vector and the answer.
             assertFalse("$id: the vector carries no failureClass", want.has("failureClass"))
             assertFalse("$id: evaluate carries no failureClass (J769 F4)", got.has("failureClass"))
@@ -311,7 +311,7 @@ class PgpRestoreBridgeTest {
         }
         for (id in listOf("C-06", "C-07", "C-08", "C-09")) {
             val want = caseById(id).getJSONObject("expect").getJSONArray("events").getJSONObject(0)
-            val got = PgpRestoreBridge.restore(machineFor(chainFor(id), NativeTestFiles()))
+            val got = machineFor(chainFor(id), NativeTestFiles()).bridgeRestore()
             mismatches(want, got, restoreKeys).takeIf { it.isNotEmpty() }?.let { failures[id] = it }
         }
         assertTrue("清单外失败：$failures", failures.keys.all { it in KNOWN_STALE })

@@ -53,11 +53,7 @@ internal class PgpRestoreHarness(
         override fun identity(): PgpIdentity? = id
         override fun backupText(): String = text
 
-        /** Called before each write, with whether the chain held a record then (an identity, or a backup text). */
-        var onWrite: ((priorHeld: Boolean) -> Unit)? = null
-
         override fun write(identity: PgpIdentity, backupText: String) {
-            onWrite?.invoke(id != null || text.isNotEmpty())
             id = identity
             text = backupText
             ver++
@@ -72,27 +68,20 @@ internal class PgpRestoreHarness(
 
     /** One fresh world: a chain, a wallet, two devices and a machine over them. */
     inner class World {
-        /** The test-side counter model of this run (S2a): fed by the hooks below and by each step, never by the machine's counters. */
-        internal val model = PgpRestoreCounterModel()
-
-        /** True while an external write runs; the machine did not make that write, so the model does not count it as the machine's. */
-        internal var externalWriting = false
-
-        internal val chain = ChainFake().also { c ->
-            c.onWrite = { priorHeld -> if (!externalWriting) model.onMachineWrite(priorHeld) }
-        }
+        internal val chain = ChainFake()
         internal val wallet = WalletFake(password)
         val devices: Map<String, PgpRestoreDevice> = listOf("A", "B").associateWith { id ->
             PgpRestoreDevice(id, account, wrapFor(id), filesFor(id))
         }
         private val keys = object : PgpRestoreKeys {
             override fun newKey(deviceId: String): PgpNewKey {
-                model.onKeygen()
                 val name = newKeyName(deviceId)
                 return PgpNewKey(syntheticKeys.getJSONObject(name).getString("privateArmor"), identity(name))
             }
         }
-        val machine = PgpRestoreMachine(
+
+        /** The machine under test: the production machine's behaviour, with its counters kept by the wrapper's model (S2b). */
+        val machine = PgpRestoreObservedMachine(
             chain,
             wallet,
             keys,
@@ -176,27 +165,12 @@ internal class PgpRestoreHarness(
                     ),
             )
         }
-        return JSONObject().put("chain", chainObj).put("devices", devs).put("counters", machineCounters(w))
+        return JSONObject().put("chain", chainObj).put("devices", devs).put("counters", modelCounters(w))
     }
 
-    /** The nine counters the machine reports, in the vector's shape. */
-    fun machineCounters(w: World): JSONObject {
-        val k = w.machine.counters
-        return JSONObject()
-            .put("keygen", k.keygen)
-            .put("onchainWrites", k.onchainWrites)
-            .put("backupWrites", k.backupWrites)
-            .put("registrations", k.registrations)
-            .put("replacements", k.replacements)
-            .put("localWrites", k.localWrites)
-            .put("pendingDiscarded", k.pendingDiscarded)
-            .put("externalWrites", k.externalWrites)
-            .put("walletWrites", k.walletWrites)
-    }
-
-    /** The nine counters of the test-side model of this run, in the vector's shape. Reads nothing of the machine's counters. */
+    /** The nine counters of this run, in the vector's shape: the test-side model of the wrapper (S2a, S2b). */
     fun modelCounters(w: World): JSONObject {
-        val m = w.model
+        val m = w.machine.model
         return JSONObject()
             .put("keygen", m.keygen)
             .put("onchainWrites", m.onchainWrites)
@@ -209,26 +183,11 @@ internal class PgpRestoreHarness(
             .put("walletWrites", m.walletWrites)
     }
 
-    /** Runs one case from a fresh world; returns the model's counters and the machine's counters. */
-    fun countersOf(steps: JSONArray): Pair<JSONObject, JSONObject> {
+    /** Runs one case from a fresh world; returns the counters of that run (the test-side model). */
+    fun countersOf(steps: JSONArray): JSONObject {
         val w = World()
         runOn(w, steps)
-        return modelCounters(w) to machineCounters(w)
-    }
-
-    /** The slot kinds of both devices. Reads only; nothing is written. */
-    private fun slotsOf(w: World): Map<String, PgpRestoreCounterModel.Slots> = w.devices.mapValues { (_, d) ->
-        PgpRestoreCounterModel.Slots(kindOf { d.active.state() }, kindOf { d.old.state() }, kindOf { d.pending.state() })
-    }
-
-    private fun kindOf(read: () -> NativePgpVault.State): String = try {
-        when (read()) {
-            is NativePgpVault.State.NoKey -> "NoKey"
-            is NativePgpVault.State.Ready -> "Ready"
-            is NativePgpVault.State.Locked -> "Locked"
-        }
-    } catch (e: Exception) {
-        "Error"
+        return modelCounters(w)
     }
 
     /** Runs the steps of one case on [w] and returns the step results in the vector's shape. */
@@ -240,7 +199,6 @@ internal class PgpRestoreHarness(
             val dev: Any = if (s.has("dev")) s.getString("dev") else JSONObject.NULL
             val devId = if (s.has("dev")) s.getString("dev") else ""
             val crashAt = if (s.has("crashAt")) s.getString("crashAt") else null
-            val before = slotsOf(w)
             val body: JSONObject = when (op) {
                 "setWalletReady" -> {
                     w.setWalletReady(s.getBoolean("value"))
@@ -259,16 +217,7 @@ internal class PgpRestoreHarness(
                     w.setChain(if (s.isNull("identity")) null else s.getString("identity"), label)
                     JSONObject().put("result", "ok")
                 }
-                "externalWrite" -> {
-                    w.externalWriting = true
-                    val step = try {
-                        w.machine.externalWrite(identity(s.getString("identity")), blobText(s.getString("blob")))
-                    } finally {
-                        w.externalWriting = false
-                    }
-                    w.model.onExternalWrite()
-                    stepJson(step)
-                }
+                "externalWrite" -> stepJson(w.machine.externalWrite(identity(s.getString("identity")), blobText(s.getString("blob"))))
                 "restore" -> stepJson(w.machine.restore(devId, crashAt))
                 "tapEntry" -> stepJson(w.machine.tapEntry(devId))
                 "keygen" -> stepJson(
@@ -297,14 +246,6 @@ internal class PgpRestoreHarness(
                 "resume" -> stepJson(w.machine.resume(devId))
                 else -> error("unknown op $op")
             }
-            w.model.applyStep(
-                op,
-                devId.ifEmpty { null },
-                body.optString("result"),
-                body.optString("code").ifEmpty { null },
-                before,
-                slotsOf(w),
-            )
             val out = JSONObject().put("op", op).put("dev", dev)
             val keys = body.keys()
             while (keys.hasNext()) {

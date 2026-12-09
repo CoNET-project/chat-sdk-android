@@ -358,18 +358,6 @@ internal class PgpRestoreMachine(
         private val IN_FLIGHT = Any()
     }
 
-    class Counters {
-        var keygen = 0
-        var onchainWrites = 0
-        var backupWrites = 0
-        var registrations = 0
-        var replacements = 0
-        var localWrites = 0
-        var pendingDiscarded = 0
-        var externalWrites = 0
-        var walletWrites = 0
-    }
-
     /**
      * One step's answer: [result], and optionally a [code], the state after a re-evaluation ([reevaluated]), or the
      * idempotency key of a discarded pending key ([idemKey]).
@@ -382,8 +370,6 @@ internal class PgpRestoreMachine(
         /** Bridge-only signal; omitted from the accepted state-machine vectors. */
         internal val alreadyExists: Boolean = false,
     )
-
-    val counters = Counters()
 
     private fun rejected(code: String) = Step("rejected", code = code)
 
@@ -417,12 +403,9 @@ internal class PgpRestoreMachine(
         if (dev.old.state() !is NativePgpVault.State.Ready) {
             // The lock is checked again right before the write: a lock since the evaluation began writes nothing.
             if (!wallet.ready()) return
-            if (dev.old.put(dev.account, armor, "") == NativePgpVault.Put.OK) counters.localWrites++
+            dev.old.put(dev.account, armor, "")
         }
     }
-
-    /** True when the chain holds a record: an identity, or a backup text (a write then counts as a replacement). */
-    private fun chainHoldsRecord(): Boolean = chain.identity() != null || chain.backupText().isNotEmpty()
 
     /** Writes [key] to the chain (CAS checked by the caller), then to the device's active slot. */
     private fun writeIdentity(dev: PgpRestoreDevice, key: PgpNewKey, crashAfterWrite: Boolean, idemKey: String) {
@@ -434,7 +417,6 @@ internal class PgpRestoreMachine(
         wrapOldBackupIfReadable(dev)
         val password = wallet.passwordString() ?: return
         val backup = NativePgpBackup.encryptArmor(password, key.privateArmor, ivFor(key.identity))
-        if (chainHoldsRecord()) counters.replacements++
         // review r10: a marker that cannot be written is a controlled failure. Nothing reaches the chain; the pending key stays.
         try {
             dev.markRegistering(chain.headBlock())
@@ -461,9 +443,6 @@ internal class PgpRestoreMachine(
                 }
             }
         }
-        counters.onchainWrites++
-        counters.backupWrites++
-        counters.registrations++
         // B-B (review), order and limits: the read-back happens BEFORE the local overwrite and before the registering marker is cleared. A later
         // overwrite of the chain by another client is found only at the next evaluation (undetermined, pgp_locked), not here. The contract
         // _setPGPOnly has no create-only check, so a deployed version must be verified over RPC before this path is relied on.
@@ -484,7 +463,6 @@ internal class PgpRestoreMachine(
             dev.ui = PgpRestoreUi("undetermined", code = "write_failed")
             return
         }
-        counters.localWrites++
         if (!resolveMarker(dev)) {
             dev.ui = PgpRestoreUi("undetermined", code = "pgp_write_in_progress")
             return
@@ -754,7 +732,6 @@ internal class PgpRestoreMachine(
                 dev.ui = PgpRestoreUi("undetermined", code = "write_failed")
                 return "undetermined"
             }
-            counters.localWrites++
             // 5B 2(a): the active write completes a registration that is on the chain: the pending key goes and the marker is resolved.
             if (dev.registeringMarked() && usablePending(dev) && dev.pending.identity()?.sameAs(onChain) == true) {
                 if (!resolveMarker(dev)) {
@@ -843,7 +820,6 @@ internal class PgpRestoreMachine(
         }
         // The confirmation took time since the offer: the lock is checked before any key is generated or written.
         if (!wallet.ready()) return rejected("wallet_not_ready")
-        counters.keygen++
         val key = keys.newKey(dev.id)
         if (!wallet.ready()) return rejected("wallet_not_ready")
         if (dev.pending.put(dev.account, key.armorText(), "") != NativePgpVault.Put.OK) {
@@ -852,7 +828,6 @@ internal class PgpRestoreMachine(
             return rejected("write_reverted")
         }
         dev.writePendingMeta(PendingMeta(idemKey, observed, dev.ui.origin ?: "replace"))
-        counters.localWrites++
         if (crashAt == "after_keygen") {
             crash(dev)
             return Step("crashed")
@@ -920,7 +895,6 @@ internal class PgpRestoreMachine(
         val meta = dev.pendingMeta()
         if (meta == null) {
             if (!dev.clearPending()) return eraseFailed()
-            counters.pendingDiscarded++
             return rejected("no_pending")
         }
         // B-B (review): the pre-write check reads the chain again (not the snapshot taken earlier); a commit already done under this key is not repeated.
@@ -935,7 +909,6 @@ internal class PgpRestoreMachine(
         if (now.version() != meta.observedVersion || (meta.kind == "first" && !emptyNow)) {
             // Discard only the key this request generated (meta read above); an erase failure is not reported as a discard.
             if (!dev.clearPending()) return eraseFailed()
-            counters.pendingDiscarded++
             val r = evalRestore(dev)
             return Step("rejected", code = "cas_conflict", reevaluated = r, idemKey = meta.idemKey)
         }
@@ -990,18 +963,13 @@ internal class PgpRestoreMachine(
         // written. Discard rule: a cas_conflict discards only a pending key this request generated; registerDirect
         // generates none, so no pending key is touched here.
         if (devices.values.any { it.active.state() !is NativePgpVault.State.NoKey }) return rejected("cas_conflict")
-        if (chainHoldsRecord()) counters.replacements++
         chain.write(identity, backupText)
-        counters.onchainWrites++
-        counters.backupWrites++
-        counters.registrations++
         return Step("ok")
     }
 
     /** A write by another device or another client. It is not a step of this device. */
     fun externalWrite(identity: PgpIdentity, backupText: String): Step = synchronized(IN_FLIGHT) {
         chain.write(identity, backupText)
-        counters.externalWrites++
         return Step("external")
     }
 
@@ -1022,7 +990,6 @@ internal class PgpRestoreMachine(
                         dev.ui = PgpRestoreUi("undetermined", code = "write_failed")
                         return Step("undetermined", code = "write_failed")
                     }
-                    counters.localWrites++
                     if (!resolveMarker(dev)) {
                         dev.ui = PgpRestoreUi("undetermined", code = "pgp_write_in_progress")
                         return Step("undetermined", code = "pgp_write_in_progress")
@@ -1038,7 +1005,6 @@ internal class PgpRestoreMachine(
                 }
             }
             if (!dev.clearPending()) return eraseFailed()
-            counters.pendingDiscarded++
             evalRestore(dev)
             return Step("reconciled_discarded")
         }

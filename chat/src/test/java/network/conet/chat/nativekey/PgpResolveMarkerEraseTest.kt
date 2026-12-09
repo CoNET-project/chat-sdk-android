@@ -40,7 +40,7 @@ class PgpResolveMarkerEraseTest {
         }
     }
 
-    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles) = PgpRestoreMachine(
+    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles) = PgpRestoreObservedMachine(
         chain = chain,
         wallet = object : PgpRestoreWallet {
             override fun ready(): Boolean = true
@@ -72,6 +72,6 @@ class PgpResolveMarkerEraseTest {
         assertTrue("the registering marker stays", dev.registeringMarked())
         assertNotNull("the pending key is kept", files.read(NativePgpVault.recName(account, NativePgpVault.Slot.PENDING)))
         assertFalse("no completed idempotency key is recorded", files.read(NativePgpVault.completedName(account)) != null)
-        assertEquals("nothing is reported as discarded", 0, m.counters.pendingDiscarded)
+        assertEquals("nothing is reported as discarded", 0, m.model.pendingDiscarded)
     }
 }

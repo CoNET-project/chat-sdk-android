@@ -39,7 +39,7 @@ class PgpDecisionOrderTest {
         }
     }
 
-    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles, generated: MutableList<String>) = PgpRestoreMachine(
+    private fun machine(chain: PgpRestoreChain, files: NativeTestFiles, generated: MutableList<String>) = PgpRestoreObservedMachine(
         chain = chain,
         wallet = object : PgpRestoreWallet {
             override fun ready(): Boolean = true
@@ -56,7 +56,7 @@ class PgpDecisionOrderTest {
     )
 
     /** A first identity offered and confirmed once (a pending key exists under idem-1). */
-    private fun confirmedOnce(chain: Chain, generated: MutableList<String>): PgpRestoreMachine {
+    private fun confirmedOnce(chain: Chain, generated: MutableList<String>): PgpRestoreObservedMachine {
         val m = machine(chain, NativeTestFiles(), generated)
         m.restore("A"); m.tapEntry("A")
         assertEquals("ok", m.keygen("A", "idem-1", nativeConfirmed = true).result)
@@ -222,7 +222,7 @@ class PgpDecisionOrderTest {
         chain.id = identityOf("P3") // the chain moved: the commit would discard this request's key
         val step = m.commit("A")
         assertEquals("retry_write", step.code)
-        assertEquals("nothing is reported as discarded", 0, m.counters.pendingDiscarded)
+        assertEquals("nothing is reported as discarded", 0, m.model.pendingDiscarded)
         assertTrue("the pending key is kept for a retry", m.devices.getValue("A").pending.state() is NativePgpVault.State.Ready)
     }
 

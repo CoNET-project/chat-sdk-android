@@ -168,7 +168,7 @@ class PgpRestoreChainTest {
         )
         val files = NativeTestFiles()
         val device = PgpRestoreDevice("A", account, NativeTestWrap(), files)
-        val machine = PgpRestoreMachine(
+        val machine = PgpRestoreObservedMachine(
             chain = chain,
             wallet = object : PgpRestoreWallet {
                 override fun ready(): Boolean = true
@@ -183,7 +183,7 @@ class PgpRestoreChainTest {
         assertEquals("ok", machine.restore("A").result)
         val active = device.active.identity()
         assertEquals(identityOf("P3").fingerprint.uppercase(), active!!.fingerprint.uppercase())
-        assertEquals(0, machine.counters.onchainWrites)
-        assertEquals(0, machine.counters.keygen)
+        assertEquals(0, machine.model.onchainWrites)
+        assertEquals(0, machine.model.keygen)
     }
 }

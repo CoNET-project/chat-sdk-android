@@ -94,7 +94,7 @@ class NativePgpAccountTest {
         assertEquals("ok", w.machine.tapEntry("A").result)
         assertEquals("ok", w.machine.keygen("A", "idem-1", true).result)
         assertEquals("ok", w.machine.commit("A").result)
-        assertEquals(1, w.machine.counters.keygen)
+        assertEquals(1, w.machine.model.keygen)
 
         val dev = w.devices.getValue("A")
         val st = dev.active.state()
