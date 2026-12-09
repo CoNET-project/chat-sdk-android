@@ -2357,7 +2357,7 @@ object BeamioConetChatModule {
                             kickPendingSession(ctxIn, eoa)
                         }
                         // The page learns the state through the event channel; success is silent, a retry state shows the existing retry notice.
-                        // The first-identity codes go to the QA state events only (FirstIdentityEvents), never to the page's retry notice.
+                        // The first-identity codes go to the production state events only (FirstIdentityEvents), never to the page's retry notice.
                         if (code != "keep_existing" && code != "upgraded_from_L" && !code.startsWith("first_identity_")) {
                             emitEvent(JSONObject().put("type", "pgpUpgradeState").put("code", code))
                         }
