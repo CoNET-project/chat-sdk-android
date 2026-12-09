@@ -110,16 +110,18 @@ internal class PgpRestoreObservedMachine(
         observed("registerDirect", null) { inner.registerDirect(identity, backupText, expectedVersion, nativeConfirmed) }
 
     /**
-     * A write by another client. It is not a step of a device: the machine writes the chain, and the observed chain does not count that write as
-     * the machine's; the model counts it as external once the machine has returned.
+     * A write by another client. It is not a step of a device: the write goes through the observed chain without being counted as the
+     * machine's, and the model counts it as external once it has landed. (Moved from the machine, D481 续 sdk4, S2c.)
      */
     fun externalWrite(identity: PgpIdentity, backupText: String): PgpRestoreMachine.Step {
         externalWriting = true
         try {
-            return inner.externalWrite(identity, backupText).also { model.onExternalWrite() }
+            observedChain.write(identity, backupText)
         } finally {
             externalWriting = false
         }
+        model.onExternalWrite()
+        return PgpRestoreMachine.Step("external")
     }
 
     fun resume(devId: String): PgpRestoreMachine.Step = observed("resume", devId) { inner.resume(devId) }

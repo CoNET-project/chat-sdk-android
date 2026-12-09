@@ -967,12 +967,6 @@ internal class PgpRestoreMachine(
         return Step("ok")
     }
 
-    /** A write by another device or another client. It is not a step of this device. */
-    fun externalWrite(identity: PgpIdentity, backupText: String): Step = synchronized(IN_FLIGHT) {
-        chain.write(identity, backupText)
-        return Step("external")
-    }
-
     /** Reconciles after a restart (§25.30.6). A pending key is kept only while the chain still matches; the device never generates here. */
     fun resume(devId: String): Step = synchronized(IN_FLIGHT) {
         val dev = devices.getValue(devId)
