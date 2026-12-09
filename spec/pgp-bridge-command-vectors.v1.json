@@ -576,10 +576,10 @@
           "reqId": "c3-c-02",
           "ok": true,
           "result": {
-            "state": "first_identity",
-            "code": null,
-            "offerEntry": true,
-            "uiKey": "chat.first_identity.body",
+            "state": "undetermined",
+            "code": "not_ready",
+            "offerEntry": false,
+            "uiKey": null,
             "legacy": "ABSENT",
             "chain": "unregistered"
           }

@@ -27,12 +27,10 @@ class PgpRestoreBridgeTest {
 
     companion object {
         /**
-         * 已知陈旧向量清单（J769 F1–F7，J751 裁定）。键为用例 id，值为原因。每条都是向量现钉值与目标形态不符（目标值见 J776、J769 Fx），
-         * 向量由 D284 统一重做并同钉后移出本清单。断言规则（bridge 向量 C-01..C-09）：本文件逐例比对后，失败集必须恰好等于本清单；清单外的失败即红，清单内意外通过也红。
+         * 已知陈旧向量清单。键为用例 id，值为原因。当前为空：C-02 已随共享向量同步移出（期望为 undetermined／not_ready／offerEntry=false／uiKey=null）。
+         * 断言规则（bridge 向量 C-01..C-09）：本文件逐例比对后，失败集必须恰好等于本清单；清单外的失败即红，清单内意外通过也红。
          */
-        val KNOWN_STALE: Map<String, String> = mapOf(
-            "C-02" to "first_identity 向量现钉值；目标形态 undetermined/not_ready/offerEntry=false/uiKey=null（J776、J769 F1，向量待 D284 重做）",
-        )
+        val KNOWN_STALE: Map<String, String> = emptyMap()
     }
 
     /** The fields of an expected vector object that the bridge answers, compared one by one; absent or null means no such key. */
