@@ -61,7 +61,7 @@ class PgpDecryptInboundTest {
         val sha = MessageDigest.getInstance("SHA-256")
             .digest(File(System.getenv("PGP_BRIDGE_VECTORS") ?: "../spec/pgp-bridge-command-vectors.v1.json").readBytes())
             .joinToString("") { "%02x".format(it) }
-        assertEquals("69fe4fa999176ee61e25bbe1ef382703732d51cfbaf40117c7abb8b8f8ffab0a", sha)
+        assertEquals("96029ad67936fd6202b12650c162f70b8c1e9a986871d1ce0c202ac09a65f477", sha)
     }
 
     @Test

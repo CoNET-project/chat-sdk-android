@@ -577,7 +577,6 @@
           "ok": true,
           "result": {
             "state": "first_identity",
-            "failureClass": null,
             "code": null,
             "offerEntry": true,
             "uiKey": "chat.first_identity.body",
@@ -616,7 +615,6 @@
           "ok": true,
           "result": {
             "state": "undetermined",
-            "failureClass": null,
             "code": "pgp_source_unavailable",
             "offerEntry": false,
             "uiKey": "chat.restore_retry.body",

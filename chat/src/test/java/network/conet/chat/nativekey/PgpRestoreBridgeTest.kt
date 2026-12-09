@@ -299,11 +299,14 @@ class PgpRestoreBridgeTest {
     @Test
     fun theVectorComparisonFailureSetIsExactlyTheKnownStaleList() {
         val failures = mutableMapOf<String, List<String>>()
-        val evalKeys = listOf("state", "failureClass", "code", "offerEntry", "uiKey")
+        val evalKeys = listOf("state", "code", "offerEntry", "uiKey")
         val restoreKeys = listOf("code", "state", "failureClass", "uiKey")
         for (id in listOf("C-01", "C-02", "C-03")) {
             val want = caseById(id).getJSONObject("expect").getJSONObject("ack").getJSONObject("result")
             val got = PgpRestoreBridge.evaluate(machineFor(chainFor(id), NativeTestFiles()))
+            // The evaluate key set carries no failureClass (J769 F4): pinned as absence on both the vector and the answer.
+            assertFalse("$id: the vector carries no failureClass", want.has("failureClass"))
+            assertFalse("$id: evaluate carries no failureClass (J769 F4)", got.has("failureClass"))
             mismatches(want, got, evalKeys).takeIf { it.isNotEmpty() }?.let { failures[id] = it }
         }
         for (id in listOf("C-06", "C-07", "C-08", "C-09")) {
