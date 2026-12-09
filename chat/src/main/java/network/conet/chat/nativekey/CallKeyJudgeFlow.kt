@@ -1,7 +1,6 @@
 package network.conet.chat.nativekey
 
 import android.content.Context
-import android.util.Log
 import network.conet.chat.VoiceV4CallStage
 import java.io.File
 import java.util.concurrent.Executors
@@ -45,7 +44,6 @@ internal class CallKeyJudgeFlow(
         const val RING_WINDOW_MS = 60_000L
 
         private const val MAX_SETTLED = 1000
-        private const val TAG = "BeamioConetChat"
         private const val MAX_HELD = 50
         private val EOA = Regex("^0x[0-9a-f]{40}$")
 
@@ -195,12 +193,11 @@ internal class CallKeyJudgeFlow(
             } catch (_: Exception) {
                 CallerKeyJudge.Verdict.UNCONFIRMED
             }
-            // The settle runs the observer, the first-verdict note and the waiters on this thread. A failure there is logged by its class name and
-            // the thread survives; the callbacks after the failing one in the same settle are not run.
+            // The settle guards each of its callbacks itself; this outer guard only keeps the thread alive for anything else that might fail.
             try {
                 settle(key, pending, verdict)
             } catch (e: Exception) {
-                Log.w(TAG, "judgement callback failed: ${e.javaClass.simpleName}")
+                GuardFailureLog.warn("judgement settle failed", e)
             }
         }
     }
@@ -224,12 +221,22 @@ internal class CallKeyJudgeFlow(
             }
             waiters = waiting.remove(key).orEmpty()
         }
+        // Each callback runs under its own guard: a failure in one does not stop the others, and the waiters still get the recorded verdict.
         if (first) {
-            if (!final.passed) VoiceV4CallStage.markEnded(pending.callId, pending.sessionId)
-            synchronized(lock) { deliverLocked(pending.eoa, pending.callId, pending.sessionId, pending.from, final.wire) }
-            pending.onFirst?.invoke(final)
+            if (!final.passed) guarded("markEnded") { VoiceV4CallStage.markEnded(pending.callId, pending.sessionId) }
+            guarded("observer") { synchronized(lock) { deliverLocked(pending.eoa, pending.callId, pending.sessionId, pending.from, final.wire) } }
+            guarded("onFirst") { pending.onFirst?.invoke(final) }
         }
-        waiters.forEach { it(final) }
+        for (waiter in waiters) guarded("waiter") { waiter(final) }
+    }
+
+    /** Runs one callback of a settle; a failure is logged by its class name and does not reach the caller. [Error]s are not caught. */
+    private inline fun guarded(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            GuardFailureLog.warn("judgement callback $what failed", e)
+        }
     }
 
     /** Runs [block] on the judge's single thread, after the judgements queued before it. Store read-modify-write goes through here. */

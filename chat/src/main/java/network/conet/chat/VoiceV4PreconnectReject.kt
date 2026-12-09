@@ -1,7 +1,6 @@
 package network.conet.chat
 
 import android.content.Context
-import android.util.Log
 import network.conet.chat.nativekey.AccountPointerEvents
 import network.conet.chat.nativekey.AddressPgpChain
 import network.conet.chat.nativekey.AddressPgpConfig
@@ -9,6 +8,7 @@ import network.conet.chat.nativekey.AddressPgpRead
 import network.conet.chat.nativekey.CallKeyJudgeFlow
 import network.conet.chat.nativekey.CallKeyStore
 import network.conet.chat.nativekey.CallerKeyJudge
+import network.conet.chat.nativekey.GuardFailureLog
 import network.conet.chat.nativekey.RegisteredKeyRead
 import network.conet.chat.nativekey.RegistryEndpoint
 import org.json.JSONObject
@@ -61,7 +61,6 @@ internal object VoiceV4PreconnectReject {
     private val EOA = Regex("^0x[0-9a-f]{40}$")
     /** The form of a primary fingerprint in a pin, as [CallerKeyJudge] writes it. */
     private const val PIN_SCHEME = "openpgp:"
-    private const val TAG = "BeamioConetChat"
 
     /**
      * The judging thread of the call-key flow. The reject judges its caller on the same single thread as the incoming judgements, so the
@@ -196,7 +195,7 @@ internal object VoiceV4PreconnectReject {
             try {
                 prepare(deps, localEoa, offer, reason, nowMs, answer)
             } catch (e: Exception) {
-                Log.w(TAG, "preconnect reject failed: ${e.javaClass.simpleName}")
+                GuardFailureLog.warn("preconnect reject failed", e)
                 answer(null)
             }
         }
