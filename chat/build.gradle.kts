@@ -104,7 +104,12 @@ afterEvaluate {
     publishing {
         publications {
             register<MavenPublication>("release") {
-                from(components["release"])
+                // The testFixtures variants are a test artifact and are not part of the release publication.
+                // Skipping them keeps the test-fixtures AAR and its capability out of the POM and the module file.
+                val releaseComponent = components["release"] as org.gradle.api.component.AdhocComponentWithVariants
+                releaseComponent.withVariantsFromConfiguration(configurations["releaseTestFixturesApiElements"]) { skip() }
+                releaseComponent.withVariantsFromConfiguration(configurations["releaseTestFixturesRuntimeElements"]) { skip() }
+                from(releaseComponent)
                 groupId = "network.conet"
                 artifactId = "chat"
                 version = project.version.toString()
