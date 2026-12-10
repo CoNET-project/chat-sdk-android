@@ -22,32 +22,32 @@ class VoiceEntryPoolTest {
     private fun ms(pairs: List<Pair<String, Double>>): Map<String, Double> = pairs.toMap()
     private fun n(pairs: List<Pair<String, Int>>): Map<String, Int> = pairs.toMap()
 
-    /** Public [VoiceEntryPool.recordFrame] success helper (basic types only). */
     private fun VoiceEntryPool<Node>.frameOk(
         domain: String,
         latencyMs: Double,
-        frameSeq: Long = 1L,
         otherSucceededInFrame: Boolean = false,
     ) {
-        recordFrame(
+        record(
             domain = domain,
-            latencyMs = latencyMs,
+            ms = latencyMs,
+            ok = true,
             httpStatus = 200,
             gotResponse = true,
-            businessErrorCode = null,
-            frameSeq = frameSeq,
-            otherSucceededInFrame = otherSucceededInFrame,
+            businessError = null,
+            frameHadOtherSuccess = otherSucceededInFrame,
+            nowMs = clock,
         )
     }
 
     private fun VoiceEntryPool<Node>.frameBusiness(domain: String, code: String = "pool_full") {
-        recordFrame(
+        record(
             domain = domain,
-            latencyMs = 0.0,
+            ms = 0.0,
+            ok = false,
             httpStatus = 200,
             gotResponse = true,
-            businessErrorCode = code,
-            frameSeq = 1L,
+            businessError = code,
+            nowMs = clock,
         )
     }
 
@@ -55,16 +55,25 @@ class VoiceEntryPoolTest {
         domain: String,
         otherSucceededInFrame: Boolean = false,
         httpStatus: Int? = null,
+        businessError: String? = null,
     ) {
-        recordFrame(
+        record(
             domain = domain,
-            latencyMs = 0.0,
+            ms = 0.0,
+            ok = false,
             httpStatus = httpStatus,
             gotResponse = httpStatus != null,
-            businessErrorCode = null,
-            frameSeq = 1L,
-            otherSucceededInFrame = otherSucceededInFrame,
+            businessError = businessError,
+            frameHadOtherSuccess = otherSucceededInFrame,
+            nowMs = clock,
         )
+    }
+
+    private fun VoiceEntryPool<Node>.nextC(exclude: Set<String> = emptySet()): Node? =
+        next(exclude, nowMs = clock)
+
+    private fun VoiceEntryPool<Node>.recordC(domain: String, ms: Double, ok: Boolean) {
+        record(domain, ms, ok, nowMs = clock)
     }
 
     @Test
@@ -199,7 +208,7 @@ class VoiceEntryPoolTest {
     }
 
     private fun poolWithClock(): VoiceEntryPool<Node> =
-        VoiceEntryPool(::picker, ::rand, nowMs = { clock })
+        VoiceEntryPool(::picker, ::rand)
 
     @Test
     fun classifyMapsRawHttpToKinds() {
@@ -222,22 +231,68 @@ class VoiceEntryPoolTest {
     }
 
     @Test
+    fun http200BlankBusinessErrorIsTransport() {
+        resetUniverse()
+        seed = 11
+        clock = 1_000_000L
+        val pool = poolWithClock()
+        val d = pool.nextC()!!.domain()
+        pool.recordC(d, 300.0, true)
+        val samplesBefore = pool.snapshot().single { it.domain == d }.samples
+        pool.frameTransport(d, httpStatus = 200, businessError = "   ")
+        assertTrue(pool.coolRemainingMs(d, clock) > 0L)
+        assertEquals(0, pool.transportFailCount(d))
+        assertEquals(samplesBefore, pool.snapshot().single { it.domain == d }.samples)
+    }
+
+    @Test
+    fun http4xxIsTransport() {
+        resetUniverse()
+        seed = 11
+        clock = 1_000_000L
+        val pool = poolWithClock()
+        val d = pool.nextC()!!.domain()
+        pool.recordC(d, 300.0, true)
+        pool.frameTransport(d, httpStatus = 404, businessError = "bad_request")
+        assertTrue(pool.coolRemainingMs(d, clock) > 0L)
+        assertEquals(0, pool.transportFailCount(d))
+        assertTrue(pool.snapshot().any { it.domain == d })
+    }
+
+    @Test
+    fun successClearsCooldownAndUpdatesEwma() {
+        resetUniverse()
+        seed = 11
+        clock = 1_000_000L
+        val pool = poolWithClock()
+        val d = pool.nextC()!!.domain()
+        pool.recordC(d, 400.0, true)
+        pool.frameTransport(d)
+        assertTrue(pool.coolRemainingMs(d, clock) > 0L)
+        pool.recordC(d, 280.0, true)
+        assertEquals(0L, pool.coolRemainingMs(d, clock))
+        val row = pool.snapshot().single { it.domain == d }
+        assertEquals(2, row.samples)
+        assertNotNull(row.ms)
+    }
+
+    @Test
     fun businessFailureDoesNotDropOrCool() {
         resetUniverse()
         seed = 11
         clock = 1_000_000L
         val pool = poolWithClock()
-        val node = pool.next(emptySet())!!
+        val node = pool.nextC()!!
         val d = node.domain()
-        pool.record(d, 300.0, true)
+        pool.recordC(d, 300.0, true)
         pool.frameBusiness(d)
         assertTrue(pool.snapshot().any { it.domain == d })
-        assertEquals(0L, pool.coolRemainingMs(d))
+        assertEquals(0L, pool.coolRemainingMs(d, clock))
         assertEquals(0, pool.transportFailCount(d))
         var saw = false
         repeat(40) {
-            val n = pool.next(emptySet())!!
-            pool.record(n.domain(), means[n.domain()] ?: 300.0, true)
+            val n = pool.nextC()!!
+            pool.recordC(n.domain(), means[n.domain()] ?: 300.0, true)
             if (n.domain() == d) saw = true
         }
         assertTrue(saw)
@@ -249,25 +304,25 @@ class VoiceEntryPoolTest {
         seed = 11
         clock = 1_000_000L
         val pool = poolWithClock()
-        val first = pool.next(emptySet())!!
+        val first = pool.nextC()!!
         val d = first.domain()
-        pool.record(d, 300.0, true)
+        pool.recordC(d, 300.0, true)
         // Lone transport failure: cool, do not count (no same-frame success).
         pool.frameTransport(d, otherSucceededInFrame = false)
         assertTrue(pool.snapshot().any { it.domain == d })
         assertEquals(0, pool.transportFailCount(d))
-        assertTrue(pool.coolRemainingMs(d) > 0L)
+        assertTrue(pool.coolRemainingMs(d, clock) > 0L)
         repeat(30) {
-            val n = pool.next(emptySet())
+            val n = pool.nextC()
             assertNotNull(n)
             assertNotEquals(d, n!!.domain())
-            pool.record(n.domain(), means[n.domain()]!!, true)
+            pool.recordC(n.domain(), means[n.domain()]!!, true)
         }
         advance(ENTRY_TRANSPORT_COOLDOWN_MS)
         var saw = false
         repeat(80) {
-            val n = pool.next(emptySet())!!
-            pool.record(n.domain(), means[n.domain()]!!, true)
+            val n = pool.nextC()!!
+            pool.recordC(n.domain(), means[n.domain()]!!, true)
             if (n.domain() == d) saw = true
         }
         assertTrue("cooled entry should become selectable again", saw)
@@ -279,10 +334,10 @@ class VoiceEntryPoolTest {
         seed = 11
         clock = 1_000_000L
         val pool = poolWithClock()
-        val a = pool.next(emptySet())!!
-        pool.record(a.domain(), 300.0, true)
-        val b = pool.next(setOf(a.domain()))!!
-        pool.record(b.domain(), 310.0, true)
+        val a = pool.nextC()!!
+        pool.recordC(a.domain(), 300.0, true)
+        val b = pool.nextC(setOf(a.domain()))!!
+        pool.recordC(b.domain(), 310.0, true)
         val failDomain = a.domain()
         val okDomain = b.domain()
         repeat(ENTRY_TRANSPORT_FAIL_LIMIT) { i ->
@@ -303,10 +358,10 @@ class VoiceEntryPoolTest {
         seed = 11
         clock = 1_000_000L
         val pool = poolWithClock()
-        val a = pool.next(emptySet())!!
-        pool.record(a.domain(), 300.0, true)
-        val b = pool.next(setOf(a.domain()))!!
-        pool.record(b.domain(), 310.0, true)
+        val a = pool.nextC()!!
+        pool.recordC(a.domain(), 300.0, true)
+        val b = pool.nextC(setOf(a.domain()))!!
+        pool.recordC(b.domain(), 310.0, true)
         pool.frameTransport(a.domain(), otherSucceededInFrame = false)
         pool.frameTransport(b.domain(), otherSucceededInFrame = false)
         assertEquals(0, pool.transportFailCount(a.domain()))
@@ -321,8 +376,8 @@ class VoiceEntryPoolTest {
         seed = 11
         clock = 1_000_000L
         val pool = poolWithClock()
-        val n = pool.next(emptySet())!!
-        pool.record(n.domain(), 300.0, true)
+        val n = pool.nextC()!!
+        pool.recordC(n.domain(), 300.0, true)
         pool.disqualify(n.domain())
         assertFalse(pool.snapshot().any { it.domain == n.domain() })
         assertEquals(0, pool.transportFailCount(n.domain()))
@@ -343,15 +398,15 @@ class VoiceEntryPoolTest {
         val pool = poolWithClock()
         val exclude = setOf("t0", "t1")
         repeat(ENTRY_POOL_MAX_TRIED + 5) {
-            val n = pool.next(exclude)
+            val n = pool.nextC(exclude)
             if (n != null) {
-                pool.record(n.domain(), means[n.domain()]!!, true)
+                pool.recordC(n.domain(), means[n.domain()]!!, true)
                 pool.disqualify(n.domain())
             }
         }
         assertTrue(pool.isFullTableFallback || pool.size < ENTRY_FALLBACK_MIN_AVAILABLE)
         repeat(20) {
-            val n = pool.next(exclude)
+            val n = pool.nextC(exclude)
             if (n != null) {
                 assertFalse(exclude.contains(n.domain()))
             }
@@ -366,8 +421,8 @@ class VoiceEntryPoolTest {
         val pool = poolWithClock()
         val seen = LinkedHashSet<String>()
         repeat(40) {
-            val n = pool.next(emptySet())!!
-            pool.record(n.domain(), means[n.domain()]!!, true)
+            val n = pool.nextC()!!
+            pool.recordC(n.domain(), means[n.domain()]!!, true)
             seen.add(n.domain())
             clock += 80L
         }
@@ -375,9 +430,9 @@ class VoiceEntryPoolTest {
         clock += 1000L
         val counts = HashMap<String, Int>()
         repeat(ENTRY_MAX_POSTS_PER_SEC + 5) {
-            val n = pool.next(emptySet())!!
+            val n = pool.nextC()!!
             counts[n.domain()] = (counts[n.domain()] ?: 0) + 1
-            pool.record(n.domain(), means[n.domain()]!!, true)
+            pool.recordC(n.domain(), means[n.domain()]!!, true)
         }
         assertTrue("expected multiple domains, got $counts", counts.size >= 2)
         assertTrue(
@@ -410,17 +465,17 @@ class VoiceEntryPoolTest {
         val pool = poolWithClock()
         // Warm a measured pool with close latencies so A-1 band is small.
         repeat(30) {
-            val n = pool.next(emptySet())!!
-            pool.record(n.domain(), 300.0 + (rand() * 20.0), true)
+            val n = pool.nextC()!!
+            pool.recordC(n.domain(), 300.0 + (rand() * 20.0), true)
             clock += 80L
         }
         clock += 1000L
         // Drive ~31 posts in one second (≈32 ms spacing).
         val highCounts = HashMap<String, Int>()
         repeat(31) {
-            val n = pool.next(emptySet())!!
+            val n = pool.nextC()!!
             highCounts[n.domain()] = (highCounts[n.domain()] ?: 0) + 1
-            pool.record(n.domain(), 300.0, true)
+            pool.recordC(n.domain(), 300.0, true)
             clock += 32L
         }
         assertTrue(
@@ -431,9 +486,9 @@ class VoiceEntryPoolTest {
         clock += 1200L
         val lowCounts = HashMap<String, Int>()
         repeat(10) {
-            val n = pool.next(emptySet())!!
+            val n = pool.nextC()!!
             lowCounts[n.domain()] = (lowCounts[n.domain()] ?: 0) + 1
-            pool.record(n.domain(), 300.0, true)
+            pool.recordC(n.domain(), 300.0, true)
             clock += 100L
         }
         assertTrue("low rate still works: $lowCounts", lowCounts.isNotEmpty())
@@ -453,18 +508,18 @@ class VoiceEntryPoolTest {
         seed = callSeed
         resetUniverse()
         clock = 1_000_000L
-        val pool = VoiceEntryPool(::picker, ::rand, nowMs = { clock })
+        val pool = VoiceEntryPool(::picker, ::rand)
         val arrivals = ArrayList<Pair<Double, Int>>()
         for (seq in 0 until 750) {
             val domain: String
             if (useBand) {
-                val node = pool.next(emptySet())!!
+                val node = pool.next(emptySet(), nowMs = clock)!!
                 domain = node.domain()
             } else {
                 domain = universe[(rand() * universe.size).toInt()].domain()
             }
             val post = means[domain]!! + (rand() * 40.0 - 20.0)
-            if (useBand) pool.record(domain, post, true)
+            if (useBand) pool.record(domain, post, true, nowMs = clock)
             arrivals.add((seq * 80.0 + post) to seq)
             clock += 80L
         }

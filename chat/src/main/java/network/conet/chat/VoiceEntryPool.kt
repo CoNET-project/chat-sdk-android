@@ -63,8 +63,7 @@ fun interface VoiceEntryNode {
 
 /**
  * How one media-frame attempt against an entry finished (B6 §4 C1a).
- * Internal only — hosts report raw HTTP / body fields via the public
- * [VoiceEntryPool.recordFrame] overload; the pool classifies failures itself.
+ * Internal only — hosts report raw HTTP / body fields via [VoiceEntryPool.record].
  */
 internal enum class VoiceEntryAttemptKind {
     /** HTTP 2xx with accepted body; latency updates EWMA. */
@@ -204,14 +203,12 @@ internal fun pickFromBand(
  * healthy-entry picker). Synchronous so JVM unit tests need no coroutines;
  * hosts may wrap a network picker on a background thread.
  *
- * Hosts should call [recordFrame] once per attempt with raw HTTP / body fields.
- * Prefer that over the single-shot [record] helper when applying C1a same-frame
- * counting ([otherSucceededInFrame]).
+ * Hosts call [record] once per attempt. Pass [VoiceEntryPool.record]'s
+ * `frameHadOtherSuccess` when another entry in the same frame already succeeded.
  */
 class VoiceEntryPool<N : VoiceEntryNode>(
     private val pickCandidates: (count: Int, exclude: Set<String>) -> List<N>,
     private val random: () -> Double = { Math.random() },
-    private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lock = Any()
     private val nodes = mutableListOf<N>()
@@ -232,15 +229,15 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     val size: Int get() = synchronized(lock) { nodes.size }
 
     /** True after C1 quota fallback engages for the rest of this call. */
-    val isFullTableFallback: Boolean get() = synchronized(lock) { fullTableFallback }
+    internal val isFullTableFallback: Boolean get() = synchronized(lock) { fullTableFallback }
 
     /** Entry for the next frame; never one in [exclude] (relay, mailboxes, already tried). */
-    fun next(exclude: Set<String>): N? = synchronized(lock) {
-        val now = nowMs()
+    fun next(exclude: Set<String>, nowMs: Long? = null): N? = synchronized(lock) {
+        val now = nowMs ?: System.currentTimeMillis()
         expireCooldowns(now)
-        maybeEnterFullTableFallback(exclude)
+        maybeEnterFullTableFallback(exclude, now)
         if (fullTableFallback) {
-            return nextFullTable(exclude)
+            return nextFullTable(exclude, now)
         }
         if (nodes.count { selectable(it.domain(), exclude, now) } < ENTRY_POOL_MIN) {
             refill(exclude, closer = false)
@@ -262,68 +259,38 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     }
 
     /**
-     * Report one entry attempt for a media frame using only basic types.
-     * Pending Peter approval — hosts may code against this surface; do not
-     * freeze or push until approved.
+     * Report one entry attempt. The 3-argument form `(domain, ms, ok)` stays
+     * valid: success updates EWMA and clears cooldown; `ok == false` cools
+     * without counting (no same-frame success).
      *
-     * Call once per attempt. Set [otherSucceededInFrame] when another entry in
-     * the same frame already succeeded (C1a counted transport failures).
-     * [frameSeq] is reserved for host correlation and is not stored by the pool.
-     * When [atMs] is null, the pool clock ([nowMs] constructor) is used for
-     * cooldown bookkeeping.
+     * Business (rotate only): `gotResponse` and HTTP 200 and a non-blank
+     * [businessError]. That wins even when [ok] is true, so a mis-reported
+     * success does not move EWMA.
+     * Success: not business and [ok] is true. Clears this domain's cooldown,
+     * then updates EWMA when [ms] is finite and non-negative and the domain
+     * is still in the pool.
+     * Transport: every other `ok == false` (disconnect, empty body, 4xx, 5xx,
+     * HTTP 200 with a blank business error). Cools [ENTRY_TRANSPORT_COOLDOWN_MS].
+     * Counts a failure only when [frameHadOtherSuccess] is true.
      */
-    fun recordFrame(
+    fun record(
         domain: String,
-        latencyMs: Double,
-        httpStatus: Int?,
-        gotResponse: Boolean,
-        businessErrorCode: String?,
-        frameSeq: Long,
-        otherSucceededInFrame: Boolean = false,
-        atMs: Long? = null,
+        ms: Double,
+        ok: Boolean,
+        httpStatus: Int? = null,
+        gotResponse: Boolean = false,
+        businessError: String? = null,
+        frameHadOtherSuccess: Boolean = false,
+        nowMs: Long? = null,
     ) = synchronized(lock) {
-        @Suppress("UNUSED_VARIABLE")
-        val ignoredFrameSeq = frameSeq
-        val kind = classifyVoiceEntryAttempt(httpStatus, gotResponse, businessErrorCode)
-        val clock = atMs ?: nowMs()
-        when (kind) {
-            VoiceEntryAttemptKind.Success -> applySuccess(domain, latencyMs)
-            VoiceEntryAttemptKind.Business -> { /* rotate only */ }
-            VoiceEntryAttemptKind.Transport ->
-                applyTransport(domain, countFailure = otherSucceededInFrame, atMs = clock)
-            VoiceEntryAttemptKind.Disqualified -> removeEntry(domain, countAsDrop = true)
-        }
-    }
-
-    /**
-     * Classified multi-attempt helper (internal). Prefer the public basic-type
-     * [recordFrame] overload from hosts.
-     */
-    internal fun recordFrame(attempts: List<VoiceEntryAttempt>) = synchronized(lock) {
-        if (attempts.isEmpty()) return
-        val hadSuccess = attempts.any { it.kind == VoiceEntryAttemptKind.Success }
-        for (a in attempts) {
-            when (a.kind) {
-                VoiceEntryAttemptKind.Success -> applySuccess(a.domain, a.ms)
-                VoiceEntryAttemptKind.Business -> { /* rotate only */ }
-                VoiceEntryAttemptKind.Transport ->
-                    applyTransport(a.domain, countFailure = hadSuccess)
-                VoiceEntryAttemptKind.Disqualified -> removeEntry(a.domain, countAsDrop = true)
-            }
-        }
-    }
-
-    /**
-     * Single-shot helper. Success updates EWMA; `ok == false` is treated as a
-     * lone transport failure (no same-frame success → cool, do not count).
-     * Prefer [recordFrame] when the host knows the whole frame.
-     */
-    fun record(domain: String, ms: Double, ok: Boolean) = synchronized(lock) {
+        val code = businessError?.trim().orEmpty()
+        if (gotResponse && httpStatus == 200 && code.isNotEmpty()) return
         if (ok) {
             applySuccess(domain, ms)
-        } else {
-            applyTransport(domain, countFailure = false)
+            return
         }
+        val clock = nowMs ?: System.currentTimeMillis()
+        applyTransport(domain, countFailure = frameHadOtherSuccess, atMs = clock)
     }
 
     /** Remove [domain] immediately (C1 “no longer eligible”); no failure count. */
@@ -348,7 +315,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         transportFailCounts[domain] ?: 0
     }
 
-    internal fun coolRemainingMs(domain: String, atMs: Long = nowMs()): Long = synchronized(lock) {
+    internal fun coolRemainingMs(domain: String, atMs: Long = System.currentTimeMillis()): Long = synchronized(lock) {
         val until = coolUntilMs[domain] ?: return 0L
         return (until - atMs).coerceAtLeast(0L)
     }
@@ -365,15 +332,15 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         for (d in done) coolUntilMs.remove(d)
     }
 
-    private fun maybeEnterFullTableFallback(exclude: Set<String>) {
+    private fun maybeEnterFullTableFallback(exclude: Set<String>, now: Long) {
         if (fullTableFallback) return
-        val avail = nodes.count { it.domain() !in exclude && (coolUntilMs[it.domain()] ?: 0L) <= nowMs() }
+        val avail = nodes.count { it.domain() !in exclude && (coolUntilMs[it.domain()] ?: 0L) <= now }
         if (tried >= ENTRY_POOL_MAX_TRIED && avail < ENTRY_FALLBACK_MIN_AVAILABLE) {
             fullTableFallback = true
         }
     }
 
-    private fun nextFullTable(exclude: Set<String>): N? {
+    private fun nextFullTable(exclude: Set<String>, now: Long): N? {
         val known = HashSet<String>().apply {
             addAll(exclude)
             addAll(dropped)
@@ -382,7 +349,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
             val fresh = pickCandidates(1, known)
             val n = fresh.firstOrNull() ?: return null
             last = n.domain()
-            notePost(n.domain(), nowMs())
+            notePost(n.domain(), now)
             n
         } catch (_: Exception) {
             null
@@ -390,6 +357,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     }
 
     private fun applySuccess(domain: String, ms: Double) {
+        coolUntilMs.remove(domain)
         if (!ms.isFinite() || ms < 0.0) return
         if (nodes.none { it.domain() == domain }) return
         val prev = ewma[domain]
@@ -397,7 +365,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         samples[domain] = (samples[domain] ?: 0) + 1
     }
 
-    private fun applyTransport(domain: String, countFailure: Boolean, atMs: Long = nowMs()) {
+    private fun applyTransport(domain: String, countFailure: Boolean, atMs: Long) {
         coolUntilMs[domain] = atMs + ENTRY_TRANSPORT_COOLDOWN_MS
         if (!countFailure) return
         if (nodes.none { it.domain() == domain }) return

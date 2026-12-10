@@ -255,7 +255,7 @@ object VoiceV4Wire {
      * Shape + signature only (no infrastructure-node relay check). Used by inbound admission so a
      * relay miss can still retain the offer, run busy/key, then seal declined on the host path.
      */
-    fun verifyOfferWireFailureCode(offer: JSONObject, localEoa: String, nowMs: Long): String? {
+    internal fun verifyOfferWireFailureCode(offer: JSONObject, localEoa: String, nowMs: Long): String? {
         return try {
             if (offer.toString().toByteArray(Charsets.UTF_8).size > MAX_SIGNAL_BYTES) return "too_large"
             if (keys(offer) != offerKeys || number(offer, "proto") != 4L || string(offer, "type") != "voice_call_offer_v1") return "shape"
@@ -286,7 +286,7 @@ object VoiceV4Wire {
     }
 
     /** True when both offer channel `relayArmor` values are listed CoNET infrastructure nodes. */
-    fun offerRelayKeyCheckPasses(offer: JSONObject, localEoa: String): Boolean {
+    internal fun offerRelayKeyCheckPasses(offer: JSONObject, localEoa: String): Boolean {
         return try {
             val from = string(offer, "from") ?: return false
             val cv = offer.optJSONObject("cv") ?: return false
