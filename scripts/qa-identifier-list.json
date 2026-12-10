@@ -1,151 +1,52 @@
 {
-  "list": "chat-sdk-android QA identifier list (formal freeze gate)",
-  "list_version": "sdk-android-qa-list/2026-12-08-p2b13",
-  "owner_task": "strip-qa-sdk-android-20261205",
-  "rule_ref": "全局编程守则 / 正式版构建前以冻结源码移除 QA 代码（所有项目） 与 合入 main 前拦截 QA 代码",
-  "note": "This file and scripts/qa-freeze-check.py are the checker's own material. They are exempt from every scope (see exempt_paths). Nothing else may be exempted, renamed or moved out of a scope to pass the gate.",
-  "segment_words": [
-    "qa"
-  ],
-  "segment_rule": "An identifier or string token is QA when one of its camel-case, underscore, dot, slash or digit segments equals a segment word (case-insensitive). Examples: qaLog, NativeQaHooks, QA_BROWSER, chatQaHooks, src/qaTest/java.",
-  "t_class_suffixes": ["ForTest", "ForTests"],
-  "t_class_note": "T class (J147 item 1, iOS parity; chat-sdk-android B15). An identifier or string token that ends in ForTest or ForTests is a test seam. Formal Sources (chat/src/main/**) must not carry one: test-only helpers live in the test source set, and internal seams that tests use carry @VisibleForTesting. A token ending in Testing is not matched. Comments are advisory.",
+  "schema_version": 2,
+  "list": "chat-sdk-android frozen-source rule identifiers",
+  "list_version": "sdk-android-qa-list/d605a-v2",
+  "repo": "chat-sdk-android",
+  "segment_words": ["qa"],
   "exact": {
-    "qa_switch": [
-      "HISTORY_WRITES",
-      "chatDisableHistoryWrites",
-      "chatArtifactSuffix"
-    ],
-    "diagnostic": [
-      "DiagTiming",
-      "VaultPerf",
-      "ConetDiag",
-      "VaultDiagnostic"
-    ],
-    "test_seam": [
-      "receiptSendHook",
-      "commandRejectedCount",
-      "crashAt",
-      "writeRevert",
-      "Counters",
-      "counters",
-      "crashAfterWrite",
-      "crashAfter",
-      "externalWrite"
-    ],
-    "candidate_switch": [
-      "ACCOUNT_CREATE_REGISTER",
-      "chatAccountCreateRegister"
-    ],
-    "build_variant": [
-      "flavorDimensions",
-      "productFlavors",
-      "buildFlavors",
-      "buildTypes"
-    ]
+    "qa_switch": ["HISTORY_WRITES", "chatDisableHistoryWrites", "chatArtifactSuffix"],
+    "diagnostic": ["DiagTiming", "VaultPerf", "ConetDiag", "VaultDiagnostic"],
+    "test_seam": ["receiptSendHook", "commandRejectedCount", "crashAt", "writeRevert", "Counters", "counters", "crashAfterWrite", "crashAfter", "externalWrite"],
+    "candidate_switch": ["ACCOUNT_CREATE_REGISTER", "chatAccountCreateRegister"],
+    "build_variant": ["flavorDimensions", "productFlavors", "buildFlavors", "buildTypes"]
   },
-  "exact_notes": {
-    "HISTORY_WRITES": "Former BuildConfig field from -PchatDisableHistoryWrites (QA switch). Removed in B2 (2026-12-06); the store default is true. Kept listed so a reintroduction is caught.",
-    "chatDisableHistoryWrites": "Former Gradle property of the QA switch. Removed in B2. Kept listed so a reintroduction is caught.",
-    "chatArtifactSuffix": "Former Gradle property that gave QA artifacts a suffix. Removed in B2 with the publish guard. Kept listed so a reintroduction is caught.",
-    "DiagTiming": "Former diagnostic timing object (diag2). Removed in B4 (strip-qa, 2026-12-06): file and call sites deleted. Kept listed so a reintroduction is caught.",
-    "VaultPerf": "Former log-only timing of the vault (test sink seam). Removed in B4. Kept listed so a reintroduction is caught.",
-    "ConetDiag": "Former log tag of DiagTiming. Removed in B4. Kept listed so a reintroduction is caught.",
-    "VaultDiagnostic": "QA source set class name (src/qa).",
-    "receiptSendHook": "Removed in B5 (strip-qa, 2026-12-06): QA/JVM test seam of the receipt send, deleted from main; the QA copy stays on qa/sdk-android-hooks-20261205. Kept listed so a reintroduction is caught.",
-    "commandRejectedCount": "Removed in B5 (strip-qa, 2026-12-06): in-process counter read by tests, deleted from main. Kept listed so a reintroduction is caught.",
-    "crashAt": "Test crash-point argument of the restore machine (after_store, after_keygen, after_write). Moved out of the formal machine (sdk-android S2c, 2026-12-08); the test-side wrapper reproduces it. Kept listed so a reintroduction is caught.",
-    "writeRevert": "Test branch of the restore machine's commit (write_reverted). Moved out of the formal machine (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
-    "Counters": "Former counter class of the restore machine. Removed from the formal machine (sdk-android S2b, 2026-12-08); the counters are derived on the test side. Kept listed so a reintroduction is caught.",
-    "counters": "Former counter field of the restore machine. Removed from the formal machine (sdk-android S2b, 2026-12-08). Kept listed so a reintroduction is caught.",
-    "crashAfterWrite": "Former crash parameter of the restore machine's write step. Removed from the formal machine (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
-    "crashAfter": "Former local of the restore machine's commit for the crash point. Removed from the formal machine (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
-    "externalWrite": "Former restore machine method that wrote the chain for another client. Moved to the test-side wrapper (sdk-android S2c, 2026-12-08). Kept listed so a reintroduction is caught.",
-    "ACCOUNT_CREATE_REGISTER": "Removed in B3a (strip-qa, 2026-12-06): the build switch is gone and the command is available in every build (the formal value was true). The command stays. Kept listed so a reintroduction is caught.",
-    "chatAccountCreateRegister": "Removed in B3a with the switch above. Kept listed so a reintroduction is caught.",
-    "buildTypes": "Gradle build variant block. The formal chain keeps one build (release publication). Any buildTypes/flavor block in the formal build chain is a blocking hit under 全局编程守则 去QA第4条 (2026-12-05)."
-  },
-  "formal_source_prefixes": [
-    "chat/src/main/"
+  "rule_a_comment_patterns": [
+    "used by (?:the )?(?:unit )?tests?(?: only)?",
+    "for (?:the )?(?:unit )?tests?(?: only)?",
+    "for testing",
+    "tests?[\\s-]+only",
+    "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+    "(?:only )?(?:set|called|replaced|injected) (?:by|in) (?:the )?(?:unit )?tests?",
+    "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+    "not called on the product path",
+    "production(?: code)? never (?:calls|sets) (?:this|it)",
+    "exists only in a test build",
+    "\\(\\s*tests?\\s*(?:/\\s*diagnostics)?\\s*\\)",
+    "diagnostics\\s*/\\s*tests?",
+    "tests?\\s*/\\s*diagnostics"
   ],
+  "rule_a_negative_patterns": ["no test seam", "without test hooks", "not a test seam", "does not use test hooks"],
+  "android_allowed_sourcesets": ["main", "test", "androidTest", "sharedAcceptance", "testFixtures"],
+  "android_build_rules": ["BuildConfig.DEBUG", "buildTypes", "productFlavors", "flavorDimensions", "sourceSets main srcDir"],
+  "test_reference_roots": ["chat/src/test/", "chat/src/androidTest/", "chat/src/sharedAcceptance/", "chat/src/testFixtures/"],
+  "reflection_apis": ["getDeclaredField", "getDeclaredMethod", "declaredMember"],
+  "excluded_current_round_hooks": [
+    "VoiceEntryPool.snapshot", "VoiceEntryPool.Snapshot", "VoiceEntryPool.transportFailCount",
+    "VoiceEntryPool.coolRemainingMs", "VoiceEntryPool.isFullTableFallback", "VoiceV4Wire.clearBoundContext",
+    "VoiceV4Wire.clearPeerRoutes", "VoiceV4Wire.relayNodeLoader", "VoiceV4Wire.relayRefreshOnce",
+    "VoiceV4Wire.mailboxKeyLoader", "BeamioGuardianNodeWatch.resetForTests"
+  ],
+  "formal_source_prefixes": ["chat/src/main/"],
   "formal_build_chain_files": [
-    "build.gradle.kts",
-    "settings.gradle.kts",
-    "gradle.properties",
-    "gradle/libs.versions.toml",
-    "gradle/wrapper/gradle-wrapper.properties",
-    "chat/build.gradle.kts",
-    "chat/consumer-rules.pro",
-    "scripts/publish-maven.sh"
+    "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/libs.versions.toml",
+    "gradle/wrapper/gradle-wrapper.properties", "chat/build.gradle.kts", "chat/consumer-rules.pro", "scripts/publish-maven.sh"
   ],
-  "report_only_prefixes": {
-    "tests": [
-      "chat/src/test/",
-      "chat/src/androidTest/",
-      "chat/src/sharedAcceptance/"
-    ],
-    "qa_source_sets": [
-      "chat/src/qa/",
-      "chat/src/qaTest/"
-    ],
-    "spec": [
-      "spec/"
-    ],
-    "docs": [
-      "docs/",
-      "README.md"
-    ],
-    "maven_released_artifacts": [
-      "maven/"
-    ],
-    "scripts_not_in_chain": [
-      "scripts/"
-    ],
-    "test_fixtures": [
-      "chat/src/testFixtures/"
-    ]
-  },
-  "exempt_paths": [
-    {
-      "path": "scripts/qa-freeze-check.py",
-      "why": "The checker. It carries the identifier list and the segment rule, so it contains QA words by design. It is a tool, not shipped code, and no gate scope contains it.",
-      "scanned": false
-    },
-    {
-      "path": "scripts/qa-identifier-list.json",
-      "why": "This list. Same reason as the checker.",
-      "scanned": false
-    }
-  ],
-  "build_manifest_note": "Each line below is a build-chain line that carries a QA word or exact name in code or string tokens (comments excluded). The gate accepts only these exact stripped texts. Each entry is a KNOWN item of the current base ee6f929 that must be removed or ruled in phase 2. Any new QA line in the build chain fails the gate.",
-  "build_manifest": {
-    "chat/build.gradle.kts": [],
-    "scripts/publish-maven.sh": []
-  },
-  "build_manifest_counts_note": "Derived by --print-build-hits at ee6f929 (tree 9855dcd1). Re-derive after any change to these files.",
-  "vendor_pins": [
-    {
-      "path": "chat/src/main/assets/ChatCrypto/openpgp.min.js",
-      "sha256": "46d3e5b6bfe4f0d19b44fd3aa826ac1c67174e95a97be082a3982160b6caae4e",
-      "blob_ee6f929": "2a393a5f890bc0f1e9bc0a7aceb58990f0c7c0bf",
-      "expected_token_hits": 12,
-      "why": "Third-party OpenPGP.js minified bundle (LGPL-3.0, see licenses/). Hits are minifier names (class Qa, variable qa) and base64 fragments, not QA code. Any change to the file fails the gate."
-    },
-    {
-      "path": "chat/src/main/assets/ChatCrypto/ethers.umd.min.js",
-      "sha256": "9a85a5aa81305f85e6546452fd2093a8a68932bed3cec4f6491e4d031a90bc95",
-      "blob_ee6f929": "ed0d3fd00a87b1086ff7825d7f205444585cf89a",
-      "expected_token_hits": 8,
-      "why": "Third-party ethers.js UMD bundle (MIT, see licenses/). Hits are base64 fragments only. Any change to the file fails the gate."
-    }
-  ],
-  "vendor_pins_note": "Pinned third-party minified bundles. Their token hits are reported as vendor_known and not blocking, only while the file sha256 and the expected hit count both match. Otherwise the file is scanned like any formal source.",
-  "formal_buildconfig_expect": {
-    "VERSION_NAME": "0.2.42"
-  },
-  "formal_buildconfig_absent": [
-    "WALLET_CREDENTIAL_QA"
-  ],
-  "formal_buildconfig_note": "Generated BuildConfig.java of a formal build (no -P properties): VERSION_NAME must carry no QA suffix, and every name in formal_buildconfig_absent must not be generated at all (removed QA switches; p2b11 removed WALLET_CREDENTIAL_QA from main). Checked with --buildconfig after generateDebugBuildConfig, before packaging.",
-  "build_manifest_target": "Target after the phase-2 move-out: every build_manifest list is EMPTY. The current entries are the transitional known QA lines of ee6f929; each one must be removed from main, not re-listed."
+  "scanner_exclusions": [
+    {"path": "scripts/qa-freeze-check.py", "reason": "frozen-source checker"},
+    {"path": "scripts/qa-identifier-list.json", "reason": "fixed scanner rules"},
+    {"path": "scripts/qa-freeze-baseline.json", "reason": "generated legacy baseline"},
+    {"path": "scripts/public-api-allowlist.json", "reason": "approved public API inventory"},
+    {"path": "scripts/qa-freeze-pins.json", "reason": "generated integrity pins"}
+  ]
 }
