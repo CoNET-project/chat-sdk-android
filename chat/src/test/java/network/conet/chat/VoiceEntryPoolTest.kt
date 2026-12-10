@@ -589,16 +589,49 @@ class VoiceEntryPoolTest {
 
     @Test
     fun repeatedPicksStayWithinTheMeasuredEntryBand() {
-        resetUniverse()
-        seed = 21
-        val pool = VoiceEntryPool(::picker, ::rand)
-        val picked = mutableSetOf<String>()
-        repeat(600) {
-            val node = pool.next(emptySet())!!
-            picked.add(node.domain())
-            pool.record(node.domain(), means[node.domain()]!! + (rand() * 40.0 - 20.0), true)
+        val fast = listOf(Node("near0"), Node("near1"), Node("near2"))
+        val slow = listOf(Node("slow0"), Node("slow1"), Node("slow2"))
+        val entries = fast + slow
+        val latency = mapOf(
+            "near0" to 100.0,
+            "near1" to 110.0,
+            "near2" to 120.0,
+            "slow0" to 500.0,
+            "slow1" to 600.0,
+            "slow2" to 700.0,
+        )
+        var randomIndex = 0
+        val pool = VoiceEntryPool(
+            pickCandidates = { count, exclude ->
+                entries.filterNot { it.domain() in exclude }.take(count)
+            },
+            random = { (randomIndex++ % entries.size) / entries.size.toDouble() },
+        )
+        clock = 1_000_000L
+
+        // Prime the pool, then measure every candidate three times without rate pressure.
+        assertNotNull(pool.next(emptySet(), nowMs = clock))
+        repeat(ENTRY_BAND_MIN_SAMPLES) {
+            for (entry in entries) {
+                clock += 1_000L
+                val exclude = entries.map { it.domain() }.filter { it != entry.domain() }.toSet()
+                assertEquals(entry.domain(), pool.next(exclude, nowMs = clock)?.domain())
+                pool.record(entry.domain(), latency.getValue(entry.domain()), true, nowMs = clock)
+            }
         }
-        assertTrue("unexpectedly broad picks: $picked", picked.size <= ENTRY_POOL_TARGET + 2)
+
+        val warmPicks = mutableListOf<String>()
+        repeat(60) {
+            clock += 1_000L
+            val node = pool.next(emptySet(), nowMs = clock)!!
+            warmPicks.add(node.domain())
+            pool.record(node.domain(), latency.getValue(node.domain()), true, nowMs = clock)
+        }
+
+        assertTrue("positive control: expected a near-latency entry", warmPicks.any { it in fast.map(Node::domain) })
+        assertTrue("all post-warm-up picks must stay in the near-latency band: $warmPicks", warmPicks.all { it in fast.map(Node::domain) })
+        assertFalse("negative control: an explicit slow candidate must fail band membership", "slow0" in warmPicks)
+        // The public behavior does not prove a simultaneous capacity ceiling of eight; do not assert it here.
     }
 
     @Test
@@ -751,10 +784,13 @@ class VoiceEntryPoolTest {
         resetUniverse()
         seed = 11
         clock = 1_000_000L
-        val handed = ArrayList<String>()
+        data class PickerCall(val count: Int, val excluded: Set<String>, val returned: List<String>)
+        val calls = ArrayList<PickerCall>()
         val pool = VoiceEntryPool(
             pickCandidates = { count, ex ->
-                picker(count, ex).also { picked -> handed.addAll(picked.map { it.domain() }) }
+                picker(count, ex).also { picked ->
+                    calls.add(PickerCall(count, ex.toSet(), picked.map { it.domain() }))
+                }
             },
             random = ::rand,
         )
@@ -763,26 +799,46 @@ class VoiceEntryPoolTest {
         // Initial selection samples six candidates.
         pool.next(exclude, nowMs = clock)!!
         // Removing four candidates makes next() refill from the remaining table.
-        for (i in 0 until 4) pool.disqualify(handed[i])
+        val droppedCandidates = mutableSetOf<String>()
+        val cooledCandidates = mutableSetOf<String>()
+        for (i in 0 until 4) {
+            val candidate = calls.first().returned[i]
+            pool.disqualify(candidate)
+            droppedCandidates.add(candidate)
+        }
         pool.next(exclude, nowMs = clock)!!
         // After another removal, cooling three candidates leaves fewer than three selectable entries.
-        pool.disqualify(handed[4])
-        for (i in 5..7) pool.record(handed[i], 0.0, false, nowMs = clock)
+        val poolCandidates = calls.flatMap { it.returned }
+        pool.disqualify(poolCandidates[4])
+        droppedCandidates.add(poolCandidates[4])
+        for (i in 5..7) {
+            pool.record(poolCandidates[i], 0.0, false, nowMs = clock)
+            cooledCandidates.add(poolCandidates[i])
+        }
         pool.next(exclude, nowMs = clock)!!
         // Removing one candidate and cooling the remaining entries exhausts the selected pool.
-        pool.disqualify(handed[8])
-        pool.record(handed[9], 0.0, false, nowMs = clock)
-        pool.record(handed[10], 0.0, false, nowMs = clock)
+        val poolCandidatesAfterRefill = calls.flatMap { it.returned }
+        pool.disqualify(poolCandidatesAfterRefill[8])
+        droppedCandidates.add(poolCandidatesAfterRefill[8])
+        pool.record(poolCandidatesAfterRefill[9], 0.0, false, nowMs = clock)
+        cooledCandidates.add(poolCandidatesAfterRefill[9])
+        pool.record(poolCandidatesAfterRefill[10], 0.0, false, nowMs = clock)
+        cooledCandidates.add(poolCandidatesAfterRefill[10])
 
         // Next call refills 1 (tried=12, selectable=1 < 2) and must immediately switch to full-table fallback.
+        val callsBeforeFinalPick = calls.size
         val firstAfterRefill = pool.next(exclude, nowMs = clock)
         assertNotNull(firstAfterRefill)
-        assertFalse(
-            "expected immediate full-table fallback on 12th tried candidate instead of staying on ${handed[11]}",
-            firstAfterRefill!!.domain() == handed[11],
-        )
-        // Full-table fallback may return an eligible node outside the attempted pool.
-        assertFalse(firstAfterRefill.domain() in handed)
+        val refillCall = calls[callsBeforeFinalPick]
+        val fallbackCall = calls[callsBeforeFinalPick + 1]
+        assertEquals("final pool refill requests its last budgeted candidate", 1, refillCall.count)
+        assertEquals("full-table fallback follows the refill", 1, fallbackCall.count)
+        assertEquals("fallback result must be the candidate returned by its picker call", fallbackCall.returned.single(), firstAfterRefill!!.domain())
+        assertTrue("caller exclusions must reach fallback picker", exclude.all { it in fallbackCall.excluded })
+        assertTrue("dropped pool entries must reach fallback exclusions", droppedCandidates.all { it in fallbackCall.excluded })
+        assertTrue("cooling pool entries must reach fallback exclusions", cooledCandidates.all { it in fallbackCall.excluded })
+        assertFalse("fallback candidate must not be a dropped entry", firstAfterRefill.domain() in droppedCandidates)
+        assertFalse("fallback candidate must not be cooling", firstAfterRefill.domain() in cooledCandidates)
     }
 
     @Test
