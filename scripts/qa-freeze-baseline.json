@@ -1,0 +1,1014 @@
+{
+  "generated_by": "scripts/gen-freeze-pins.py",
+  "generated_from_commit": "d1e44da12bf05ed26d27472cd5f169cac77b9b3e",
+  "policy": "monotonic_non_increasing",
+  "repo": "chat-sdk-android",
+  "rule_a_comments": [
+    {
+      "id": "a:3c4fa60686efe415",
+      "line": 284,
+      "matched_phrase": "(?:only )?(?:set|called|replaced|injected) (?:by|in) (?:the )?(?:unit )?tests?",
+      "norm_excerpt": "network side of the history store (rpc, ipfs, relay, signer). replaced in tests.",
+      "norm_text_sha256": "734904a2e76bf4c3b037cb2a1f25f842b2ab2a8fc72a374a80f2d40733e02665",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryBatch.kt"
+    },
+    {
+      "id": "a:c2e0ead4bc076baf",
+      "line": 294,
+      "matched_phrase": "(?:only )?(?:set|called|replaced|injected) (?:by|in) (?:the )?(?:unit )?tests?",
+      "norm_excerpt": "clock and randomness. replaced in tests.",
+      "norm_text_sha256": "9171d33fedab48b6602ab73a4a263fa5430ceec884796286d8c213f704656de7",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryBatch.kt"
+    },
+    {
+      "id": "a:7a876921626e2e21",
+      "line": 100,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "opens the local sqlite handle (null file = in-memory). android by default; tests inject jdbc.",
+      "norm_text_sha256": "59ab7a362cbf652331e3eaf44b72d92a1a01e2d1098123adc01b7950ecd181c1",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt"
+    },
+    {
+      "id": "a:4a6942b5af9d065e",
+      "line": 107,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "replaces the queue file with its temporary copy. tests inject a failing replace; production keeps rename.",
+      "norm_text_sha256": "4219c06ff8f3e5f1c5803caa71467d375ff8c4e8c56f89f150e10a6a3e6e801a",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt"
+    },
+    {
+      "id": "a:c55ee56e4b764692",
+      "line": 497,
+      "matched_phrase": "\\(\\s*tests?\\s*(?:/\\s*diagnostics)?\\s*\\)",
+      "norm_excerpt": "pull the head now (tests). blocks the caller.",
+      "norm_text_sha256": "1bf728e09583a4eb2f2031da2bd976f688d0ffaee1cead08e9f1303b3e46277f",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt"
+    },
+    {
+      "id": "a:9abda18105b57453",
+      "line": 512,
+      "matched_phrase": "diagnostics\\s*/\\s*tests?",
+      "norm_excerpt": "entries waiting for the next batch write (diagnostics / tests).",
+      "norm_text_sha256": "23e3a51111f77755493485c80002755129cef10e8a3782d44c3174afe9281dee",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt"
+    },
+    {
+      "id": "a:1ec87faffb7e5c19",
+      "line": 515,
+      "matched_phrase": "diagnostics\\s*/\\s*tests?",
+      "norm_excerpt": "planned write time (diagnostics / tests), read on the queue thread.",
+      "norm_text_sha256": "9ae9257905c28f52b2bd769282064592020b1d79cb2138db2bef3d7e36a0c6eb",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt"
+    },
+    {
+      "id": "a:3402f6a1656a09c0",
+      "line": 83,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test hook (⑬): how many owners are kept as failed. read-only; no behaviour depends on it.",
+      "norm_text_sha256": "6ae21d68ab65010db17626d0970df2463f46fe7b86ffc2a915825eff4ef22ccb",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/HistoryWait.kt"
+    },
+    {
+      "id": "a:2625ea415e0b7ef9",
+      "line": 328,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "the gate verdict of one history request (n2, n3). pure: the jvm tests drive every row.",
+      "norm_text_sha256": "9154634a698e08729ad8b928010cb562f84a5d9e20b9ffb9efb4a95ca654254a",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/HistoryWait.kt"
+    },
+    {
+      "id": "a:b0ca8a51381b3567",
+      "line": 341,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "f parity: the facts a history request reads, built from the values the module reads (the vault snapshot, the store and the adoption state). pure: the jvm tests drive it with [nativ",
+      "norm_text_sha256": "ff3e980e130d4e88cb1d78d8ceeff64bab62c9e8c04544f4f142a6791caa779d",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/HistoryWait.kt"
+    },
+    {
+      "id": "a:879a9a0f239d115a",
+      "line": 133,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "j71 and j72: the requests that wait for their end condition. pure: no android types, so the jvm tests drive every end event. nothing here sets a time limit. each request is answere",
+      "norm_text_sha256": "23f394fb4ad47fbc72bf0afb9b50c3ecb79ff5d4c6e011bb2d18ef38f3a0e162",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/HistoryWarm.kt"
+    },
+    {
+      "id": "a:67cc8b3b7d562836",
+      "line": 6,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "the poster the module uses for work on the main thread. production posts to the main looper exactly as before. a test seam: [runner], when set, runs the work inline on the calling ",
+      "norm_text_sha256": "757b1ac2bba2dcca2e8e4e4ca642d2b3026353cf8ad7c0bf8756ece3e649530d",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/MainPoster.kt"
+    },
+    {
+      "id": "a:3958cab200112707",
+      "line": 76,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test convenience only: derives the local root from [master] as if it were the private key. production code calls [unlock] with the wallet-boundary root (spec r3a 25).",
+      "norm_text_sha256": "1865a4af2c762b647c766b922aa95c73d7f84822859ea942d0b6a0ba2c2477c5",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/localread/LocalChatStore.kt"
+    },
+    {
+      "id": "a:4844798607473c58",
+      "line": 574,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test helper: the state of the row for [sendkey] (0 live, 1 tombstone, 2 superseded), or null when there is no row.",
+      "norm_text_sha256": "48d713fe534c984773902f1a70546f6d8352def8c9c5102cac38a96cc3986e60",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/localread/LocalChatStore.kt"
+    },
+    {
+      "id": "a:72ebe6457669e06f",
+      "line": 198,
+      "matched_phrase": "tests?[\\s-]+only",
+      "norm_excerpt": "the old-account set: an owner outside it is kept as unattributed. null means no restriction (tests only; production always passes a set).",
+      "norm_text_sha256": "e032183f25e69f2d4a2e473045037b7741b9ae803fbe1a8c5c5601c5c24c4b17",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AccountCleanupStores.kt"
+    },
+    {
+      "id": "a:3897df16d943a9b6",
+      "line": 248,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "syncs the directory entry after a rename or a removal (0.2.34). production: [fsyncdirectory]; a test replaces it to see the order.",
+      "norm_text_sha256": "8ae2b784bbaff4656a3260234b9d75d86d93869e211d75aacb14e1796e8031ae",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AndroidNativeWallet.kt"
+    },
+    {
+      "id": "a:d3aae5af6831f670",
+      "line": 102,
+      "matched_phrase": "for (?:the )?(?:unit )?tests?(?: only)?",
+      "norm_excerpt": "the byte offset of the primary key packet body in the ring bytes (binary), for tests that alter the key version.",
+      "norm_text_sha256": "a5bbc8b522ba0897914b8b35c5d5632da9b64b10c44ddbafdfff7105a83cc0c3",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/EncryptionSubkey.kt"
+    },
+    {
+      "id": "a:7435e0a7ef24b591",
+      "line": 201,
+      "matched_phrase": "for (?:the )?(?:unit )?tests?(?: only)?",
+      "norm_excerpt": "the purpose check comes first: another purpose never reads the vault. [read] is the vault's read, injected for the tests.",
+      "norm_text_sha256": "fa52fe0b06a44d22837c91abb60e7b566b51a05195a2800e970e672cf298e7b2",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/IdentityClear.kt"
+    },
+    {
+      "id": "a:ddbd6606f6b2241f",
+      "line": 85,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test hook: whether a read is running now.",
+      "norm_text_sha256": "59cb9e75276fc4f377a1a872444d97a8fe16152af69a88fe3cf6a5dec8a69dc4",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicPreread.kt"
+    },
+    {
+      "id": "a:443f76d32463f96c",
+      "line": 25,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test seam: removes the provider, so the unregistered answer can be checked. not called on the product path.",
+      "norm_text_sha256": "e2add11737fcff6764007847eb928100436947f02b7053222e5e6bd17dbc81e4",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeBusyGate.kt"
+    },
+    {
+      "id": "a:8e71517a83be8544",
+      "line": 179,
+      "matched_phrase": "used by (?:the )?(?:unit )?tests?(?: only)?",
+      "norm_excerpt": "checks a detached signature made by [signdocument] or by another openpgp implementation. used by the tests only. the signing key is the one whose key id is in the signature.",
+      "norm_text_sha256": "839f7a98479e477bb238294174ae63ef96ffa3cc3325b733b27b4cee05d2438c",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativePgp.kt"
+    },
+    {
+      "id": "a:2776517305c0f9a5",
+      "line": 366,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test seam: the verifier for a signature made by [sign], with the vault key only.",
+      "norm_text_sha256": "5ea3c68d2e26ecd3fcf7338c90e8c387fc8f6b9ba0536dcaf303178eb6fa1fe9",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativePgpVault.kt"
+    },
+    {
+      "id": "a:9e1db8e47fbbcf64",
+      "line": 74,
+      "matched_phrase": "production(?: code)? never (?:calls|sets) (?:this|it)",
+      "norm_excerpt": "the chain transport of the restore (android's counterpart of the ios chain transport, 25.52bt.1). the production value is the http rpc. a test target may replace it to keep a comma",
+      "norm_text_sha256": "ff9562ccbbfa7e2b3d3a33b7d982dccf2a7eab46eadeb4fd339ff0f87ad4cf5b",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpRestoreBridge.kt"
+    },
+    {
+      "id": "a:b033a7c2a23515c3",
+      "line": 55,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "the clock; tests move it.",
+      "norm_text_sha256": "8bff49d20bf2c91163da1e6a970a0ee14df662c2d35e072d219816b5eb5c42fd",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PublicIdentitySnapshot.kt"
+    },
+    {
+      "id": "a:c7780b46fbfa268a",
+      "line": 86,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "the argon2id step. production uses [recoveryrecord.argon2idkey]; a test replaces it to count the calls (§25.47.9).",
+      "norm_text_sha256": "a67f3372f522f03105bab3719bb5e68c244c254f44c084f4bd661a32b27674db",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/RecoveryRestore.kt"
+    },
+    {
+      "id": "a:dd0b6c293f9ccaea",
+      "line": 41,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test hook: every step as it starts.",
+      "norm_text_sha256": "e945835839e9cd33101017c93904d4effad15c4bf10c838503bc4455bdb325ce",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/VaultWarmUp.kt"
+    },
+    {
+      "id": "a:41d2981391a69ee4",
+      "line": 38,
+      "matched_phrase": "test[\\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+      "norm_excerpt": "test seam: whether a temporary pgp private key is held for [sid]. never returns the key.",
+      "norm_text_sha256": "b0bb4345e4396bbad3175f29174c1f6b0247cd0532992bff7eaf7ea394228d05",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/VoiceEphemeral.kt"
+    },
+    {
+      "id": "a:bfb36831e251ef36",
+      "line": 115,
+      "matched_phrase": "used by (?:the )?(?:unit )?tests?(?: only)?",
+      "norm_excerpt": "no source at all: every reading is unreadable, so every authorization is deny. used by tests that need the fail-closed default.",
+      "norm_text_sha256": "8dc80a23df385d5a73d3c0ca27364091b68b9869492cbbe54f17b512d537ce24",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/passcode/IncomingCallRegistry.kt"
+    },
+    {
+      "id": "a:a54f6111526906bc",
+      "line": 19,
+      "matched_phrase": "(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+      "norm_excerpt": "the start provider. the default reads the platform; tests replace it.",
+      "norm_text_sha256": "f812cc38d1be160650df517ad8f4e916e748b53a6a9257d675383015acd8bbd9",
+      "owner": "",
+      "path": "chat/src/main/java/network/conet/chat/passcode/PasscodeWriteState.kt"
+    }
+  ],
+  "rule_b_internal_symbols": [
+    {
+      "id": "b:97fcbdf6a920d0fa",
+      "kind": "fun",
+      "owner": "network.conet.chat.BeamioConetChatHistoryStore",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "timeoutMs: Long = 120_000",
+      "symbol": "runTimerTickBlocking"
+    },
+    {
+      "id": "b:89bf6cc1df643233",
+      "kind": "val",
+      "owner": "network.conet.chat.BridgeCommandTable",
+      "path": "chat/src/main/java/network/conet/chat/BridgeCommandTable.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "WINDOW_CHANNEL"
+    },
+    {
+      "id": "b:b3bfae194260d015",
+      "kind": "fun",
+      "owner": "network.conet.chat.BridgeCommandTable",
+      "path": "chat/src/main/java/network/conet/chat/BridgeCommandTable.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "commandRejectedCode"
+    },
+    {
+      "id": "b:dcebf0c6dcf7cd16",
+      "kind": "val",
+      "owner": "network.conet.chat.HistoryWaitCore",
+      "path": "chat/src/main/java/network/conet/chat/HistoryWait.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "failedOwnerCount"
+    },
+    {
+      "id": "b:788ded55cf73c558",
+      "kind": "fun",
+      "owner": "network.conet.chat.HistoryWaitCore",
+      "path": "chat/src/main/java/network/conet/chat/HistoryWait.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "owner: O?",
+      "symbol": "onStorageOpenFailed"
+    },
+    {
+      "id": "b:aa8a14c6bb1336fc",
+      "kind": "fun",
+      "owner": "network.conet.chat.HistoryWarm",
+      "path": "chat/src/main/java/network/conet/chat/HistoryWarm.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "attempts: Int",
+      "symbol": "gapAfter"
+    },
+    {
+      "id": "b:4fb184837e0aa5b9",
+      "kind": "fun",
+      "owner": "network.conet.chat.localread.LocalChatStore",
+      "path": "chat/src/main/java/network/conet/chat/localread/LocalChatStore.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "convKey: String, sendKey: String",
+      "symbol": "stateOfSendKey"
+    },
+    {
+      "id": "b:81a36859051f1248",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.CleanupOwners",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AccountCleanupStores.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "dir: File",
+      "symbol": "walletVaultOwner"
+    },
+    {
+      "id": "b:77e13b6e12b009cf",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.AccountPgpK",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AccountPgpK.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "eoa: String, workspace: String",
+      "symbol": "discard"
+    },
+    {
+      "id": "b:752606463e4ac8d1",
+      "kind": "val",
+      "owner": "network.conet.chat.nativekey.AccountRegisterCommand",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AccountRegisterCommand.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "RESULT_KEYS"
+    },
+    {
+      "id": "b:0c48b49132ef0b3f",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.AccountRegistryRead",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AccountRegistryRead.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "config: RegistryConfig, rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc, name: String,",
+      "symbol": "ownerAgreed"
+    },
+    {
+      "id": "b:d379ded778e380a3",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AndroidNativeWallet.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "read: () -> String?",
+      "symbol": "readLegacyOwnerEoa"
+    },
+    {
+      "id": "b:22a7fbece815430f",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/AndroidNativeWallet.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "readWalletEoa: () -> String?, readPgpIsNoKey: (String) -> Boolean",
+      "symbol": "legacyAdoptionEoa"
+    },
+    {
+      "id": "b:daede1df5fbdd838",
+      "kind": "val",
+      "owner": "network.conet.chat.nativekey.CallKeyJudgeFlow",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/CallKeyJudgeFlow.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "undeliveredCount"
+    },
+    {
+      "id": "b:17d3a8a2313738a2",
+      "kind": "val",
+      "owner": "network.conet.chat.nativekey.CallKeyJudgeFlow",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/CallKeyJudgeFlow.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "droppedUndelivered"
+    },
+    {
+      "id": "b:c51f64fdbf9a4633",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.CallKeyJudgeFlow",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/CallKeyJudgeFlow.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, verdict: CallerKeyJudge.Verdict",
+      "symbol": "settleNow"
+    },
+    {
+      "id": "b:8e1cde97f27c4063",
+      "kind": "val",
+      "owner": "network.conet.chat.nativekey.ChatInitRules",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/ChatInit.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "PUBLIC_FIELDS"
+    },
+    {
+      "id": "b:a82004aa81664389",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ChatInitRules",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/ChatInit.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "fields: Collection<String>, reqId: Any?, workspace: Any?",
+      "symbol": "inputError"
+    },
+    {
+      "id": "b:5963d52a00ed503a",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ChatInitRules",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/ChatInit.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "gate: NoKeyGate.Gate",
+      "symbol": "gateStatus"
+    },
+    {
+      "id": "b:5ac3bb67b33ce615",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ChatInitFlow",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/ChatInit.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "machine: PgpRestoreMachine, devId: String, eoa: String, reqId: Any, store: RecoveryFailureStore, flight: ChatInitFlight",
+      "symbol": "runWithStore"
+    },
+    {
+      "id": "b:fcd245624e3774d9",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.EncryptionSubkey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/EncryptionSubkey.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "armor: String, nowMs: Long",
+      "symbol": "select"
+    },
+    {
+      "id": "b:71d71e4806a3f569",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.EncryptionSubkey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/EncryptionSubkey.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "bytes: ByteArray, nowMs: Long",
+      "symbol": "selectBytes"
+    },
+    {
+      "id": "b:a7d310d293004746",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.EncryptionSubkey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/EncryptionSubkey.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "bytes: ByteArray",
+      "symbol": "bindingSegments"
+    },
+    {
+      "id": "b:a462438a5f34e50b",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.EncryptionSubkey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/EncryptionSubkey.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "bytes: ByteArray",
+      "symbol": "primaryBodyStart"
+    },
+    {
+      "id": "b:9292a1b5030eeee3",
+      "kind": "val",
+      "owner": "network.conet.chat.nativekey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/FirstIdentityCoordinator.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "FIRST_IDENTITY_APPROVAL"
+    },
+    {
+      "id": "b:de5f0fd069c2e521",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.FirstIdentityEvents",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/FirstIdentityEvents.kt",
+      "reason": "A_P3_pending_clear",
+      "signature_hint": "value: (JSONObject) -> Unit",
+      "symbol": "installSink"
+    },
+    {
+      "id": "b:e9890194ca2bbeaa",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.FirstIdentityRule",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/FirstIdentityRule.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "outcome: String?",
+      "symbol": "chainVerdict"
+    },
+    {
+      "id": "b:fb0806e8718d2cd5",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.FirstIdentityRule",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/FirstIdentityRule.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "state: String, legacy: String, chain: String",
+      "symbol": "creationEntryOpen"
+    },
+    {
+      "id": "b:c24293053f43367f",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ClearFlagFiles",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/IdentityClear.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "clearPendingState"
+    },
+    {
+      "id": "b:9f9b83afc8b5e3f0",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ClearFlagFiles",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/IdentityClear.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "writeLegacyReportAbsent"
+    },
+    {
+      "id": "b:4c45e018f556d744",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ClearFlagFiles",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/IdentityClear.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "eoa: String",
+      "symbol": "clearRecoveryBackupConfirmed"
+    },
+    {
+      "id": "b:d4a4a9e7078c3246",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/IdentityClear.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "names: List<String>, erase: (String) -> Boolean",
+      "symbol": "eraseBackupFlagsOfUnknownAccount"
+    },
+    {
+      "id": "b:4d481c4a774e0bcb",
+      "kind": "val",
+      "owner": "network.conet.chat.nativekey.KpgpPolicy",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/KpgpPolicy.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "writes"
+    },
+    {
+      "id": "b:3ac123559747956d",
+      "kind": "val",
+      "owner": "network.conet.chat.nativekey.KpgpPolicy",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/KpgpPolicy.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "deletes"
+    },
+    {
+      "id": "b:5dfa5c2ceda93891",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.MnemonicCipherV3",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicCipherV3.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "random: SecureRandom = SecureRandom()",
+      "symbol": "newIv"
+    },
+    {
+      "id": "b:2981571090930ba3",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.MnemonicPreread",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicPreread.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "isInFlight"
+    },
+    {
+      "id": "b:66f8bbdd8cf2f893",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.MnemonicPreread",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicPreread.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "seq: Long",
+      "symbol": "recordSync"
+    },
+    {
+      "id": "b:e8d4715d84c980b0",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.MnemonicPreread",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicPreread.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "latestAcceptedSeq"
+    },
+    {
+      "id": "b:ad34c107958ed5b2",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.MnemonicSetStore",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicSetStore.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "eoa: String",
+      "symbol": "hasV3Set"
+    },
+    {
+      "id": "b:fec85ef6b45d52f6",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.MnemonicSetStore",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicSetStore.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "eoa: String, phrase: String",
+      "symbol": "writePlain"
+    },
+    {
+      "id": "b:93ffa1c6fdc5d1f0",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.MnemonicSetStore",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/MnemonicSetStore.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "env: MnemonicCipherV3.Envelope",
+      "symbol": "writeEnvelope"
+    },
+    {
+      "id": "b:10f3786db35704ae",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeAccountCreateHost",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeAccountCreate.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "isPageOpen"
+    },
+    {
+      "id": "b:9846503fb3fd2a05",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeDerivationCommands",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeDerivationCommands.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "key: ByteArray, accountKey: String, vaultEoa: String",
+      "symbol": "deriveLocalKeys"
+    },
+    {
+      "id": "b:775074aea4487c86",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeDerivationCommands",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeDerivationCommands.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "key: ByteArray, accountKey: String, vaultEoa: String",
+      "symbol": "protocolKeys"
+    },
+    {
+      "id": "b:a3da7a4d9cc9a34e",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeDerivationCommands",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeDerivationCommands.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "key: ByteArray, accountKey: String, batch: JSONArray?, vaultEoa: String",
+      "symbol": "fragmentKeys"
+    },
+    {
+      "id": "b:455ea884a4624aed",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeWalletCommands",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeImport.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "vault: NativePgpVault, purposeId: String, messageBase64: String?, sigType: Int, registry: Set<String> = NativePgpVault.REGISTERED_PURPOSES,",
+      "symbol": "pgpSign"
+    },
+    {
+      "id": "b:ff03bad74c349bbf",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativePgpVault",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativePgpVault.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "purposeId: String, message: ByteArray, armoredSignature: String",
+      "symbol": "verifySignature"
+    },
+    {
+      "id": "b:e1e875c37af15d11",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeRecoveryHost",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeRecovery.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "currentReqId"
+    },
+    {
+      "id": "b:75c33179e0042323",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeSyncAck",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeSyncAck.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "outcome: NativeWalletVault.SyncOutcome",
+      "symbol": "codeOf"
+    },
+    {
+      "id": "b:4cb36f90e57a4378",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeSyncAck",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeSyncAck.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "staleLogLine"
+    },
+    {
+      "id": "b:605ac3485bf5daec",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.NativeSyncAck",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/NativeSyncAck.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "reqId: Any?, body: JSONObject, answer: () -> MnemonicPreread.Answer",
+      "symbol": "prereadPayload"
+    },
+    {
+      "id": "b:b3dc145211fde51d",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.PgpIdentityRules",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpIdentityRules.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "eoa: String, isNewKey: Boolean, existingName: String",
+      "symbol": "userIdName"
+    },
+    {
+      "id": "b:c120b1453e55c402",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.PgpIdentityRules",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpIdentityRules.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "local: String, remote: String",
+      "symbol": "keyIdMatch"
+    },
+    {
+      "id": "b:cf8ae23903263c0f",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.PgpIdentityRules",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpIdentityRules.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "local: String",
+      "symbol": "registryKeyId"
+    },
+    {
+      "id": "b:4811c181c75bcb59",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.PgpRestoreMachine",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpRestoreMachine.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "devId: String",
+      "symbol": "tapEntry"
+    },
+    {
+      "id": "b:b3fc61e1a89adc72",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.PgpRestoreMachine",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpRestoreMachine.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "devId: String, timeout: Boolean",
+      "symbol": "cancelOrTimeout"
+    },
+    {
+      "id": "b:fb147a61897ada4c",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.PgpRestoreMachine",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpRestoreMachine.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "identity: PgpIdentity, backupText: String, expectedVersion: Long, nativeConfirmed: Boolean",
+      "symbol": "registerDirect"
+    },
+    {
+      "id": "b:1d7ced5eee17012a",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.PwaEmptySignal",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PwaEmptySignal.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "",
+      "symbol": "latestState"
+    },
+    {
+      "id": "b:8578f3f1e96654b8",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ReadBackCheck",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/ReadBackCheck.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "accountKey: String?, pageEoa: String?, nativeEoa: String?",
+      "symbol": "passes"
+    },
+    {
+      "id": "b:e894e6ba670b099b",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.ReadBackCheck",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/ReadBackCheck.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "address: String",
+      "symbol": "logForm"
+    },
+    {
+      "id": "b:5428d27593f373a0",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.RouteRecorded",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/RouteRecorded.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "rpcs: List<AddressPgpRead.Rpc>",
+      "symbol": "failover"
+    },
+    {
+      "id": "b:472def49588076fa",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.StoreAccountView",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/StoreAccountView.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "view: View, readyEoa: String?",
+      "symbol": "passcodeStatus"
+    },
+    {
+      "id": "b:17d8ad1cdbdc86c3",
+      "kind": "fun",
+      "owner": "network.conet.chat.nativekey.VoiceEphemeral",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/VoiceEphemeral.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "sid: String",
+      "symbol": "holdsPgpFor"
+    },
+    {
+      "id": "b:3f614e18a4d383d8",
+      "kind": "fun",
+      "owner": "network.conet.chat.passcode.IncomingCallRegistry",
+      "path": "chat/src/main/java/network/conet/chat/passcode/IncomingCallRegistry.kt",
+      "reason": "B_test_only_internal",
+      "signature_hint": "account: String, reason: SessionGeneration.Reason",
+      "symbol": "onSessionEnded"
+    }
+  ],
+  "rule_b_var_seams": [
+    {
+      "id": "v:e72c8bfc867762ea",
+      "kind": "internal_var",
+      "owner": "network.conet.chat.BeamioConetChatHistoryStore",
+      "path": "chat/src/main/java/network/conet/chat/BeamioConetChatHistoryStore.kt",
+      "symbol": "transport"
+    },
+    {
+      "id": "v:f1facacd808cecd7",
+      "kind": "internal_var",
+      "owner": "network.conet.chat.MainPoster",
+      "path": "chat/src/main/java/network/conet/chat/MainPoster.kt",
+      "symbol": "runner"
+    },
+    {
+      "id": "v:d00dccd95424b94d",
+      "kind": "internal_var",
+      "owner": "network.conet.chat.nativekey.PgpRestoreBridge",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/PgpRestoreBridge.kt",
+      "symbol": "chainRpc"
+    },
+    {
+      "id": "v:32eae6d26716ef13",
+      "kind": "internal_var",
+      "owner": "network.conet.chat.nativekey.VaultWarmUp.Engine",
+      "path": "chat/src/main/java/network/conet/chat/nativekey/VaultWarmUp.kt",
+      "symbol": "trace"
+    },
+    {
+      "id": "v:a78cc82b85ebdbd3",
+      "kind": "internal_var",
+      "owner": "network.conet.chat.passcode.PasscodeWriteState",
+      "path": "chat/src/main/java/network/conet/chat/passcode/PasscodeWriteState.kt",
+      "symbol": "startProvider"
+    }
+  ],
+  "rule_c_custom_conditionals": [],
+  "rule_r_test_reflection": [
+    {
+      "api": "getDeclaredField",
+      "id": "r:e127344740208382",
+      "path": "chat/src/test/java/network/conet/chat/HistoryWarmStoreTest.kt",
+      "target_member": "name"
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:149c34b7066ba87a",
+      "path": "chat/src/test/java/network/conet/chat/SignBrokerKeyWipeTest.kt",
+      "target_member": "\"localKey\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:7625560e125f8ce7",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/DamagedPlainSetSyncTest.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:4bb841ccc31b22cc",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/NativeKeyOnlyInitRestoreTest.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:78d8e5169fbf410b",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/NativeKeyOnlyInitRestoreTest.kt",
+      "target_member": "\"ready\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:f642e245f337d683",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/NativeKeyOnlyInitRestoreTest.kt",
+      "target_member": "\"ready\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:d03261064791e87c",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/NativeKeyOnlyInitRestoreTest.kt",
+      "target_member": "\"session\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:da2480384b04ae87",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/NativeKeyOnlyInitRestoreTest.kt",
+      "target_member": "\"eoa\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:89746da0973eabce",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/NativePhraseEoaFieldModuleTest.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:65e6d1cfca5172e1",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/PasscodePreservingSyncTest.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredMethod",
+      "id": "r:efe56144fb74e5d8",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/PrereadE7Test.kt",
+      "target_member": "\"encodeMnemonic\""
+    },
+    {
+      "api": "getDeclaredMethod",
+      "id": "r:a068e8d3d4b80d34",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/PrereadE7VectorTest.kt",
+      "target_member": "\"encodeMnemonic\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:33da8565bdc680cd",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/ReceiptBridgeTest.kt",
+      "target_member": "name"
+    },
+    {
+      "api": "getDeclaredMethod",
+      "id": "r:2d852e87e1b8aa4b",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/ReceiptBridgeTest.kt",
+      "target_member": "\"endPageSession\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:877d33192331d5a6",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/StoreOnlyAccountSignsTest.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:9542327aa59ea06d",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/StoreStatusCommandsTest.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:06f44377deb164d8",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/UiOwnedMnemonicR10Test.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:4cae5d67b82b4ff7",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/UiOwnedMnemonicR8Test.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:915d6971f309f69d",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/UiOwnedMnemonicR9Test.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:c442a30f07013a71",
+      "path": "chat/src/test/java/network/conet/chat/nativekey/UiOwnedMnemonicSyncTest.kt",
+      "target_member": "\"appContext\""
+    },
+    {
+      "api": "getDeclaredField",
+      "id": "r:7d346c58834cf8f6",
+      "path": "chat/src/test/java/network/conet/chat/passcode/IncomingCallBridgeStatesTest.kt",
+      "target_member": "\"appContext\""
+    }
+  ],
+  "schema_version": 1
+}
