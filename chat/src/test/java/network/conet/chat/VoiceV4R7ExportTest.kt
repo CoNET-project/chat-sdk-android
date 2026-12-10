@@ -55,6 +55,13 @@ class VoiceV4R7ExportTest {
         val infra = JSONObject(String(readResourceBytes("vectors/wire/infra-node-table.json"), Charsets.UTF_8))
         assertEquals(6, infra.getJSONArray("rows").length())
         assertNotNull(infra.getJSONArray("checks"))
+        val encodedKeyDecode = infra.getJSONObject("encodedKeyDecode")
+        assertEquals(5, encodedKeyDecode.getJSONArray("cases").length())
+        assertEquals(
+            "BB64E2DB230F4EA3",
+            encodedKeyDecode.getJSONObject("live").getString("domain"),
+        )
+        assertNotNull(readResourceBytes("fixtures/live-bb64e2db230f4ea3-encoded-key.json"))
 
         val listenPay = JSONObject(String(readResourceBytes("vectors/wire/listen-pay.json"), Charsets.UTF_8))
         assertTrue(listenPay.has("longCallRelisten"))

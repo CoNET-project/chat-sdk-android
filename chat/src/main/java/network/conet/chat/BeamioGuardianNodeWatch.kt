@@ -483,11 +483,44 @@ object BeamioGuardianNodeWatch {
         return rows.firstOrNull { normalizeArmor(it.armoredPublicKey) == route }?.ip
     }
 
-    private fun armorFromBase64(raw: String): String = try {
-        String(java.util.Base64.getMimeDecoder().decode(raw), Charsets.UTF_8)
-    } catch (_: Exception) {
-        ""
+    /**
+     * Node-table `encodedKey` / PGP column decode (B6 §3 rule 15; three clients identical):
+     * ① strip all whitespace (space, tab, CR, LF);
+     * ② if length mod 4 equals 1, drop the last character;
+     * ③ RFC 4648 standard alphabet strict decode (trailing `=` padding allowed);
+     * ④ any other illegal case (illegal mid chars, URL-safe `-`/`_`, length errors other than
+     *    mod4=1) rejects this row;
+     * ⑤ rejecting a row drops only that row;
+     * ⑥ callers still run the five OpenPGP format checks and keyID==domain.
+     */
+    @VisibleForTesting
+    internal fun decodeEncodedKey(raw: String): String? {
+        val stripped = buildString(raw.length) {
+            for (ch in raw) {
+                if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') append(ch)
+            }
+        }
+        if (stripped.isEmpty()) return null
+        val prepared = if (stripped.length % 4 == 1) stripped.dropLast(1) else stripped
+        if (prepared.isEmpty() || prepared.length % 4 == 1) return null
+        for (ch in prepared) {
+            val ok =
+                ch in 'A'..'Z' ||
+                    ch in 'a'..'z' ||
+                    ch in '0'..'9' ||
+                    ch == '+' ||
+                    ch == '/' ||
+                    ch == '='
+            if (!ok) return null
+        }
+        return try {
+            String(java.util.Base64.getDecoder().decode(prepared), Charsets.UTF_8)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
+
+    private fun armorFromBase64(raw: String): String = decodeEncodedKey(raw).orEmpty()
 
     private fun normalizeArmor(raw: String) = raw.replace("\r\n", "\n").replace("\r", "\n").trim()
 
