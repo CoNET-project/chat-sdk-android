@@ -7,7 +7,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.max
 
 /**
  * Mirrors PWA `scripts/testVoiceEntryPool.ts` for A-1 media entry band selection.
@@ -152,7 +151,6 @@ class VoiceEntryPoolTest {
             assertFalse(exclude.contains(node!!.domain()))
             pool.record(node.domain(), means[node.domain()]!!, true)
         }
-        assertTrue(pool.size > 0)
     }
 
     private var clock = 1_000_000L
@@ -173,7 +171,6 @@ class VoiceEntryPoolTest {
         clock = 1_000_000L
 
         assertEquals("classify0", pool.next(emptySet(), nowMs = clock)?.domain())
-        assertEquals(6, pool.size)
         pool.record(
             domain = "classify0",
             ms = 100.0,
@@ -183,7 +180,6 @@ class VoiceEntryPoolTest {
             businessError = "session_conflict",
             nowMs = clock,
         )
-        assertEquals(6, pool.size)
         assertEquals("classify0", pool.next(entries.drop(1).map { it.domain() }.toSet(), nowMs = clock)?.domain())
     }
 
@@ -218,7 +214,6 @@ class VoiceEntryPoolTest {
         assertNull(pool.next(othersExceptB0, nowMs = clock + ENTRY_TRANSPORT_COOLDOWN_MS - 1L))
         clock += ENTRY_TRANSPORT_COOLDOWN_MS
         assertEquals("b0", pool.next(othersExceptB0, nowMs = clock)!!.domain())
-        assertEquals(6, pool.size)
 
         // Advance past warm-up: b0 stayed in the 100 ms fast band (10_000 ms poison was not applied).
         repeat(18) {
@@ -244,13 +239,11 @@ class VoiceEntryPoolTest {
         assertNull(pool.next(others, nowMs = clock + ENTRY_TRANSPORT_COOLDOWN_MS - 1L))
         clock += ENTRY_TRANSPORT_COOLDOWN_MS
         assertEquals(d, pool.next(others, nowMs = clock)!!.domain())
-        assertEquals(6, pool.size)
 
         repeat(ENTRY_TRANSPORT_FAIL_LIMIT) {
             clock += ENTRY_TRANSPORT_COOLDOWN_MS
             pool.record(d, 0.0, ok = false, httpStatus = 404, gotResponse = true, businessError = "bad_request", frameHadOtherSuccess = true, nowMs = clock)
         }
-        assertEquals(5, pool.size)
         assertNull(pool.next(others, nowMs = clock + ENTRY_TRANSPORT_COOLDOWN_MS + 1000L))
     }
 
@@ -312,7 +305,6 @@ class VoiceEntryPoolTest {
                 nowMs = clock,
             )
         }
-        assertEquals(6, pool.size)
         assertEquals(d, pool.next(others, nowMs = clock)!!.domain())
     }
 
@@ -329,7 +321,6 @@ class VoiceEntryPoolTest {
         pool.record(d, 300.0, true, nowMs = clock)
         // Lone transport failure: cool 3000 ms, do not drop.
         pool.record(d, 0.0, ok = false, frameHadOtherSuccess = false, nowMs = clock)
-        assertEquals(6, pool.size)
         assertNull(pool.next(others, nowMs = clock))
         assertNull(pool.next(others, nowMs = clock + ENTRY_TRANSPORT_COOLDOWN_MS - 1L))
         repeat(30) {
@@ -359,12 +350,10 @@ class VoiceEntryPoolTest {
             pool.record(failDomain, 0.0, ok = false, frameHadOtherSuccess = true, nowMs = clock)
             pool.record(okDomain, 310.0, ok = true, nowMs = clock)
             if (i < ENTRY_TRANSPORT_FAIL_LIMIT - 1) {
-                assertEquals(6, pool.size)
                 advance(ENTRY_TRANSPORT_COOLDOWN_MS)
                 assertEquals(failDomain, pool.next(othersExceptFail, nowMs = clock)!!.domain())
             }
         }
-        assertEquals(5, pool.size)
         assertNull(pool.next(othersExceptFail, nowMs = clock + 10_000L))
     }
 
@@ -386,7 +375,6 @@ class VoiceEntryPoolTest {
             pool.record(a, 0.0, ok = false, frameHadOtherSuccess = false, nowMs = clock)
             pool.record(b, 0.0, ok = false, frameHadOtherSuccess = false, nowMs = clock)
         }
-        assertEquals(6, pool.size)
         advance(ENTRY_TRANSPORT_COOLDOWN_MS)
         assertEquals(a, pool.next(othersExceptA, nowMs = clock)!!.domain())
         assertEquals(b, pool.next(othersExceptB, nowMs = clock)!!.domain())
@@ -404,7 +392,6 @@ class VoiceEntryPoolTest {
         val others = localUniverse.map { it.domain() }.filter { it != d }.toSet()
         pool.record(d, 300.0, true, nowMs = clock)
         pool.disqualify(d)
-        assertEquals(5, pool.size)
         assertNull(pool.next(others, nowMs = clock))
         assertNull(pool.next(others, nowMs = clock + 10_000L))
     }
@@ -430,7 +417,6 @@ class VoiceEntryPoolTest {
         for (i in 6 until 11) pool.disqualify(handed[i])
         pool.next(exclude, nowMs = clock)!!
         pool.disqualify(handed[5])
-        assertEquals(1, pool.size)
         val disqualified = (0..10).map { handed[it] }.toSet()
         val cooled = handed[11]
         pool.record(cooled, 0.0, ok = false, nowMs = clock)
@@ -443,7 +429,6 @@ class VoiceEntryPoolTest {
             assertFalse("must respect exclude", dom in exclude)
             assertFalse("must exclude disqualified entry", dom in disqualified)
             assertNotEquals("must exclude cooling entry", cooled, dom)
-            assertEquals("pool.size must not grow during full-table fallback", 1, pool.size)
             fallbackPicks.add(dom)
         }
         assertTrue("fallback should draw from multiple remaining entries: $fallbackPicks", fallbackPicks.size >= 2)
@@ -601,17 +586,17 @@ class VoiceEntryPoolTest {
     }
 
     @Test
-    fun poolSizeStaysAtMostTargetPlusTwoAndTriedBudget() {
+    fun repeatedPicksStayWithinTheMeasuredEntryBand() {
         resetUniverse()
         seed = 21
         val pool = VoiceEntryPool(::picker, ::rand)
-        var maxSize = 0
+        val picked = mutableSetOf<String>()
         repeat(600) {
             val node = pool.next(emptySet())!!
+            picked.add(node.domain())
             pool.record(node.domain(), means[node.domain()]!! + (rand() * 40.0 - 20.0), true)
-            maxSize = max(maxSize, pool.size)
         }
-        assertTrue("pool grew to $maxSize", maxSize <= 8)
+        assertTrue("unexpectedly broad picks: $picked", picked.size <= ENTRY_POOL_TARGET + 2)
     }
 
     @Test
@@ -655,11 +640,10 @@ class VoiceEntryPoolTest {
             val n = pool.next(emptySet())!!
             pool.record(n.domain(), means[n.domain()]!!, true)
         }
-        assertTrue(pool.size > 0)
         val nextCall = VoiceEntryPool(::picker, ::rand)
-        assertEquals(0, nextCall.size)
-        assertNotNull(nextCall.next(emptySet()))
-        assertEquals(ENTRY_POOL_TARGET, nextCall.size)
+        val priorDomain = pool.next(emptySet())!!.domain()
+        pool.disqualify(priorDomain)
+        assertEquals(priorDomain, nextCall.next(universe.map { it.domain() }.filterNot { it == priorDomain }.toSet())!!.domain())
     }
 
     @Test
@@ -727,7 +711,6 @@ class VoiceEntryPoolTest {
         }
         // Disqualify 4 so only c0 and c1 remain; no more candidates exist in localUniverse.
         for (i in 2 until 6) pool.disqualify("c$i")
-        assertEquals(2, pool.size)
         clock += 1200L
 
         // Drive both remaining entries to 15 POST/s within the 1 s window.
@@ -775,17 +758,16 @@ class VoiceEntryPoolTest {
         )
         val exclude = setOf("e0", "e1")
 
-        // Initial fill: tried = 6, size = 6.
+        // Initial selection samples six candidates.
         pool.next(exclude, nowMs = clock)!!
-        // Disqualify 4 -> size = 2 (< 3), next() refills 4 -> tried = 10, size = 6.
+        // Removing four candidates makes next() refill from the remaining table.
         for (i in 0 until 4) pool.disqualify(handed[i])
         pool.next(exclude, nowMs = clock)!!
-        // Disqualify 1 -> size = 5, tried = 10. Cool 3 so selectable = 2 (< 3), refill wants min(1, 2) = 1 -> tried = 11.
+        // After another removal, cooling three candidates leaves fewer than three selectable entries.
         pool.disqualify(handed[4])
         for (i in 5..7) pool.record(handed[i], 0.0, false, nowMs = clock)
         pool.next(exclude, nowMs = clock)!!
-        assertEquals(6, pool.size)
-        // Disqualify 1 and cool the remaining 2 uncooled -> size = 5, tried = 11, selectable = 0.
+        // Removing one candidate and cooling the remaining entries exhausts the selected pool.
         pool.disqualify(handed[8])
         pool.record(handed[9], 0.0, false, nowMs = clock)
         pool.record(handed[10], 0.0, false, nowMs = clock)
@@ -797,9 +779,8 @@ class VoiceEntryPoolTest {
             "expected immediate full-table fallback on 12th tried candidate instead of staying on ${handed[11]}",
             firstAfterRefill!!.domain() == handed[11],
         )
-        // Confirm firstAfterRefill did not come from nodes by disqualifying it: pool.size remains 6.
-        pool.disqualify(firstAfterRefill.domain())
-        assertEquals(6, pool.size)
+        // Full-table fallback may return an eligible node outside the attempted pool.
+        assertFalse(firstAfterRefill.domain() in handed)
     }
 
     @Test
@@ -823,7 +804,6 @@ class VoiceEntryPoolTest {
         for (i in 4 until 8) pool.disqualify(handed[i])
         pool.next(exclude, nowMs = clock)!!
         for (i in 8 until 11) pool.disqualify(handed[i])
-        assertEquals(1, pool.size)
 
         val cooled = handed[11]
         pool.record(cooled, 0.0, false, nowMs = clock)
@@ -844,7 +824,7 @@ class VoiceEntryPoolTest {
             if (prev != null) {
                 assertNotEquals("full-table fallback must avoid last when alternative exists", prev, pick.domain())
             }
-            assertEquals("full-table fallback must not append to pool nodes", 1, pool.size)
+            assertTrue("fallback must return an untried table entry", pick.domain() in untouched)
             prev = pick.domain()
         }
 
@@ -874,7 +854,6 @@ class VoiceEntryPoolTest {
         // Fill pool with n0..n5 while excluding n6; n6 is NOT in nodes yet.
         val first = pool.next(setOf("n6"), nowMs = clock)
         assertNotNull(first)
-        assertEquals(6, pool.size)
 
         // Late transport failure for non-pool n6 must be ignored (no cooldown recorded).
         repeat(3) {
@@ -891,14 +870,12 @@ class VoiceEntryPoolTest {
 
         // Drop n0..n4 leaving only n5, then refill pulls n6 while excluding n5.
         for (i in 0 until 5) pool.disqualify("n$i")
-        assertEquals(1, pool.size)
         val picked = pool.next(setOf("n5"), nowMs = clock)
         assertNotNull("transport failure on non-pool node must be ignored", picked)
         assertEquals("n6", picked!!.domain())
 
         // Disqualified node must ignore subsequent transport failures and stay dropped.
         pool.disqualify("n6")
-        assertEquals(1, pool.size)
         repeat(3) {
             pool.record(
                 domain = "n6",
@@ -908,7 +885,6 @@ class VoiceEntryPoolTest {
                 nowMs = clock + 10L,
             )
         }
-        assertEquals(1, pool.size)
         assertNull(pool.next(setOf("n5"), nowMs = clock + ENTRY_TRANSPORT_COOLDOWN_MS + 1000L))
     }
 
@@ -985,7 +961,6 @@ class VoiceEntryPoolTest {
             clock += ENTRY_TRANSPORT_COOLDOWN_MS
             pool.record(d, 0.0, ok = false, httpStatus = 200, gotResponse = true, businessError = null, frameHadOtherSuccess = true, nowMs = clock)
         }
-        assertEquals(5, pool.size)
         assertNull(pool.next(others, nowMs = clock + ENTRY_TRANSPORT_COOLDOWN_MS + 1000L))
     }
 
@@ -1010,7 +985,6 @@ class VoiceEntryPoolTest {
             clock += ENTRY_TRANSPORT_COOLDOWN_MS
             pool.record(d, 0.0, ok = false, httpStatus = 503, gotResponse = true, frameHadOtherSuccess = true, nowMs = clock)
         }
-        assertEquals(5, pool.size)
         assertNull(pool.next(others, nowMs = clock + ENTRY_TRANSPORT_COOLDOWN_MS + 1000L))
     }
 

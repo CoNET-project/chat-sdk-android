@@ -173,8 +173,6 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     private var refilling = false
     private var fullTableFallback = false
 
-    val size: Int get() = synchronized(lock) { nodes.size }
-
     /** Entry for the next frame; never one in [exclude] (relay, mailboxes, already tried). */
     fun next(exclude: Set<String>, nowMs: Long? = null): N? = synchronized(lock) {
         val now = nowMs ?: System.currentTimeMillis()

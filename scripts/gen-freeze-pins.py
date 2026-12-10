@@ -54,9 +54,148 @@ def baseline_scan(checker, root):
             "rule_c_custom_conditionals": [], "rule_r_test_reflection": r}
 
 
+VOICE_ENTRY_POOL_ALLOWED = {
+    ("fun", "next", ("exclude:Set<String>", "nowMs:Long?=null"), "N?"),
+    ("fun", "record", ("domain:String", "ms:Double", "ok:Boolean", "httpStatus:Int?=null",
+                         "gotResponse:Boolean=false", "businessError:String?=null",
+                         "frameHadOtherSuccess:Boolean=false", "nowMs:Long?=null"), None),
+    ("fun", "disqualify", ("domain:String",), None),
+}
+
+
+def voice_entry_pool_public_members(checker, root, text=None):
+    """Read direct public VoiceEntryPool members with parameter names and types."""
+    if text is None:
+        text = checker.get_text(root, "chat/src/main/java/network/conet/chat/VoiceEntryPool.kt")
+    code = checker.code_only(text)
+    class_match = re.search(r"(?m)^\s*(?:(?:public|internal|private)\s+)*class\s+VoiceEntryPool\b", code)
+    if not class_match:
+        raise RuntimeError("VoiceEntryPool class declaration not found")
+    constructor_open = code.find("(", class_match.end())
+    if constructor_open < 0:
+        raise RuntimeError("VoiceEntryPool constructor not found")
+    depth, close = 1, constructor_open + 1
+    while close < len(code) and depth:
+        if code[close] == "(": depth += 1
+        elif code[close] == ")": depth -= 1
+        close += 1
+    body_open = close
+    while body_open < len(code) and code[body_open].isspace(): body_open += 1
+    if depth or body_open >= len(code) or code[body_open] != "{":
+        raise RuntimeError("VoiceEntryPool constructor/body boundary is not recognized")
+
+    body_depth, body_close = 1, body_open + 1
+    while body_close < len(code) and body_depth:
+        if code[body_close] == "{": body_depth += 1
+        elif code[body_close] == "}": body_depth -= 1
+        body_close += 1
+    if body_depth:
+        raise RuntimeError("VoiceEntryPool body is not balanced")
+
+    def split_top_level(value, delimiter):
+        result, start = [], 0
+        parens = angles = brackets = braces = 0
+        for i, char in enumerate(value):
+            if char == "(": parens += 1
+            elif char == ")": parens -= 1
+            elif char == "<": angles += 1
+            elif char == ">": angles -= 1
+            elif char == "[": brackets += 1
+            elif char == "]": brackets -= 1
+            elif char == "{": braces += 1
+            elif char == "}": braces -= 1
+            elif char == delimiter and parens == angles == brackets == braces == 0:
+                result.append(value[start:i].strip()); start = i + 1
+        result.append(value[start:].strip())
+        return result
+
+    members = []
+    declaration = re.compile(
+        r"(?m)^[ \t]*(?P<mods>(?:(?:public|internal|private|protected|override|open|final|const|lateinit|suspend|inline|operator|infix|tailrec|external|actual|expect)\s+)*)"
+        r"(?P<kind>fun|val|var)\s+(?P<name>[A-Za-z_]\w*)"
+    )
+    for match in declaration.finditer(code, body_open + 1, body_close - 1):
+        direct_depth = 1
+        for char in code[body_open + 1:match.start()]:
+            if char == "{": direct_depth += 1
+            elif char == "}": direct_depth -= 1
+        if direct_depth != 1:
+            continue
+        mods = set(match.group("mods").split())
+        if "private" in mods or "internal" in mods or "protected" in mods:
+            continue
+        kind, name = match.group("kind"), match.group("name")
+        signature = ()
+        if kind == "fun":
+            paren = code.find("(", match.end())
+            if paren < 0 or paren >= body_close:
+                raise RuntimeError("VoiceEntryPool public function has no parameter list: " + name)
+            arg_depth, end = 1, paren + 1
+            while end < body_close and arg_depth:
+                if code[end] == "(": arg_depth += 1
+                elif code[end] == ")": arg_depth -= 1
+                end += 1
+            if arg_depth:
+                raise RuntimeError("VoiceEntryPool public function has an unclosed parameter list: " + name)
+            params = split_top_level(code[paren + 1:end - 1], ",")
+            parsed = []
+            for param in params:
+                if not param:
+                    continue
+                declaration_parts = split_top_level(param, "=")
+                typed = declaration_parts[0]
+                if ":" not in typed:
+                    raise RuntimeError("VoiceEntryPool public function parameter is untyped: " + name)
+                param_name, param_type = typed.split(":", 1)
+                item = re.sub(r"\s+", "", param_name) + ":" + re.sub(r"\s+", "", param_type)
+                if len(declaration_parts) == 2:
+                    item += "=" + re.sub(r"\s+", "", declaration_parts[1])
+                parsed.append(item)
+            signature = tuple(parsed)
+        line_end = code.find("\n", end if kind == "fun" else match.end())
+        if line_end < 0: line_end = body_close
+        header_tail = code[end:line_end].strip() if kind == "fun" else ""
+        return_type = None
+        if header_tail.startswith(":"):
+            return_text = re.split(r"(?==|\{)", header_tail[1:], maxsplit=1)[0]
+            return_type = re.sub(r"\s+", "", return_text)
+        members.append((kind, name, signature, return_type))
+
+    other_declaration = re.compile(
+        r"(?m)^[ \t]*(?P<mods>(?:(?:public|internal|private|protected|inner|data|sealed|enum|annotation|value|companion|fun)\s+)*)"
+        r"(?:(?P<kind>class|object|interface|typealias)\s+(?P<name>[A-Za-z_]\w*)|(?P<constructor>constructor)\b)"
+    )
+    for match in other_declaration.finditer(code, body_open + 1, body_close - 1):
+        direct_depth = 1
+        for char in code[body_open + 1:match.start()]:
+            if char == "{": direct_depth += 1
+            elif char == "}": direct_depth -= 1
+        if direct_depth != 1:
+            continue
+        mods = set(match.group("mods").split())
+        if "private" in mods or "internal" in mods or "protected" in mods:
+            continue
+        kind = match.group("kind") or "constructor"
+        name = match.group("name") or "<secondary-constructor>"
+        members.append((kind, name, (), None))
+
+    actual = set(members)
+    unexpected = sorted(actual - VOICE_ENTRY_POOL_ALLOWED)
+    missing = sorted(VOICE_ENTRY_POOL_ALLOWED - actual)
+    if unexpected or missing:
+        details = []
+        if unexpected: details.append("unexpected=" + repr(unexpected))
+        if missing: details.append("missing=" + repr(missing))
+        raise RuntimeError("VoiceEntryPool public member policy rejected: " + "; ".join(details))
+    if len(members) != len(actual):
+        raise RuntimeError("VoiceEntryPool has duplicate public member signatures")
+    return members
+
+
 def public_allowlist(checker, root, origin_root):
     current = checker.declarations(root, "chat/src/main/")
     origin = checker.declarations(origin_root, "chat/src/main/")
+    voice_entry_pool_public_members(checker, root)
     old = {checker.symbol_key(x) for x in origin if x["visibility"] == "public"}
     now = {checker.symbol_key(x) for x in current if x["visibility"] == "public"}
     approved = {}
@@ -64,12 +203,15 @@ def public_allowlist(checker, root, origin_root):
     for key in now - old:
         if ".VoiceV4Wire.RELAY_KEY_CHECK_FAILED" in key or key.endswith(".VoiceV4Wire.RELAY_KEY_CHECK_FAILED"):
             approved[key] = ("A1-2", "已批准失败返回值 relay_key_check_failed", "A1-2")
-        elif ".VoiceEntryNode." in key or key.endswith(".VoiceEntryNode") or ".VoiceEntryPool." in key or key.endswith(".VoiceEntryPool"):
+        elif ".VoiceEntryNode." in key or key.endswith(".VoiceEntryNode"):
             approved[key] = ("D594", "Peter 批准 D594 公开入口池 API", "D594")
         elif ".ENTRY_" in key:
             approved[key] = ("A-1", "Peter 批准 A-1 入口池常量", "A-1 / F-6 / D594")
         else:
             raise RuntimeError("未登记来源的新增 public API，拒绝生成：" + key)
+    for _, name, _, _ in VOICE_ENTRY_POOL_ALLOWED:
+        approved["network.conet.chat.VoiceEntryPool." + name] = (
+            "D594", "Peter 批准 D594 公开入口池 API", "D594")
     entries = []
     for key in sorted(old):
         entries.append({"symbol_key": key, "status": "origin_main_legacy",
@@ -81,6 +223,15 @@ def public_allowlist(checker, root, origin_root):
             "quote": quote, "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
             "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a",
             "proposal_ref": proposal, "proposal_sha256": "见 D604 §3.2 批准出处登记"}})
+    pool_signatures = {
+        "network.conet.chat.VoiceEntryPool.next": "next(exclude: Set<String>, nowMs: Long? = null): N?",
+        "network.conet.chat.VoiceEntryPool.record": "record(domain: String, ms: Double, ok: Boolean, httpStatus: Int? = null, gotResponse: Boolean = false, businessError: String? = null, frameHadOtherSuccess: Boolean = false, nowMs: Long? = null): Unit",
+        "network.conet.chat.VoiceEntryPool.disqualify": "disqualify(domain: String)",
+    }
+    for entry in entries:
+        signature = pool_signatures.get(entry["symbol_key"])
+        if signature:
+            entry["approval"]["signature"] = signature
     return {"schema_version": 1, "repo": "chat-sdk-android", "origin_main_baseline_commit": "ORIGIN_MAIN",
             "extracted_by": "scripts/extract-public-api.py + source declaration mapping", "generated_by": "scripts/gen-freeze-pins.py",
             "entries": sorted(entries, key=lambda x: x["symbol_key"])}, old, now
