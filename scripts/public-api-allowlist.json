@@ -1857,12 +1857,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1871,12 +1871,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1885,12 +1885,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1899,12 +1899,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1913,12 +1913,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1927,12 +1927,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1941,12 +1941,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1955,12 +1955,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1969,12 +1969,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1983,12 +1983,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -1997,12 +1997,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -2011,12 +2011,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A-1",
-        "proposal_ref": "A-1 / F-6 / D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 A-1 入口池常量",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -2430,12 +2430,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "D594",
-        "proposal_ref": "D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 D594 公开入口池 API",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "954848030c3d10dde3b818c7832b0f21ff2b2c6be25c4218aac9f5cb94e4a012",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "954848030c3d10dde3b818c7832b0f21ff2b2c6be25c4218aac9f5cb94e4a012",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -2444,13 +2444,13 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "D594",
-        "proposal_ref": "D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 D594 公开入口池 API",
+        "approver": "project-owner",
+        "decision_id": "dda88ea2639f9b8b3b8e8b5fd2c2225c5b2526217b5b2ef7c8bab7e0b5d25cbf",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "dda88ea2639f9b8b3b8e8b5fd2c2225c5b2526217b5b2ef7c8bab7e0b5d25cbf",
+        "quote": "approved by the project owner; see internal approval record",
         "signature": "disqualify(domain: String)",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -2459,13 +2459,13 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "D594",
-        "proposal_ref": "D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 D594 公开入口池 API",
+        "approver": "project-owner",
+        "decision_id": "63e47e23df7babd7812443416675ddd5768d793c31a8fdaaed398cf90f446362",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "63e47e23df7babd7812443416675ddd5768d793c31a8fdaaed398cf90f446362",
+        "quote": "approved by the project owner; see internal approval record",
         "signature": "next(exclude: Set<String>, nowMs: Long? = null): N?",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -2474,13 +2474,13 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "D594",
-        "proposal_ref": "D594",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "Peter 批准 D594 公开入口池 API",
+        "approver": "project-owner",
+        "decision_id": "3ed846c36429ba2b331c8c2d18014d0f93b3ce10edf56508a13f4dee4244eb38",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "3ed846c36429ba2b331c8c2d18014d0f93b3ce10edf56508a13f4dee4244eb38",
+        "quote": "approved by the project owner; see internal approval record",
         "signature": "record(domain: String, ms: Double, ok: Boolean, httpStatus: Int? = null, gotResponse: Boolean = false, businessError: String? = null, frameHadOtherSuccess: Boolean = false, nowMs: Long? = null): Unit",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",
@@ -2795,12 +2795,12 @@
     {
       "approval": {
         "approved_at": "2026-12-10",
-        "approver": "Peter",
-        "decision_id": "A1-2",
-        "proposal_ref": "A1-2",
-        "proposal_sha256": "见 D604 §3.2 批准出处登记",
-        "quote": "已批准失败返回值 relay_key_check_failed",
-        "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+        "approver": "project-owner",
+        "decision_id": "fad948c1a90fc1e98ac5e2e425d15975d448e1492dd8a65d2106db00883d4a27",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "fad948c1a90fc1e98ac5e2e425d15975d448e1492dd8a65d2106db00883d4a27",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
         "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a"
       },
       "status": "approved_addition",

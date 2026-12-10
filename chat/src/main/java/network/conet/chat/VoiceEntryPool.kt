@@ -1,7 +1,7 @@
 package network.conet.chat
 
 /**
- * Per-call entry pool for media frames (A-1 + B6 §4 C1 / C1a / C1b).
+ * Per-call entry pool for media frames with bounded failure handling.
  *
  * Every frame still goes through a random entry, but only among a few entries
  * picked at random for this call whose post times are close to the fastest.

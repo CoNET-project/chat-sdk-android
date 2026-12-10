@@ -8,7 +8,7 @@
   },
   "baseline_sha256": "99135a9228fdfb5e6420fa45c5e84c5da6cd20824445aac7f55d5c1bf7a4e677",
   "public_api_allowlist_count": 729,
-  "public_api_allowlist_sha256": "0423dc638adff5d857ec4a3ecf69aceb19669c294e3a558f15e896a74ee3c674",
+  "public_api_allowlist_sha256": "2a22a4c0121fd83c8a76b26f36201632d60be8e0e44a4f2b90f51d647cd43738",
   "qa_identifier_list_sha256": "59253545f52a9d37dfa039264d43dc7535a9506d016d2c5d439ce1c631e95fdc",
   "schema_version": 1
 }

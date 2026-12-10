@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the root the current table was built from is the full table read, pinned to
  * that block, every page or nothing. A full read happens at least once a day.
  *
- * Trust (B6 §3 ③④): a changed table is written only when both official RPCs
+ * Trust rule: a changed table is written only when both official RPCs
  * (rpc1 and publicrpc) return the same storage root at the table's block. Every
  * row must prove its node: the encryption subkey keyID of the row's PGP key must
  * equal the row's domain, or the row is dropped. A failed read, an empty read, or a
@@ -175,7 +175,7 @@ object BeamioGuardianNodeWatch {
                 Log.w(TAG, "table refused: $it")
                 return
             }
-            // B6 §3 ③: a changed table is written only when both official RPCs give the same storage root at this block.
+            // A changed table is written only when both official RPCs give the same storage root at this block.
             if (root.isEmpty() || !rootsAgree(target, root)) return fail("storage root cross-check")
             val mailbox = runCatching { matchMailbox(ctx, nodes) }.getOrNull()
             if (!BeamioChatPgpStore.storeChainRoster(ctx, nodes, mailbox)) return fail("store")
@@ -206,7 +206,7 @@ object BeamioGuardianNodeWatch {
         Log.w(TAG, "$what failed; retry in ${backoff / 1000}s")
     }
 
-    /** B6 §3 ④: an empty read is refused; a 20+ table that falls below half is refused until a second read, 20 min later, returns the same count. */
+    /** An empty read is refused; a 20+ table that falls below half is refused until a second read, 20 min later, returns the same count. */
     internal fun shrinkRefusal(before: Int, after: Int, now: Long): String? {
         if (after == 0) return "empty read (current $before)"
         if (before < 20 || after >= before * 0.5) {
@@ -293,7 +293,7 @@ object BeamioGuardianNodeWatch {
         }
     }
 
-    /** B6 §3 ③ per row: a qualified domain label; a usable IP; a PGP public key whose encryption subkey keyID is the domain (case-insensitive). */
+    /** Each row needs a qualified domain label, a usable IP, and a PGP public key whose encryption subkey keyID is the domain (case-insensitive). */
     internal fun rowQualified(node: SiNode): Boolean {
         val domain = node.domain.uppercase()
         if (!DOMAIN_LABEL.matches(domain)) return false
@@ -382,7 +382,7 @@ object BeamioGuardianNodeWatch {
         }
     }
 
-    /** B6 §3 ③: the storage root at [block] must come back from every official RPC and equal [expect]. A missing answer fails. */
+    /** The storage root at [block] must come back from every official RPC and equal [expect]. A missing answer fails. */
     internal fun rootsAgree(block: Long, expect: String, io: BeamioGuardianNodeWatchIo = productionIo): Boolean =
         expect.isNotEmpty() && RPCS.all { endpoint -> (storageRoot(block, endpoint, io) as? Rpc.Ok)?.value == expect }
 
@@ -520,7 +520,7 @@ object BeamioGuardianNodeWatch {
     }
 
     /**
-     * Node-table `encodedKey` / PGP column decode (B6 §3 rule 15; three clients identical):
+     * Node-table `encodedKey` / PGP column decode (shared client rule):
      * ① strip all whitespace (space, tab, CR, LF);
      * ② if length mod 4 equals 1, drop the last character;
      * ③ length must then be a multiple of 4;

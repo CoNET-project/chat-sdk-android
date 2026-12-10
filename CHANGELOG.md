@@ -16,7 +16,7 @@
 - Voice V4 call path: require `relayArmor` on offer/accept channels, drop accept pay fields, and check ready keyIDs against the announced relay public keys.
 - Relay public-key format check, mailbox-node exclusion, and infrastructure node-table membership check; failed checks surface as `relay_key_check_failed`.
 - Admit a peer's `voice_end_v1` after answer when the four F7 conditions hold (signer, callId/sessionId, `to`, time window).
-- Trust the chain Guardian node table per row and cross-check the storage root; decode `encodedKey` per the B6 base64 rule (trim whitespace; drop one trailing character when length mod 4 is 1).
+- Trust the chain Guardian node table per row and cross-check the storage root; decode `encodedKey` with the normalized Base64 rule (trim whitespace; drop one trailing character when length mod 4 is 1).
 - Media entry selection uses `VoiceEntryPool` low-latency band rotation (A-1) instead of per-frame random entry.
 - Shared Voice V4 vector pack updated; test helpers that reset Guardian watch state moved out of main sources.
 - `sdkVersion` reports 0.2.40.

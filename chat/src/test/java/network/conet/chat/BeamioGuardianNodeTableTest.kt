@@ -15,7 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.util.Base64
 
 /**
- * Node table trust (B6 §3 ③④) and relay public-key checks. Chain calls go to a stub transport; nothing reaches the network.
+ * Node table trust and relay public-key checks. Chain calls go to a stub transport; nothing reaches the network.
  * The armor is a real public key from the voice V4 wire vectors (offer-accept.json, accept.ev). gpg reports its encryption
  * subkey 8FDE6A7CEEDB4623 and its primary key A6C80F466636E6AB.
  */

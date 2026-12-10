@@ -14,7 +14,7 @@ import java.util.Base64
 
 /**
  * Encoded-key decode cases from vectors/wire/infra-node-table.json,
- * driven by the live BB64E2DB230F4EA3 fixture (B6 §3 rule 15).
+ * driven by the live guardian-node fixture and the shared decode rule.
  */
 class BeamioGuardianEncodedKeyDecodeTest {
     private val loader = requireNotNull(javaClass.classLoader)

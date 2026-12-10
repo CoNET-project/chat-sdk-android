@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECTED_PINS_SHA256 = "635d7612e2cfdd0c0df2ce1a23d8bac023bf27e137ba364be08539c1a898ce48"
+EXPECTED_PINS_SHA256 = "11951ee8e1ef221e8f294ed27166791ec15d487b2f092bf3047adb8d344ceb71"
 ALLOWED_SOURCESETS = {"main", "test", "androidTest", "sharedAcceptance", "testFixtures"}
 COMMENT_PHRASES = [
     r"used by (?:the )?(?:unit )?tests?(?: only)?", r"for (?:the )?(?:unit )?tests?(?: only)?",
@@ -26,6 +26,15 @@ EXCLUDED_HOOKS = {
     "VoiceV4Wire.clearPeerRoutes", "VoiceV4Wire.relayNodeLoader", "VoiceV4Wire.relayRefreshOnce",
     "VoiceV4Wire.mailboxKeyLoader", "BeamioGuardianNodeWatch.resetForTests",
 }
+APPROVAL_REQUIRED_FIELDS = frozenset({
+    "approved_at", "approver", "decision_id", "proposal_ref", "proposal_sha256",
+    "quote", "source_doc", "source_doc_sha256",
+})
+APPROVAL_SIGNATURE_KEYS = frozenset({
+    "network.conet.chat.VoiceEntryPool.disqualify",
+    "network.conet.chat.VoiceEntryPool.next",
+    "network.conet.chat.VoiceEntryPool.record",
+})
 
 
 def sha(data):
@@ -435,6 +444,17 @@ def check_tree(root):
     new_a = [x for x in hits_a if x["id"] not in baseline_a]
     errors.extend(("t_class_comment", x["path"] + ":" + str(x["line"])) for x in new_a)
     errors.extend(legacy_marker_hits(root, cfg))
+    for entry in allowlist.get("entries", []):
+        if entry.get("status") != "approved_addition":
+            continue
+        key = str(entry.get("symbol_key", "<missing>"))
+        approval = entry.get("approval")
+        expected_fields = APPROVAL_REQUIRED_FIELDS | ({"signature"} if key in APPROVAL_SIGNATURE_KEYS else set())
+        if not isinstance(approval, dict) or set(approval) != expected_fields:
+            errors.append(("public_api_approval_fields", key))
+            continue
+        if approval.get("approver") != "project-owner":
+            errors.append(("public_api_approval_approver", key))
     all_decls = reference_counts(root, declarations(root, "chat/src/main/"))
     base_b = {x["id"] for x in baseline.get("rule_b_internal_symbols", [])}
     base_v = {x["id"] for x in baseline.get("rule_b_var_seams", [])}

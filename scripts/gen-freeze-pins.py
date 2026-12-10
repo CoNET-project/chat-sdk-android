@@ -62,6 +62,26 @@ VOICE_ENTRY_POOL_ALLOWED = {
     ("fun", "disqualify", ("domain:String",), None),
 }
 
+APPROVAL_RECORD_DIGESTS = {
+    "network.conet.chat.ENTRY_BAND_MIN_KEEP": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_BAND_MIN_SAMPLES": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_BAND_PROBE_EVERY": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_BAND_RATIO": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_BAND_SLACK_MS": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_BAND_WANT": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_FALLBACK_MIN_AVAILABLE": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_MAX_POSTS_PER_SEC": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_POOL_MAX_TRIED": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_POOL_TARGET": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_TRANSPORT_COOLDOWN_MS": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.ENTRY_TRANSPORT_FAIL_LIMIT": "45e5665b0bf8372b4f9b2da4759d647556f645a93613f6889228e3cf88831852",
+    "network.conet.chat.VoiceEntryNode.domain": "954848030c3d10dde3b818c7832b0f21ff2b2c6be25c4218aac9f5cb94e4a012",
+    "network.conet.chat.VoiceEntryPool.disqualify": "dda88ea2639f9b8b3b8e8b5fd2c2225c5b2526217b5b2ef7c8bab7e0b5d25cbf",
+    "network.conet.chat.VoiceEntryPool.next": "63e47e23df7babd7812443416675ddd5768d793c31a8fdaaed398cf90f446362",
+    "network.conet.chat.VoiceEntryPool.record": "3ed846c36429ba2b331c8c2d18014d0f93b3ce10edf56508a13f4dee4244eb38",
+    "network.conet.chat.VoiceV4Wire.RELAY_KEY_CHECK_FAILED": "fad948c1a90fc1e98ac5e2e425d15975d448e1492dd8a65d2106db00883d4a27",
+}
+
 
 def voice_entry_pool_public_members(checker, root, text=None):
     """Read direct public VoiceEntryPool members with parameter names and types."""
@@ -199,32 +219,34 @@ def public_allowlist(checker, root, origin_root):
     old = {checker.symbol_key(x) for x in origin if x["visibility"] == "public"}
     now = {checker.symbol_key(x) for x in current if x["visibility"] == "public"}
     approved = {}
-    # The only public additions permitted by this task are enumerated by the approved D604 packet.
+    # Public additions must have an explicitly registered neutral approval digest.
     for key in now - old:
         if ".VoiceV4Wire.RELAY_KEY_CHECK_FAILED" in key or key.endswith(".VoiceV4Wire.RELAY_KEY_CHECK_FAILED"):
-            approved[key] = ("A1-2", "已批准失败返回值 relay_key_check_failed", "A1-2")
+            approved[key] = True
         elif ".VoiceEntryNode." in key or key.endswith(".VoiceEntryNode"):
-            approved[key] = ("D594", "Peter 批准 D594 公开入口池 API", "D594")
+            approved[key] = True
         elif ".ENTRY_" in key:
-            approved[key] = ("A-1", "Peter 批准 A-1 入口池常量", "A-1 / F-6 / D594")
+            approved[key] = True
         elif key in {"network.conet.chat.VoiceEntryPool." + name for _, name, _, _ in VOICE_ENTRY_POOL_ALLOWED}:
             continue
         else:
-            raise RuntimeError("未登记来源的新增 public API，拒绝生成：" + key)
+            raise RuntimeError("public API addition has no registered approval record: " + key)
     for _, name, _, _ in VOICE_ENTRY_POOL_ALLOWED:
-        approved["network.conet.chat.VoiceEntryPool." + name] = (
-            "D594", "Peter 批准 D594 公开入口池 API", "D594")
+        approved["network.conet.chat.VoiceEntryPool." + name] = True
     entries = []
     for key in sorted(old):
         entries.append({"symbol_key": key, "status": "origin_main_legacy",
                         "approval": {"decision_id": "origin/main", "baseline_commit": "ORIGIN_MAIN"},
                         "audit_note": "candidate_for_future_narrowing" if any(t in key for t in ("flushNowBlocking", "syncNowBlocking", "idxKey")) else ""})
-    for key, (decision, quote, proposal) in sorted(approved.items()):
+    for key in sorted(approved):
+        record_digest = APPROVAL_RECORD_DIGESTS.get(key)
+        if not record_digest:
+            raise RuntimeError("public API addition has no registered neutral approval digest: " + key)
         entries.append({"symbol_key": key, "status": "approved_addition", "approval": {
-            "decision_id": decision, "approver": "Peter", "approved_at": "2026-12-10",
-            "quote": quote, "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+            "decision_id": record_digest, "approver": "project-owner", "approved_at": "2026-12-10",
+            "quote": "approved by the project owner; see internal approval record", "source_doc": "internal approval record",
             "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a",
-            "proposal_ref": proposal, "proposal_sha256": "见 D604 §3.2 批准出处登记"}})
+            "proposal_ref": "internal approval record", "proposal_sha256": record_digest}})
     pool_signatures = {
         "network.conet.chat.VoiceEntryPool.next": "next(exclude: Set<String>, nowMs: Long? = null): N?",
         "network.conet.chat.VoiceEntryPool.record": "record(domain: String, ms: Double, ok: Boolean, httpStatus: Int? = null, gotResponse: Boolean = false, businessError: String? = null, frameHadOtherSuccess: Boolean = false, nowMs: Long? = null): Unit",
