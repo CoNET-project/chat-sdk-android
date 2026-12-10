@@ -49,15 +49,7 @@ def baseline_scan(checker, root):
         if item["kind"] == "var" and item["visibility"] == "internal" and item["test_writes"] and not item["prod_writes"]:
             ident = "v:" + checker.sha((item["path"] + "\0" + checker.symbol_key(item) + "\0internal_var").encode())[:16]
             v.append({"id": ident, "path": item["path"], "owner": item["owner"], "symbol": item["symbol"], "kind": "internal_var"})
-    r = []
-    for rel in checker.files_under(root, "chat/src/test/"):
-        if not rel.endswith(".kt"): continue
-        text = checker.code_only(checker.get_text(root, rel))
-        for api in ("getDeclaredField", "getDeclaredMethod", "declaredMember"):
-            for _ in re.finditer(r"\b" + api + r"\b", text):
-                owner = os.path.splitext(os.path.basename(rel))[0]
-                ident = "r:" + checker.sha((rel + "\0" + owner + "\0" + api).encode())[:16]
-                r.append({"id": ident, "path": rel, "target_member": "*", "api": api})
+    r = checker.reflection_hits(root)
     return {"rule_a_comments": a, "rule_b_internal_symbols": b, "rule_b_var_seams": v,
             "rule_c_custom_conditionals": [], "rule_r_test_reflection": r}
 

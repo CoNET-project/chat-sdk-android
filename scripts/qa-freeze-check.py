@@ -289,6 +289,29 @@ def symbol_key(d):
     return d["owner"] + "." + d["symbol"]
 
 
+def reflection_hits(root):
+    hits = []
+    apis = ("getDeclaredField", "getDeclaredMethod", "declaredMember")
+    for prefix in ("chat/src/test/", "chat/src/androidTest/", "chat/src/sharedAcceptance/", "chat/src/testFixtures/"):
+        for rel in files_under(root, prefix):
+            if not rel.endswith(".kt"):
+                continue
+            raw = get_text(root, rel)
+            code = code_only(raw)
+            raw_lines = raw.splitlines()
+            for api in apis:
+                for match in re.finditer(r"\b" + api + r"\b", code):
+                    line_no = code.count("\n", 0, match.start()) + 1
+                    raw_line = raw_lines[line_no - 1] if line_no <= len(raw_lines) else ""
+                    context = re.sub(r"\s+", " ", raw_line.strip())
+                    target_match = re.search(r"\b" + api + r"\b\s*\(\s*([A-Za-z_][A-Za-z0-9_]*|\"[^\"]*\"|'[^']*')", raw_line)
+                    target = target_match.group(1) if target_match else context[:180]
+                    owner = os.path.splitext(os.path.basename(rel))[0]
+                    ident = "r:" + sha((rel + "\0" + owner + "\0" + api + "\0" + context + "\0" + target).encode())[:16]
+                    hits.append({"id": ident, "path": rel, "target_member": target, "api": api})
+    return hits
+
+
 def legacy_marker_hits(root, cfg):
     hits = []
     segments = {str(x).lower() for x in cfg.get("segment_words", [])}
@@ -375,17 +398,7 @@ def check_tree(root):
             if re.search(pattern, txt, re.S):
                 errors.append(("build_variant", "chat/build.gradle.kts:" + pattern))
     # Reflection in test sources is guarded by a pinned baseline, path + owner/member + API.
-    reflection = []
-    for prefix in ("chat/src/test/", "chat/src/androidTest/", "chat/src/sharedAcceptance/", "chat/src/testFixtures/"):
-      for rel in files_under(root, prefix):
-        if not rel.endswith(".kt"):
-            continue
-        text = code_only(get_text(root, rel))
-        for api in ("getDeclaredField", "getDeclaredMethod", "declaredMember"):
-            for m in re.finditer(r"\b" + api + r"\b", text):
-                owner = os.path.splitext(os.path.basename(rel))[0]
-                ident = "r:" + sha((rel + "\0" + owner + "\0" + api).encode())[:16]
-                reflection.append({"id": ident, "path": rel, "target_member": "*", "api": api})
+    reflection = reflection_hits(root)
     errors.extend(("test_reflection_private", x["path"] + ":" + x["api"]) for x in reflection if x["id"] not in base_r)
     counts = {"rule_a_comments": len(hits_a), "rule_b_internal_symbols": len(b_hits), "rule_b_var_seams": len(v_hits),
               "public_api_symbols": len(public), "test_reflection_private": len(reflection)}
