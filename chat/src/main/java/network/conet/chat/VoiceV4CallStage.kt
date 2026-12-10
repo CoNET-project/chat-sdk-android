@@ -71,7 +71,7 @@ object VoiceV4CallStage {
      * The other party recorded for the retained call of [owner] (lower-case EOA), or null when there is no live row for [owner] or no peer
      * was recorded. Protocol 5A F7 compares the signer of an end with this value.
      */
-    @Synchronized fun peerFor(owner: String, callId: String, sessionId: String, nowMs: Long): String? {
+    @Synchronized internal fun peerFor(owner: String, callId: String, sessionId: String, nowMs: Long): String? {
         if (!hasRetainedFor(owner, callId, sessionId, nowMs)) return null
         val k = key(callId, sessionId) ?: return null
         return retained[k]?.peer?.takeIf { it.isNotEmpty() }
