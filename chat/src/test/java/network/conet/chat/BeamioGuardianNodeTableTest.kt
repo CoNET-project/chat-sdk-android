@@ -251,3 +251,14 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
         assertEquals(0, refreshes)
     }
 }
+
+internal fun BeamioGuardianNodeWatch.resetForTests() {
+    transport = null
+    pause = { Thread.sleep(it) }
+    pendingShrink = null
+    lastFullRead = 0L
+    lastOnDemand = 0L
+    failures = 0
+    notBefore = 0L
+    proofUnsupported = false
+}

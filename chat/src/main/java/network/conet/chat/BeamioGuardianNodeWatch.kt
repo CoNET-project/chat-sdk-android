@@ -2,6 +2,7 @@ package network.conet.chat
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import network.conet.chat.BeamioChatPgpStore.SiNode
 import network.conet.chat.nativekey.NativeWallet
 import network.conet.chat.nativekey.NativeWalletVault
@@ -78,30 +79,18 @@ object BeamioGuardianNodeWatch {
      */
     @Volatile var onRosterStored: ((Context) -> Unit)? = null
     @Volatile private var lastPoll = 0L
-    @Volatile private var lastFullRead = 0L
-    @Volatile private var lastOnDemand = 0L
-    @Volatile private var failures = 0
-    @Volatile private var notBefore = 0L
-    @Volatile private var proofUnsupported = false
-    private var pendingShrink: Pair<Int, Long>? = null
+    @Volatile @VisibleForTesting internal var lastFullRead = 0L
+    @Volatile @VisibleForTesting internal var lastOnDemand = 0L
+    @Volatile @VisibleForTesting internal var failures = 0
+    @Volatile @VisibleForTesting internal var notBefore = 0L
+    @Volatile @VisibleForTesting internal var proofUnsupported = false
+    @VisibleForTesting internal var pendingShrink: Pair<Int, Long>? = null
 
     /** RPC POST seam for tests: (endpoint, JSON body) to (HTTP status, text), or null for no answer. Null field = the real network. */
     @Volatile internal var transport: ((String, String) -> Pair<Int, String>?)? = null
 
     /** Wait between page retries. Tests replace it with a no-op. */
     internal var pause: (Long) -> Unit = { Thread.sleep(it) }
-
-    /** Clears the in-memory state. Tests only. */
-    internal fun resetForTests() {
-        transport = null
-        pause = { Thread.sleep(it) }
-        pendingShrink = null
-        lastFullRead = 0L
-        lastOnDemand = 0L
-        failures = 0
-        notBefore = 0L
-        proofUnsupported = false
-    }
 
     /** One decoded page: the rows that pass the per-row rules, and the raw row count that drives paging. */
     internal class Page(val nodes: List<SiNode>, val raw: Int)
