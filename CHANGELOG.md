@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.42
+
+- `sdkVersion` reports 0.2.42. The hello capability list is unchanged from 0.2.40.
+- This version number skips 0.2.41 on purpose: a shell pin already used the label `0.2.42` for an AAR built from uncommitted sources at `3971229`. Formalising that same version in this repository keeps one coordinate for consumers and avoids publishing a third intermediate label.
+- Repository tooling: freeze-check self-test fixture and the QA identifier list expect `VERSION_NAME` `0.2.42`.
+- Version 0.2.42 is not tagged and no AAR for it has been published to Maven in this change.
+
+## 0.2.40
+
+- Voice V4 call path: require `relayArmor` on offer/accept channels, drop accept pay fields, and check ready keyIDs against the announced relay public keys.
+- Relay public-key format check, mailbox-node exclusion, and infrastructure node-table membership check; failed checks surface as `relay_key_check_failed`.
+- Admit a peer's `voice_end_v1` after answer when the four F7 conditions hold (signer, callId/sessionId, `to`, time window).
+- Trust the chain Guardian node table per row and cross-check the storage root; decode `encodedKey` per the B6 base64 rule (trim whitespace; drop one trailing character when length mod 4 is 1).
+- Media entry selection uses `VoiceEntryPool` low-latency band rotation (A-1) instead of per-frame random entry.
+- Shared Voice V4 vector pack updated; test helpers that reset Guardian watch state moved out of main sources.
+- `sdkVersion` reports 0.2.40.
+
 ## 0.2.39
 
 - The restore machine's test seams (crash points, external-write helper, counters and the observed machine) moved from the production source set to the shared acceptance source set. The production restore machine is intended to be behaviour-neutral; the counters are derived on the test side and checked against the shared vector.
