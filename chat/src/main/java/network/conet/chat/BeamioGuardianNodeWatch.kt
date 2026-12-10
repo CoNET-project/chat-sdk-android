@@ -1,15 +1,21 @@
 package network.conet.chat
 
 import android.content.Context
-import android.util.Base64
 import android.util.Log
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import network.conet.chat.BeamioChatPgpStore.SiNode
 import network.conet.chat.nativekey.NativeWallet
 import network.conet.chat.nativekey.NativeWalletVault
+import org.bouncycastle.openpgp.PGPPublicKey
+import org.bouncycastle.openpgp.PGPPublicKeyRing
+import org.bouncycastle.openpgp.PGPUtil
+import org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * CoNET DePIN node table, kept by the SDK from the chain (same rules as the
@@ -19,21 +25,31 @@ import network.conet.chat.nativekey.NativeWalletVault
  * storage without an event. Each poll reads the contract's storage root
  * (`eth_getProof` → `storageHash`) at head − 2 blocks; only when it differs from
  * the root the current table was built from is the full table read, pinned to
- * that block, every page or nothing. Without `eth_getProof`, contract logs plus a
- * short block scan detect changes. A full read happens at least once a day. An
- * empty read, or a drop below half of a 20+ table without a confirming read 20
- * minutes later, is refused.
+ * that block, every page or nothing. A full read happens at least once a day.
+ *
+ * Trust (B6 §3 ③④): a changed table is written only when both official RPCs
+ * (rpc1 and publicrpc) return the same storage root at the table's block. Every
+ * row must prove its node: the encryption subkey keyID of the row's PGP key must
+ * equal the row's domain, or the row is dropped. A failed read, an empty read, or a
+ * drop below half of a 20+ table without a confirming read 20 minutes later is
+ * refused, and the table already held stays.
  *
  * The table is cached ([BeamioChatPgpStore.storeChainRoster]), so a push wake
  * starts from the cache and checks the chain in the background. Removed nodes
  * leave [BeamioEntryPool] at once; new ones enter only after a probe.
- * Polls only while the SDK is active (driven by the pool). Public RPC only.
+ * Polls only while the SDK is active (driven by the pool).
  */
 object BeamioGuardianNodeWatch {
     private const val TAG = "BeamioGuardian"
     private const val CONTRACT = "0xBC6b53065b5647261396d002bDBA0d3396E0722f"
     private const val GET_ALL_NODES = "4272c81e" // getAllNodes(uint256,uint256)
-    private val RPCS = arrayOf("https://rpc1.conet.network")
+
+    /** Official CoNET RPCs, as the iOS SDK lists them. Reads try them in order; a table change needs both to agree on the storage root. */
+    private val RPCS = arrayOf("https://rpc1.conet.network", "https://publicrpc.conet.network")
+
+    /** The node identifier: an upper-case DNS label. */
+    private val DOMAIN_LABEL = Regex("[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?")
+
     private const val CONFIRMATIONS = 2
     private const val POLL_MS = 30_000L
     private const val PAGE = 100
@@ -44,6 +60,12 @@ object BeamioGuardianNodeWatch {
     private const val FAIL_BACKOFF_BASE_MS = 30_000L
     private const val FAIL_BACKOFF_MAX_MS = 15 * 60_000L
     private const val SHRINK_CONFIRM_MS = 20 * 60_000L
+
+    /** 中继公钥检查: a miss waits at most this long for one on-demand refresh. */
+    private const val ON_DEMAND_WAIT_MS = 8_000L
+
+    /** At most one on-demand refresh per span, so unknown keys cannot drive full reads. */
+    private const val ON_DEMAND_COOLDOWN_MS = 60_000L
     private const val PREFS = "beamio_guardian_watch"
 
     private val executor = Executors.newSingleThreadExecutor { r ->
@@ -57,12 +79,32 @@ object BeamioGuardianNodeWatch {
     @Volatile var onRosterStored: ((Context) -> Unit)? = null
     @Volatile private var lastPoll = 0L
     @Volatile private var lastFullRead = 0L
+    @Volatile private var lastOnDemand = 0L
     @Volatile private var failures = 0
     @Volatile private var notBefore = 0L
     @Volatile private var proofUnsupported = false
     private var pendingShrink: Pair<Int, Long>? = null
 
-    private data class Row(val node: BeamioChatPgpStore.SiNode, val armor: String)
+    /** RPC POST seam for tests: (endpoint, JSON body) to (HTTP status, text), or null for no answer. Null field = the real network. */
+    @Volatile internal var transport: ((String, String) -> Pair<Int, String>?)? = null
+
+    /** Wait between page retries. Tests replace it with a no-op. */
+    internal var pause: (Long) -> Unit = { Thread.sleep(it) }
+
+    /** Clears the in-memory state. Tests only. */
+    internal fun resetForTests() {
+        transport = null
+        pause = { Thread.sleep(it) }
+        pendingShrink = null
+        lastFullRead = 0L
+        lastOnDemand = 0L
+        failures = 0
+        notBefore = 0L
+        proofUnsupported = false
+    }
+
+    /** One decoded page: the rows that pass the per-row rules, and the raw row count that drives paging. */
+    internal class Page(val nodes: List<SiNode>, val raw: Int)
 
     private sealed class Rpc {
         data class Ok(val value: Any) : Rpc()
@@ -135,16 +177,16 @@ object BeamioGuardianNodeWatch {
             }
             if (System.currentTimeMillis() - lastFullRead < MIN_FULL_READ_MS && cached.isNotEmpty()) return
             lastFullRead = System.currentTimeMillis()
-            val rows = readAll(target) ?: return fail("getAllNodes")
-            shrinkRefusal(cached.size, rows.size)?.let {
+            val nodes = readAll(target) ?: return fail("getAllNodes")
+            shrinkRefusal(cached.size, nodes.size, System.currentTimeMillis())?.let {
                 Log.w(TAG, "table refused: $it")
                 return
             }
-            val nodes = rows.map { it.node }
-            val mailbox = matchMailbox(ctx, rows)
+            // B6 §3 ③: a changed table is written only when both official RPCs give the same storage root at this block.
+            if (root.isEmpty() || !rootsAgree(target, root)) return fail("storage root cross-check")
+            val mailbox = runCatching { matchMailbox(ctx, nodes) }.getOrNull()
             if (!BeamioChatPgpStore.storeChainRoster(ctx, nodes, mailbox)) return fail("store")
             onRosterStored?.invoke(ctx)
-            if (root.isEmpty() && !proofUnsupported) (storageRoot(target) as? Rpc.Ok)?.let { root = it.value as String }
             prefs.edit().putString("root", root).putLong("block", target)
                 .putLong("builtAt", System.currentTimeMillis()).apply()
             failures = 0
@@ -171,7 +213,8 @@ object BeamioGuardianNodeWatch {
         Log.w(TAG, "$what failed; retry in ${backoff / 1000}s")
     }
 
-    private fun shrinkRefusal(before: Int, after: Int): String? {
+    /** B6 §3 ④: an empty read is refused; a 20+ table that falls below half is refused until a second read, 20 min later, returns the same count. */
+    internal fun shrinkRefusal(before: Int, after: Int, now: Long): String? {
         if (after == 0) return "empty read (current $before)"
         if (before < 20 || after >= before * 0.5) {
             pendingShrink = null
@@ -179,14 +222,88 @@ object BeamioGuardianNodeWatch {
         }
         val p = pendingShrink
         if (p != null && p.first == after) {
-            if (System.currentTimeMillis() - p.second >= SHRINK_CONFIRM_MS) {
+            if (now - p.second >= SHRINK_CONFIRM_MS) {
                 pendingShrink = null
                 return null
             }
             return "shrink $before→$after awaiting confirmation"
         }
-        pendingShrink = after to System.currentTimeMillis()
+        pendingShrink = after to now
         return "shrink $before→$after; needs a second read in 20 min"
+    }
+
+    // ---- 中继公钥检查 (internal; not wired to the offer or accept verdict in this batch) ----------
+
+    /**
+     * 中继公钥检查: true only when [armor]'s encryption subkey keyID is the domain of a qualified row of the chain table. On a
+     * miss the table is refreshed once on demand and judged again. Must not run on the main thread or on the watcher thread: a miss
+     * waits up to [ON_DEMAND_WAIT_MS].
+     */
+    internal fun relayKeyCheck(
+        armor: String,
+        loadNodes: () -> List<SiNode>,
+        refreshOnce: () -> Unit,
+    ): Boolean {
+        val keyId = keyIdOfArmor(armor) ?: return false
+        if (listed(loadNodes(), keyId)) return true
+        refreshOnce()
+        return listed(loadNodes(), keyId)
+    }
+
+    /** [relayKeyCheck] against the SDK's stored chain table. */
+    internal fun relayKeyIsInfrastructure(context: Context, armor: String): Boolean {
+        val ctx = context.applicationContext
+        return relayKeyCheck(
+            armor,
+            loadNodes = { BeamioChatPgpStore.loadSiNodes(ctx) },
+            refreshOnce = { refreshOnDemand(ctx) },
+        )
+    }
+
+    private fun listed(nodes: List<SiNode>, keyId: String): Boolean =
+        nodes.any { it.domain.uppercase() == keyId && rowQualified(it) }
+
+    /** One background refresh for a miss, at most once per [ON_DEMAND_COOLDOWN_MS]. Waits at most [ON_DEMAND_WAIT_MS]; a slower poll finishes on its own. */
+    private fun refreshOnDemand(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastOnDemand < ON_DEMAND_COOLDOWN_MS) return
+        lastOnDemand = now
+        val done = executor.submit(Runnable { poll(ctx, "on demand") })
+        try {
+            done.get(ON_DEMAND_WAIT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+        } catch (_: Exception) {
+        }
+    }
+
+    /** B6 §3 ③ per row: a qualified domain label; a usable IP; a PGP public key whose encryption subkey keyID is the domain (case-insensitive). */
+    internal fun rowQualified(node: SiNode): Boolean {
+        val domain = node.domain.uppercase()
+        if (!DOMAIN_LABEL.matches(domain)) return false
+        if (BeamioSiCipherPost.normalizeIp(node.ip) == null) return false
+        return keyIdOfArmor(node.armoredPublicKey) == domain
+    }
+
+    /** keyID (upper-case hex) of the first encryption-capable subkey of a PGP public key armor; null when it does not parse or has none. */
+    internal fun keyIdOfArmor(armor: String): String? {
+        if (!armor.contains("BEGIN PGP PUBLIC KEY")) return null
+        return try {
+            val ring = PGPPublicKeyRing(
+                PGPUtil.getDecoderStream(ByteArrayInputStream(armor.toByteArray(Charsets.UTF_8))),
+                BcKeyFingerprintCalculator(),
+            )
+            val keys = ring.publicKeys
+            var found: String? = null
+            while (keys.hasNext() && found == null) {
+                val key = keys.next() as PGPPublicKey
+                if (!key.isMasterKey && key.isEncryptionKey) {
+                    found = java.lang.Long.toHexString(key.keyID).uppercase().padStart(16, '0')
+                }
+            }
+            found
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // ---- chain reads ---------------------------------------------------------------
@@ -197,14 +314,21 @@ object BeamioGuardianNodeWatch {
         ((rpc("eth_blockNumber", JSONArray()) as? Rpc.Ok)?.value as? String)
             ?.removePrefix("0x")?.toLongOrNull(16)
 
-    private fun storageRoot(block: Long): Rpc =
-        when (val r = rpc("eth_getProof", JSONArray().put(CONTRACT).put(JSONArray()).put(hexQ(block)))) {
+    /** The contract's storage hash at [block], from [endpoint] when given, else from the first RPC that answers. */
+    private fun storageRoot(block: Long, endpoint: String? = null): Rpc {
+        val params = JSONArray().put(CONTRACT).put(JSONArray()).put(hexQ(block))
+        return when (val r = if (endpoint == null) rpc("eth_getProof", params) else rpcVia(endpoint, "eth_getProof", params)) {
             is Rpc.Ok -> {
                 val h = (r.value as? JSONObject)?.optString("storageHash").orEmpty()
                 if (h.length == 66 && h.startsWith("0x")) Rpc.Ok(h.lowercase()) else Rpc.Failed
             }
             else -> r
         }
+    }
+
+    /** B6 §3 ③: the storage root at [block] must come back from every official RPC and equal [expect]. A missing answer fails. */
+    internal fun rootsAgree(block: Long, expect: String): Boolean =
+        expect.isNotEmpty() && RPCS.all { endpoint -> (storageRoot(block, endpoint) as? Rpc.Ok)?.value == expect }
 
     private fun contractTouched(from: Long, to: Long): Boolean? {
         var a = from + 1
@@ -227,80 +351,91 @@ object BeamioGuardianNodeWatch {
         return false
     }
 
-    /** Every page at [block], or null. A partial list never reaches the table. */
-    private fun readAll(block: Long): List<Row>? {
-        val all = ArrayList<Row>()
+    /**
+     * Every page at [block], or null. A partial list never reaches the table. Paging advances by the raw row count, so a row
+     * that fails the per-row rules does not end the read.
+     */
+    internal fun readAll(block: Long): List<SiNode>? {
+        val all = ArrayList<SiNode>()
         val seen = HashSet<String>()
         var start = 0
         repeat(100) {
-            var page: List<Row>? = null
+            var page: Page? = null
             for (attempt in 1..3) {
                 val data = "0x$GET_ALL_NODES${start.toString(16).padStart(64, '0')}${PAGE.toString(16).padStart(64, '0')}"
                 val call = JSONObject().put("to", CONTRACT).put("data", data)
                 val hex = (rpc("eth_call", JSONArray().put(call).put(hexQ(block))) as? Rpc.Ok)?.value as? String
-                val rows = hex?.takeIf { it.startsWith("0x") && it.length % 2 == 0 }
+                val bytes = hex?.takeIf { it.startsWith("0x") && it.length % 2 == 0 }
                     ?.removePrefix("0x")?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
-                    ?.let { decode(it) }
-                if (rows != null) {
-                    page = rows
-                    break
-                }
-                Thread.sleep(1_000L * attempt)
+                page = bytes?.let { decode(it) }
+                if (page != null) break
+                pause(1_000L * attempt)
             }
-            val rows = page ?: return null
-            if (rows.isEmpty()) return all
-            rows.forEach { if (seen.add(it.node.ip)) all.add(it) }
-            if (rows.size < PAGE) return all
-            start += rows.size
+            val got = page ?: return null
+            if (got.raw == 0) return all
+            got.nodes.forEach { if (seen.add(it.ip)) all.add(it) }
+            if (got.raw < PAGE) return all
+            start += got.raw
         }
         return null
     }
 
     private fun rpc(method: String, params: JSONArray): Rpc {
-        val payload = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
         for (endpoint in RPCS) {
-            try {
-                val conn = (BeamioSiEndpoint.openRegistryRpc(endpoint) ?: continue).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 12_000
-                    readTimeout = 20_000
-                    doOutput = true
-                    setRequestProperty("content-type", "application/json")
-                }
-                val text = try {
-                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                    if (conn.responseCode !in 200..299) continue
-                    conn.inputStream.bufferedReader().use { it.readText() }
-                } finally {
-                    conn.disconnect()
-                }
-                val obj = JSONObject(text)
-                obj.optJSONObject("error")?.let { err ->
-                    val msg = err.optString("message").lowercase()
-                    if (err.optInt("code") == -32601 || "not found" in msg || "not supported" in msg || "does not exist" in msg) {
-                        return Rpc.Unsupported
-                    }
-                    return@let
-                }
-                if (obj.has("error")) continue
-                val result = obj.opt("result")
-                if (result != null && result != JSONObject.NULL) return Rpc.Ok(result)
-            } catch (_: Exception) {
-            }
+            val r = rpcVia(endpoint, method, params)
+            if (r != Rpc.Failed) return r
         }
         return Rpc.Failed
     }
 
+    /** One call at one endpoint: a value, [Rpc.Unsupported] when the node lacks the method, or [Rpc.Failed]. */
+    private fun rpcVia(endpoint: String, method: String, params: JSONArray): Rpc {
+        val payload = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params).toString()
+        val reply = runCatching { post(endpoint, payload) }.getOrNull() ?: return Rpc.Failed
+        if (reply.first !in 200..299) return Rpc.Failed
+        val obj = try { JSONObject(reply.second) } catch (_: Exception) { return Rpc.Failed }
+        val err = obj.optJSONObject("error")
+        if (err != null) {
+            val msg = err.optString("message").lowercase()
+            if (err.optInt("code") == -32601 || "not found" in msg || "not supported" in msg || "does not exist" in msg) {
+                return Rpc.Unsupported
+            }
+            return Rpc.Failed
+        }
+        if (obj.has("error")) return Rpc.Failed
+        val result = obj.opt("result")
+        return if (result != null && result != JSONObject.NULL) Rpc.Ok(result) else Rpc.Failed
+    }
+
+    /** The POST itself: the test seam when set, else the real network. Null when no connection can be made. */
+    private fun post(endpoint: String, payload: String): Pair<Int, String>? {
+        transport?.let { return it(endpoint, payload) }
+        val conn = BeamioSiEndpoint.openRegistryRpc(endpoint) ?: return null
+        return try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 20_000
+            conn.doOutput = true
+            conn.setRequestProperty("content-type", "application/json")
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
+            code to text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     // ---- ABI ------------------------------------------------------------------------
 
-    private fun decode(bytes: ByteArray): List<Row>? {
+    internal fun decode(bytes: ByteArray): Page? {
         val outer = u256(bytes, 0) ?: return null
         if (outer + 32 > bytes.size) return null
         val n = u256(bytes, outer) ?: return null
         if (n > 1000) return null
-        if (n == 0) return emptyList()
+        if (n == 0) return Page(emptyList(), 0)
         val heads = outer + 32
-        val out = ArrayList<Row>()
+        val out = ArrayList<SiNode>()
         for (i in 0 until n) {
             val rel = u256(bytes, heads + 32 * i) ?: return null
             val tup = heads + rel
@@ -310,21 +445,27 @@ object BeamioGuardianNodeWatch {
             val ipRaw = readString(bytes, tup, 3) ?: return null
             val region = readString(bytes, tup, 4) ?: return null
             val ip = BeamioSiCipherPost.normalizeIp(ipRaw) ?: continue
-            out.add(Row(BeamioChatPgpStore.SiNode(ip = ip, domain = pgpKey.trim().take(256), region = region.trim().take(64)), armorFromBase64(pgp)))
+            val node = SiNode(
+                ip = ip,
+                domain = pgpKey.trim().take(256),
+                region = region.trim().take(64),
+                armoredPublicKey = armorFromBase64(pgp),
+            )
+            if (rowQualified(node)) out.add(node)
         }
-        return out
+        return Page(out, n)
     }
 
-    private fun matchMailbox(ctx: Context, rows: List<Row>): String? {
+    private fun matchMailbox(ctx: Context, rows: List<SiNode>): String? {
         // add6 (J753 ②): the route of the current account's group; with no current account there is no route, so no match.
         val account = (NativeWallet.vault(ctx).snapshotState() as? NativeWalletVault.State.Ready)?.eoa?.lowercase() ?: return null
         val route = normalizeArmor(try { BeamioChatPgpStore.loadRouteForAccount(ctx, account) } catch (_: Exception) { "" })
         if (!route.contains("BEGIN PGP PUBLIC KEY")) return null
-        return rows.firstOrNull { normalizeArmor(it.armor) == route }?.node?.ip
+        return rows.firstOrNull { normalizeArmor(it.armoredPublicKey) == route }?.ip
     }
 
     private fun armorFromBase64(raw: String): String = try {
-        String(Base64.decode(raw.filter { !it.isWhitespace() }, Base64.DEFAULT), Charsets.UTF_8)
+        String(java.util.Base64.getMimeDecoder().decode(raw), Charsets.UTF_8)
     } catch (_: Exception) {
         ""
     }
