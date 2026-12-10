@@ -9,6 +9,8 @@ import org.junit.Before
 import org.junit.Test
 
 class VoiceV4R4Test {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val vector by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/native-bridge-r4.json")!!.readText()) }
     private val now = 1796256001000L
     private val calleeKey = ByteArray(32) { 0x22 }

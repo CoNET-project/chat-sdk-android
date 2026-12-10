@@ -419,6 +419,7 @@ object BeamioConetChatModule {
         }
         // the saved phrase is read once at start-up, in the background; the page gets the cached answer.
         appContext = ctxIn
+        BeamioGuardianNodeWatch.bindContext(ctxIn)
         installSignAbsentAnswer(ctxIn)
         ensurePreread(ctxIn, "command")
         // Warm-up: the wallet snapshot, then the public identity snapshot, then the K trigger below, one after the other on the one
@@ -1250,6 +1251,7 @@ object BeamioConetChatModule {
         val ctx = context.applicationContext
         val ownerGenerationAtStart = network.conet.chat.nativekey.AccountPointerEvents.generation()
         appContext = ctx
+        BeamioGuardianNodeWatch.bindContext(ctx)
         installSignAbsentAnswer(ctx)
         ensurePreread(ctx, "startFromStore")
         val existing = currentSession()
@@ -1686,6 +1688,7 @@ object BeamioConetChatModule {
     fun appForeground(context: Context, reason: String = "foreground") {
         val ctx = context.applicationContext
         if (appContext == null) appContext = ctx
+        BeamioGuardianNodeWatch.bindContext(ctx)
         ensurePreread(ctx, "foreground")
         main.post {
             lifecycleKnown = true
@@ -3551,6 +3554,7 @@ object BeamioConetChatModule {
             fail("recipient_mailbox_unknown")
             return
         }
+        BeamioGuardianNodeWatch.recordPeerRouteArmor(to.optString("eoaAddress", ""), mailboxRoute)
         val host = BeamioOpenPgpHost.shared(ctx)
         BeamioConetChatSignBroker.requestEip191(payload) { signResult ->
             val signature = signResult.getOrElse {
@@ -4619,6 +4623,10 @@ object BeamioConetChatModule {
             }
             is SenderReceipt.SetResult.Ok -> {
                 s!!.receipts.setRoutes(r.routes)
+                for ((addr, row) in r.routes) {
+                    val router = row.optString("routerArmoredPublicKey", "")
+                    if (router.isNotEmpty()) BeamioGuardianNodeWatch.recordPeerRouteArmor(addr, router)
+                }
                 Log.i(TAG, "setRoutes accepted=${r.accepted} dropped=${r.dropped}")
                 ack(reqId, true, result = JSONObject().put("accepted", r.accepted).put("dropped", r.dropped))
             }

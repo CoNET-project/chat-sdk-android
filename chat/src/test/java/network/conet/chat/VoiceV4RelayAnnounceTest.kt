@@ -11,6 +11,8 @@ import org.junit.Test
 
 /** Relay announcement on the Android SDK: accept ev/eV carry a signed `relay`; offer cv/cV must not. */
 class VoiceV4RelayAnnounceTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val bridgeVector by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/native-bridge-r4.json")!!.readText()) }
     private val relayVector by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/relay-announce.json")!!.readText()) }
     private val canonical by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/crypto/canonical.json")!!.readText()) }

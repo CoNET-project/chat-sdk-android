@@ -10,6 +10,8 @@ import org.junit.Test
 
 /** Product [VoiceV4InboundAdmission] + retain registry (protocol 5A / D91 cont.3). */
 class VoiceV4InboundAdmissionTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val fixture by lazy {
         JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText())
     }

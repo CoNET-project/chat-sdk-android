@@ -172,6 +172,11 @@ object VoiceV4Wire {
         if (!channelOk(cv, "cv", callId, sessionId, from, expires, nowMs) ||
             !channelOk(cV, "cV", callId, sessionId, from, expires, nowMs)) return "channel"
         if (recover(offerCanonical(offer), string(offer, "sig") ?: "") != from) return "signature"
+        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cv, "relayArmor") ?: return "relay_key", localEoa, from) ||
+            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cV, "relayArmor") ?: return "relay_key", localEoa, from)
+        ) {
+            return "relay_key"
+        }
         null
     } catch (_: Exception) { "malformed" }
     }
@@ -179,7 +184,7 @@ object VoiceV4Wire {
     /** Revalidates the retained offer before accepting the accept signature. */
     fun verifyAccept(offer: JSONObject, accept: JSONObject, localEoa: String, nowMs: Long): String? {
         return try {
-        verifyOffer(offer, string(offer, "to") ?: "", nowMs)?.let { return "offer:$it" }
+        verifyOffer(offer, string(offer, "to") ?: "", nowMs)?.let { return if (it == "relay_key") it else "offer:$it" }
         if (accept.toString().toByteArray(Charsets.UTF_8).size > MAX_SIGNAL_BYTES) return "too_large"
         if (keys(accept) != acceptKeys || number(accept, "proto") != 4L || string(accept, "type") != "voice_call_accept_v1") return "shape"
         val from = string(accept, "from") ?: return "from"
@@ -197,6 +202,11 @@ object VoiceV4Wire {
             if (!channelOk(c, role, offer.getString("callId"), offer.getString("sessionId"), from, expires, nowMs)) return "channel"
         }
         if (recover(acceptCanonical(offer, accept), string(accept, "sig") ?: "") != from) return "signature"
+        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(ev, "relayArmor") ?: return "relay_key", localEoa, from) ||
+            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(eV, "relayArmor") ?: return "relay_key", localEoa, from)
+        ) {
+            return "relay_key"
+        }
         null
     } catch (_: Exception) { "malformed" }
     }

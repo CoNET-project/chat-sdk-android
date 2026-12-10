@@ -5,6 +5,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceV4OfferAdmissionTest {
+    @get:org.junit.Rule
+    val relayFixtures = network.conet.chat.VoiceV4RelayTestFixtures.rule()
     private val offer = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText()).getJSONObject("offer")
     private val now = 1796256001000L
 

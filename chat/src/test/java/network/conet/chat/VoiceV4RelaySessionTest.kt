@@ -5,6 +5,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceV4RelaySessionTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     @Test fun fourBoundReceiveChannelsAndTheirNegatives() {
         val wire = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText())
         val offer = wire.getJSONObject("offer")

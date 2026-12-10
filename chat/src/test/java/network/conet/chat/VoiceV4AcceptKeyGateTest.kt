@@ -9,6 +9,8 @@ import org.junit.Test
 
 /** The accept front gate: a call is accepted only after its caller key judgement passed (pass_*); any other state is refused with not_approved. */
 class VoiceV4AcceptKeyGateTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val vector by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/native-bridge-r4.json")!!.readText()) }
     private val now = 1796256001000L
     private val calleeKey = ByteArray(32) { 0x22 }

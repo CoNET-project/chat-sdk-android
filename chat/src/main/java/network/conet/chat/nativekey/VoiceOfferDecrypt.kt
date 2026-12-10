@@ -75,6 +75,7 @@ object VoiceOfferDecrypt {
      * envelope and the inner offer signatures are checked before returning a caller identity.
      */
     fun decryptVerifiedV4Offer(app: Context, armoredCiphertext: String, localEoa: String, nowMs: Long): V4Result {
+        network.conet.chat.BeamioGuardianNodeWatch.bindContext(app)
         val verified = verifyV4(decryptVoiceOffer(app, armoredCiphertext), localEoa, nowMs)
         if (verified is V4Result.Verified) {
             val createdAt = (verified.offer.opt("createdAt") as? Number)?.toLong()

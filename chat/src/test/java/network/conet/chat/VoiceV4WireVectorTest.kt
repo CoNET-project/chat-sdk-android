@@ -7,6 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceV4WireVectorTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val fixture: JSONObject by lazy {
         JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText())
     }

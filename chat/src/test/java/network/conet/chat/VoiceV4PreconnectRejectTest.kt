@@ -39,6 +39,8 @@ import java.util.Date
  * (`voiceV4PreparePreconnectReject`) needs a Context and the shared OpenPGP host, so the JVM cases run the seam behind it.
  */
 class VoiceV4PreconnectRejectTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val day = 86_400_000L
     /** The clock of the frozen offer: the offer is valid at this time and expires after it. */
     private val now = 1796256001000L

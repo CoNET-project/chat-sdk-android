@@ -18,6 +18,9 @@ import org.junit.Test
  * local payCanonical retention, and voice_channel_ready_v3 relay keyID consistency.
  */
 class VoiceV4R7ClosedSetCanonicalTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
+
     private val loader = requireNotNull(javaClass.classLoader)
 
     private fun readJson(relPath: String): JSONObject =
