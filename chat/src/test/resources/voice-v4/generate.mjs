@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Wallet, verifyMessage, isAddress } from 'ethers';
 import * as openpgp from 'openpgp';
 import { makeMediaVectors } from './media-vectors.mjs';
+import { makeMediaCodecVectors } from './media-codec-vectors.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const check = process.argv.includes('--check');
@@ -551,6 +552,7 @@ const output={
  'wire/listen-pay.json':listenPay,
  'wire/infra-node-table.json':infraTable,
  'lifecycle/cvc2-bytes.json':makeMediaVectors(channels,createdAt),
+ ...makeMediaCodecVectors(),
  'lifecycle/native-bridge-r4.json':{
   source:'CONTRACT-V4 §7.1–7.3; PWA r4 handoff 66f535b5ee10452946da099f5f0bf0ef50eac156',
   generation:'d4'.repeat(16),
@@ -732,6 +734,7 @@ entries.push(`${sha(fs.readFileSync(path.join(root,'fixtures/native-accept-inner
 entries.push(`${sha(fs.readFileSync(path.join(root,'fixtures/test-only-relay-pgp.json')))}  fixtures/test-only-relay-pgp.json`);
 entries.push(`${sha(fs.readFileSync(path.join(root,'generate.mjs')))}  generate.mjs`);
 entries.push(`${sha(fs.readFileSync(path.join(root,'media-vectors.mjs')))}  media-vectors.mjs`);
+entries.push(`${sha(fs.readFileSync(path.join(root,'media-codec-vectors.mjs')))}  media-codec-vectors.mjs`);
 if (fs.existsSync(path.join(root,'vectors/relay/si-interop-result.json'))) entries.push(`${sha(fs.readFileSync(path.join(root,'vectors/relay/si-interop-result.json')))}  vectors/relay/si-interop-result.json`);
 if (fs.existsSync(path.join(root,'si-interop.cjs'))) entries.push(`${sha(fs.readFileSync(path.join(root,'si-interop.cjs')))}  si-interop.cjs`);
 entries.push(`${sha(fs.readFileSync(path.join(root,'CONTRACT-V4.md')))}  CONTRACT-V4.md`);

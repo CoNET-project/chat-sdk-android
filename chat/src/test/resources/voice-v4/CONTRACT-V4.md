@@ -1,6 +1,6 @@
 # Beamio voice V4 冻结契约（五包共同基线）
 
-修订：r7：按协议页《Beamio Chat Voice V4 B6 中继告知》2026-12-10 落款与《Beamio Chat 通话协议》§5A 改写——P1′（offer、accept 都不带 pay，pay 只在各方本人的 `voice_listen`）、R3-P1（中继只放公钥 `relayArmor`）、R3-P2 与 A1-1、A1-2（中继公钥检查）、P13（长通话重签 pay）、F7 与 B6 §13（通话中不换中继、接通后四条件受理九键 `voice_end_v1`、取消逐台盲试与迁移）；r7 取代 r6 的 `relay` 标识与四份 `*_pay`。r6：中继告知（协议页《Beamio Chat Voice V4 中继告知》，已批准）；r5 其余条文不变。
+修订：r16（2026-12-10）：互解判据按字长分层。r15（2026-12-10）：按复核修复新发现 N1–N4——删除旧 `negotiateCodecs()`；`negotiateCodecsExtended` 只认锁定 `audioCodecs[]`／`videoCodecs[]`＋整型 `video:2|3`（忽略 legacy `audio`／`videoVersion`，不读数组 `video` 作编码清单）；`validateMediaControl` 登记单点错误码 `forbidden_video_version_key`／`forbidden_audio_key`／`forbidden_video_array`／`forbidden_codec_frame_ms`／`forbidden_codec_bitrate_max`／`bad_fmtp`／`bad_audio_codecs_item`／`bad_video_codecs_item`／`call_id_not_32_hex`；BOPU 向量拆分 `opusProduction:{valid,invalid}`，容器层与生产层均标 `layer`；Opus 超限 **整包丢弃且 `countIncrement=1`**（不论包内超限帧数）；合并 `opus-pktlen-200` 重复边界用例。r14（2026-12-10）：按独立复核修复阻断 1–4 与建议 1–4——锁定 `voice_media_caps_v1` 线格式（顶层整型 `video: 2|3`＋数组 `audioCodecs[]`／`videoCodecs[]`＋顶层可选 Opus／视频上限字段；去掉 `videoVersion` 与 audio 对象内 frameMs／bitrateMaxBps）；`validateMediaControl` 实写 caps 校验并先检 `callId` 32hex；媒体控制负例补 `context`／顶层默认 `peerFrom`／`now`／`active`；BV01 超限负例改为 `buildBv01` 干净单点；§3A.1 分层 BOPU 容器（`pktLen` 1–1275、整包 ≤1500）与 Opus 生产准入（每包 ≤200，超限丢弃并计数）；`reassembleBv01` `headerKey` 含 `captureMs`、完成帧移出 order；`firstKeyframeRequired` 由参考函数计算；4 片关键帧首片 Annex B 前缀；`knownCmakeGap` 准确措辞并补 library 元数据。r13（2026-12-10）：§3A.1 测试信号生成规则；`opus-params.json` `buildArithmetic`；§3A.7；`opus-boundary.json`。r12（2026-12-10）：按独立复核修复阻断 1–8 与建议 1–3。r11（2026-12-10）：Opus CBR／`max_data_bytes=200`／`opus-boundary.json`。r10（2026-12-10）：撤回 D1／D2／D4／D5／D6。**r8（历史缺口补记）**：r7→r9 之间曾规划单独修订头，但未落盘独立 r8 文本；媒体编码正文以 r9 起算，r12 起正式登记该缺口。r9：新增 §3A（BOPU／BV01／`kind=2`；Peter 题 A「四项一起批准」、题 B「三端都用 libopus」，另加 c9）。r7：B6 中继告知／§5A（P1′／R3／P13／F7）。r6：中继告知；r5 其余条文不变。
 
 状态：**r5 原生桥接补录（宿主签完整 offer、内层解密回交、双桥分派和冷启动接听恢复）；本机 SI 原函数隔离互通已验，尚未代表五包实现、现网同件互验或发布通过**。本文件为 PWA、iOS SDK、Android SDK、iOS 壳、Android 壳的同一份契约。规范来源为 `PROTOCOL-incoming-call-unlock-overlay-proposal-addendum-29-draft-v214-2026-11-21.md`（以下以 `§` 指其累计条款）、`conet-chat-voice-protocol.mdc`（下称「语音规则」）、`beamio-conet-chat-protocol.mdc`（下称「聊天规则」），以及项目方 `DECISION-owner-v4-hangup-immediate-end-2026-12-02.md`（下称「挂断裁定」）。后条替代前条；本文件明确列出已知替代关系。所有线格式的类型校验在签名校验之前执行，任何验证失败均不产生振铃、接通、状态变更或可区分的上行回执。〔§40、§52、§61、§108.7、§137、§142、§148、§157〕
 
@@ -23,7 +23,7 @@
 
 连接前控制类型仅 `voice_call_ringing_v1`、`voice_call_reject_v1`、`voice_call_timeout_v1`、`voice_end_v1`，顶层共用必需键 `{type,proto:4,callId,sessionId,from,to,createdAt,expiresAt,timestamp}`；reject 另需 `reason:"declined"|"busy"`，timeout 另需 `reason:"timeout"`。无 `proto`、`proto:3`、未知字段或类型错误均静默拒绝。`voice_end_v1` 的这个聊天信令形态用于接通前取消（通话协议 §5A），**连接后正常挂断仍只认第 5 节的认证通道控制帧**。**F7 例外（B6 §6，Peter 2026-12-09 裁定，通话协议 §5A F7 注）**：接通后，本通对方因本端中继 handle 失去而发来的九键 `voice_end_v1`（`type`、`proto:4`、`callId`、`sessionId`、`from`、`to`、`createdAt`、`expiresAt`、`timestamp`，与接通前取消同一格式，不带 `reason` 等其他键）也受理并结束通话，但须同时满足四个条件：外层签名恢复出的发送人是本通对方；`callId`、`sessionId` 与本通一致；`to` 是本机；在时间窗内（`createdAt ≤ now+300s` 且 `now ≤ expiresAt`，F7 帧自身 `expiresAt = createdAt + 15 分钟`，接通态保留项不随 offer 的 `expiresAt` 失效，见通话协议 §5A F7 实施说明）；任一条不满足照旧静默丢弃。`ringing`、`reject`、`timeout` 在 active 之后仍拒绝。〔§143.5–143.8、§144.1、§148.3、§157.1；§145 的可选 proto 已作废〕
 
-单条聊天语音控制信令序列化后 UTF-8 字节数不得超过 16,384。邮箱守卫只允许六个登记的线上 `type`，按 `(type,proto)` 的最终闭集判断；`voice_message_v1` 是聊天语音留言，按其 manifest 规则精确放行，不作为通话帧。`voice_offer_store`、`voice_offer_fetch`、`voice_uplink`、`voice_frame_v1/v2`、`voice_listen`、`voice_channel_ready_v3`、`voice_media_caps_v1`、`voice_video_enable_v1`、`voice_video_disable_v1` 均不得进入签名聊天邮箱。SDK 的通用 `mailboxCommand`/`ownMailboxCommand` 对 `voice*` 命令零放行，非法请求返回 `not_supported`，不投递且不降级。〔§106、§122、§124、§131、§137、§144、§157.3–157.5、§162、§169、§171〕
+单条聊天语音控制信令序列化后 UTF-8 字节数不得超过 16,384。邮箱守卫只允许六个登记的线上 `type`，按 `(type,proto)` 的最终闭集判断；`voice_message_v1` 是聊天语音留言，按其 manifest 规则精确放行，不作为通话帧。`voice_offer_store`、`voice_offer_fetch`、`voice_uplink`、`voice_frame_v1/v2`、`voice_listen`、`voice_channel_ready_v3`、`voice_media_caps_v1`、`voice_video_enable_v1`、`voice_video_disable_v1`、`voice_video_pli_v1` 均不得进入签名聊天邮箱。SDK 的通用 `mailboxCommand`/`ownMailboxCommand` 对 `voice*` 命令零放行，非法请求返回 `not_supported`，不投递且不降级。〔§106、§122、§124、§131、§137、§144、§157.3–157.5、§162、§169、§171；D575 阻断-3〕
 
 ## 2. 逐字节 canonical 与签名
 
@@ -42,7 +42,7 @@
 
 **本契约的跨包实现决议**：内层 OpenPGP 消息带接收方 key ID，接收方仅在解开长期投递外层后，在该通已认证且由自己持有的两条临时公钥中按 recipient key ID 精确选出一条 `sid` 调用 `DecryptInner`；零个或多个匹配均失败关闭。发送方选择目标账户对应的已认证临时公钥时，优先语音通道（主叫 `cv`、被叫 `ev`），其缺失/失效时不得自动改长期密钥；如需改选视频通道，须在受保护内层与同通绑定下另发，不在节点可见外层增加 key ID。本段补足 §98.2、§107.2 未说明 `cv/cV` 具体选择的空白。〔§94.1、§98.2–98.3、§107.2、§119、§132；本契约实现决议〕
 
-被叫先在本方 `voice_listen`（pay 由被叫本人签）建 `ev/eV` 两通道再发 callback；callback **先经聊天路由**到主叫，主叫核验后建 `cv/cV`。四通道 `cv/cV/ev/eV` 独立于聊天邮箱；每个 `channel.sid` 各自向中继 `voice_listen`，中继按该 sid 的会话表转发。ready、视频开关、连接后控制和音视频只在临时通道上走 CVC2，经随机 entry 的 HTTP `/post {data}` 与 SSE，不进入聊天历史、离线邮箱或推送。外层 CVC2 chunk 仅暴露通道定位与密文，不能带 `from`、钱包签名、`callId`、媒体类型、序号或时间戳；逐帧随机 entry，排除双方 mailbox 和目标中继本身。禁止 WebSocket，包括失败、重试、重连路径。〔§103.2–103.5、§105.2、§106、§107、§109–111、§115、§131；语音规则 §0、§2–3；聊天规则「严禁」；项目节点安全守则〕
+被叫先在本方 `voice_listen`（pay 由被叫本人签）建 `ev/eV` 两通道再发 callback；callback **先经聊天路由**到主叫，主叫核验后建 `cv/cV`。四通道 `cv/cV/ev/eV` 独立于聊天邮箱；每个 `channel.sid` 各自向中继 `voice_listen`，中继按该 sid 的会话表转发。ready、视频开关、连接后控制和音视频只在临时通道上走 CVC2，经随机 entry 的 HTTP `/post {data}` 与 SSE，不进入聊天历史、离线邮箱或推送。外层 CVC2 chunk 仅暴露通道定位与密文，不能带 `from`、钱包签名、`callId`、媒体类型、序号或时间戳；**媒体帧 entry 选法按 §3A.6 A-1**（开局／探测／低延迟分带；**不是**无约束「每帧任意随机」），排除双方 mailbox 和目标中继本身。禁止 WebSocket，包括失败、重试、重连路径。〔§103.2–103.5、§105.2、§106、§107、§109–111、§115、§131；语音规则 §0、§2–3；聊天规则「严禁」；项目节点安全守则；D575 阻断-8〕
 
 CVC2 二进制 literal 为 `CVC2[4] | L[16] | MAC[16] | B`，`L=hexDecode(channel.sid)`，`MAC=HMAC-SHA256(wk,L‖B)[:16]`，`B=nonce[12] | ciphertext | tag[16]`。AES-256-GCM 的 AAD 为 `CVC2‖L`；同一 `channel.key` 下 nonce 不得重复。接收方先核 literal 长度、L、MAC，再解密和校验明文；所有失败静默丢弃。SI 只核 L/MAC 并原样转发 B。**替代 r1「HMAC 仅覆盖 B」**，依据原 SI `chunkMac`。
 
@@ -59,6 +59,173 @@ CVC2 二进制 literal 为 `CVC2[4] | L[16] | MAC[16] | B`，`L=hexDecode(channe
 **长通话重签（P13，r7）**：通话超过 pay 有效期（约 15 分钟）后 F1 重新 `voice_listen` 时，收听方在本地当场重签一份新 pay（payer 本人 EOA），`notAfter ＝ floor(重连时刻/1000) ＋ 172500` 秒（即节点 48 小时上限 172800 秒减 300 秒时钟偏差余量；三端取同一常量、只写一处；首次 `voice_listen` 仍取 `floor(offer.expiresAt/1000)` 不变），不改节点：节点只核 `notAfter` 落在 `(now, now + 48 小时]`（即 `+172800` 秒接受、`+172801` 秒拒为 `voice_pay_expired`），同一 temp、同一 sessionId 再次 listen 放行；旧会话尚未清扫时的 `session_conflict` 按现行 F1 退避重试，不属 pay 问题。〔协议页《Beamio Chat Voice V4 B6 中继告知》§6 P13 注「重签取值」（Peter 2026-12-10 选「48 小时（节点上限）」，常量 172500 秒）〕
 
 **首条 ready 与重连**：双方各自先选一个非双方 mailbox 的合格中继，完成本端两条 v:3 listen；接收中继经 accept 与 ready 告知（r6；r7 起 accept 放 `relayArmor` 公钥，ready 放推导出的 keyID）。accept 走既有受保护聊天 callback 后，双方已持有四条已验证 sid/wk（pay 不交换，各方只在本方 `voice_listen` 自签）；首条 CVC2 ready 的目的地为对方 accept 或 ready 告知的中继，建通时序、投递、退避与失败结束状态按 协议页《Beamio Chat Voice V4 B6 中继告知》§3–§7 执行（r6）。r5 逐台盲试条款已由该页 §13 替代，不再适用。**通话中不换中继（F7，B6 §6）**：本方监听中继与对方告知的中继，都以 handle 存内存直到通话结束；重连只用该 handle、只换 entry（对旧中继同一 sid 先 `voice_unlisten` 再 `voice_listen`，F1），不查节点表、不逐台盲试、不换中继。handle 失去（同一 handle 连续 3 个 entry 收不到 `voice_ready`，或内存缺失）时，本端以 `connection_lost` 收场，并向对方主信箱尽力发一次上述九键 `voice_end_v1`。
+
+## 3A. 媒体编码（0.53.84）
+
+CVC2 外层（L／HMAC／AES-GCM／24 字节明文头／`kind`／`seq`／分片元数据）与 SI／mailbox 不透明转发边界**不变**。本节只规范 **CVC2 解密后的内层媒体净荷**：`kind=0` 音频、`kind=1` 视频、`kind=2` 媒体控制。节点仍只见密文，不得解析内层。〔Peter 题 A「四项一起批准」、题 B「三端都用 libopus」；c9 实施细则，2026-12-10〕
+
+**端序（建议-3）**：外层 CVC2 24 字节明文头字段为**大端（BE）**；内层 BOPU／BV01 头字段为**小端（LE）**。三端实现不得混用。
+
+**收端媒体 vs 控制判定（D4／阻断-2）**：解密后内层若实现 `isLikelyVoiceMediaPlain`（或等价启发式），**必须**把魔数 ASCII `BOPU`、`BV01`、**`BPCM`、`BJP2`** 判为媒体净荷，**不得**仅因首字节为 `0x7b`（`{`）就当 JSON 控制。向量：载荷含 `0x7b` 的合法 BOPU／BV01、以及 10 字节静音 `BPCM`／`BJP2` 仍须判为媒体。
+
+### 3A.1 音频内层 BOPU（`kind=0`）
+
+| 偏移 | 字段 | 值／语义 |
+|---|---|---|
+| 0–3 | magic | ASCII `BOPU` |
+| 4 | version | `1` |
+| 5 | flags | bit0＝FEC 帧；bit1–7＝0（保留位须为 0） |
+| 6 | frameMs | `20`／`40`／`60`；默认生产路径 **`60`** |
+| 7 | frameCount | `1`–`3`；且 `frameMs × frameCount ≤ 60` |
+| 8–11 | sampleRate | `48000`（u32 LE） |
+| 12… | frames[] | 每帧：`pktLen` u16 LE（**容器层** 1–1275）＋ packet 字节 |
+
+**分层上限（r15）**：
+
+| 层 | 规则 | 失败行为 |
+|---|---|---|
+| **BOPU 容器帧格式**（向量 `layer: container`） | 每帧 `pktLen` ∈ **1…1275**；整包（含 12B 头）≤ **1500** 字节；magic／version／保留位／frameMs／frameCount／乘积／载荷截断等格式非法 | **整包丢弃**，不推进该方向 `kind=0` 的 `seq` |
+| **0.53.84 Opus 生产准入**（向量 `opusProduction`，`layer: opus_production`） | 协商成功后的 Opus 生产路径：每帧 packet 字节数 ≤ **200**（与 `opus_encode(…, max_data_bytes=200)` 对齐） | **整包丢弃**，实现侧计数 **`countIncrement = 1`**（每丢弃一个 BOPU 包加 1，**不**按包内超限帧数累加）；不推进 `seq`；**不**把容器层 `pktLen` 收紧为 1–200 |
+
+容器层允许构造 `pktLen` 达 1275／整包逼近 1500 的格式向量（含负例单点变异）；生产路径另用 Opus 准入层约束实际编码输出。向量文件顶层拆分 `valid`／`invalid`（容器）与 `opusProduction: { valid, invalid, countIncrementRule: "whole_packet_discard_plus_one" }`。非法净荷（容器格式）→ **整包丢弃**，不推进该方向 `kind=0` 的 `seq`。
+
+**编解码参数（三端统一，协商成功后）**：Opus；**仅** `libopus` **1.6.1**（源码包 sha256 `6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1`，许可证 BSD-3-Clause＋专利声明；Web WASM、iOS／Android 原生／绑定）。**禁止**生产路径：浏览器 `AudioEncoder` Opus（**D3**）、Android **`MediaCodec` Opus**。`Voip`／`APPLICATION_VOIP`；48 kHz；单声道；默认 **20 kbps**（`bitrateMinBps=16000`、`bitrateMaxBps=24000`）；**必须 CBR**（`OPUS_SET_VBR(0)`，向量写 `cbr:true` 且 `vbr:false`）；每次 `opus_encode` **必须**传 **`max_data_bytes=200`**；复杂度 5；帧长默认 **60 ms**；**in-band FEC 开**；`OPUS_SET_PACKET_LOSS_PERC(10)`；**DTX 关**；PLC 开。60 ms CBR 期望包长：16 kbps→120、20→150、24→180 字节。生产路径下 BOPU `frames[]` 内任一 Opus 包字节数 **＞200** → 见上表「Opus 生产准入」。SNR／往返延迟补偿以 libopus **`OPUS_GET_LOOKAHEAD`** 为准，不得硬编码样本数。解码：**丢包时下一包已到且带 FEC 用 `decode_fec=1`，否则用 libopus PLC**；`seq` 间隙同序填补后继续。长时段边界输入见 `vectors/media/opus-boundary.json`；参数锁见 `vectors/media/opus-params.json`（含 **`buildArithmetic.mode = fixed_point`** 与 CMake 选项锁）。〔Peter 题 A「四项一起批准」、题 B「三端都用 libopus」；D3 保留；c9〕
+
+**测试信号生成（边界／冒烟输入，三端逐比特一致）**：
+
+- **PRNG**：xorshift32，三元组 `(13, 17, 5)`；状态 `uint32`；初值 `seed = 20261210`（`0x01352BBA`）；若实现收到 `seed == 0`，强制 `0x6D2B79F5`。步进：先更新状态再返回新状态；全部移位／异或按 `uint32` 截断；右移必须为**逻辑**右移。**仅在噪声段**按样本各调用一次；静音／纯音／扫频段不推进。
+- **归一化**：全程 IEEE 754 `float64`；`r = float64(u) / 2147483648.0 - 1.0`（`u` 为 PRNG 输出）。
+- **量化**：① clamp 到 `[-1,1]` → ② ×`32767.0` → ③ 半值远离零取整 → ④ clamp 到 `[-32768,32767]` 写 **int16 LE**。禁止依赖各语言默认 `round()`。
+- **扫频相位（线性）**：`u = (t-30)/10`，`T=10`，`phase = 2·π·T·(f0·u + 0.5·(f1−f0)·u·u)`（**必须含 0.5**）；`sin` 前按 `2π` 规约。前 960 样本（0–20 ms，纯噪声）SHA-256 必须等于 `opus-boundary.json` 公布值 `96e4bfe3…`。
+
+**接通过渡（D2）**：对方 caps 未到或对方不支持 Opus 时，音频先用既有 **BPCM** 起播；双方 caps 交集含 `opus` 后再切 **BOPU**。**静音心跳全程沿用现行 10 字节已认证 BPCM（B6 §16 不改）**——切 Opus／BOPU 后仍发 BPCM 静音心跳，**不得**改走 BOPU。
+
+### 3A.2 视频内层 BV01（`kind=1`）
+
+| 偏移 | 字段 | 值／语义 |
+|---|---|---|
+| 0–3 | magic | ASCII `BV01` |
+| 4 | codec | `1`＝H.264（首选）；`2`＝VP8（备选） |
+| 5 | flags | bit0＝关键帧；bit1＝配置（SPS／PPS 或 VP8 key 元数据）在本片；bit2–7＝0 |
+| 6 | fragIdx | `0`…`fragCnt−1` |
+| 7 | fragCnt | **`1`…`4`**（大于 4 → 整包丢弃；D6） |
+| 8–9 | width | u16 LE；须 `1…1920`（`0` 或 `>1920` → 丢弃） |
+| 10–11 | height | u16 LE；须 `1…1920` |
+| 12–15 | frameId | u32 LE，每方向单调 |
+| 16–23 | captureMs | u64 LE |
+| 24… | fragData | 本片载荷；片长（`buf.length−24`）须 `1…8880`（`0` 或 `>8880` → 丢弃） |
+
+**整包（24B 头＋fragData）≤ 8904 字节**（题 A ①／D575 阻断-1；**不是** 1500）。非法头／超限 → 整包丢弃，不推进 `kind=1` `seq`。头字段宽度不变。若按目标分辨率拆成 **4** 片仍超过单包上限，发送端须降到 **320×240** 再编码发送（D6）。
+
+**重组（接收端）**：按 `(callId, direction, frameId)` 收集分片；缺片在 **350 ms** 内等待；超时丢整帧并计一次视频 gap；重复 `fragIdx` **幂等**；同槽冲突丢弃该 `frameId`；乱序到达可接受。同时最多保留 **3** 个未完成 `frameId`；**完成帧须立即从保留顺序中移除**，不得继续占用 `keepLast` 配额。同 `frameId` 各片须校验 `codec`／`width`／`height`／`fragCnt`／**`captureMs`** **一致**（`headerKey` 含上述字段），不一致按冲突丢弃。重组完成后 `flags` 须为各片 flags 的 **按位 OR**（保留关键帧 bit0 与配置 bit1，不得只取最后到达片）。关键帧须完整且含配置后才交给解码器；非关键帧缺参考则丢弃直至下一关键帧。可执行分片输入（含 `at`／`now`）见 `vectors/media/bv01-frames.json` 的 `reassembly`。
+
+**编解码（c9／阻断-6）**：首选 **H.264 Constrained Baseline（`avc1.42e01e`）**——**Annex B** 起始码、**无 B 帧**、关键帧**内联 SPS＋PPS**；PWA 与 Android 以 **VP8** 为次选；**iOS 只用系统 H.264（VideoToolbox），不引入 libvpx**；三者都不支持则回退 **BJP2**。目标约 5–8 fps、长边约 320–480、码率约 250–400 kbps（自适应，非正式硬常量）。Web：`VideoEncoder`／`VideoDecoder`；iOS：VideoToolbox；Android：MediaCodec。关键帧请求见 §3A.3 `voice_video_pli_v1`。
+
+**接通过渡（D2）**：对方 caps 未到或对方不支持 BV01 时，视频先用既有 **BJP2** 起播；双方 caps 交集含 `h264` 或 `vp8` 后再切 **BV01**，切换后本端发出的**首帧必须是关键帧**。
+
+### 3A.3 媒体控制（`kind=2`）
+
+`kind=2` 内层为 **UTF-8 JSON**（整包 ≤ **1024** 字节）。**两类 `kind=2` 不得混用**：
+
+| 类别 | 类型 | 签名 | 用途 |
+|---|---|---|---|
+| **媒体控制（无 EIP-191 `sig`）** | `voice_media_caps_v1`、`voice_video_enable_v1`、`voice_video_disable_v1`、`voice_video_pli_v1` | **无**正文 `sig`；依赖 CVC2 L／HMAC／AES-GCM 认证 | 能力／视频开关／PLI |
+| **已签通话控制** | `voice_channel_ready_v3`、连接后 `voice_end_v1`（挂断） | **须** EIP-191 `sig`（§2.6 `CoNET voice_frame_v2`） | ready／挂断 |
+
+仅在通话已 active（双方媒体通道已就绪）后处理四类**无签名**媒体控制；此前到达的丢弃（负例：`before-active`）。`callId`／`sessionId` 须先通过 **32 位小写 hex** 格式校验，再与本通比对；`from` 须为本通对方 EOA；`at` 服从 §8（`now−60000 ≤ at ≤ now+5000`）。
+
+| `type` | 语义 | 必填／锁定字段 |
+|---|---|---|
+| `voice_media_caps_v1` | 能力宣告 | `callId`，`sessionId`，`from`，`at`，**`audioCodecs[]`**，**`videoCodecs[]`**，顶层整型 **`video`（`2`｜`3`）**；可选顶层 `opusFrameMsMax`，`opusBitrateMaxBps`，`videoMaxFrag`，`videoMaxEdge` |
+| `voice_video_enable_v1` | 开启视频 | `callId`，`sessionId`，`from`，`at`，`v` |
+| `voice_video_disable_v1` | 关闭视频 | `callId`，`sessionId`，`from`，`at` |
+| `voice_video_pli_v1` | 请求关键帧（PLI；D1） | `callId`，`sessionId`，`from`，`at` |
+
+**`voice_media_caps_v1` 锁定线格式（r15）**——唯一合法字段名，消除同名键冲突：
+
+- **`audioCodecs[]`／`videoCodecs[]`**（数组）：元素为 `{codec:string, fmtp?:object}`；`codec` 取闭集 `opus`／`h264`／`vp8`／`bpcm`／`bjp2`（大小写敏感小写）。未知 `codec` 忽略该项，不整包失败。缺 `audioCodecs` 时视为仅 `bpcm`（D2 兼容）。元素**必须**为普通对象（**禁止**字符串或数组元素）。可选 `fmtp` **必须**为普通对象（非数组／非字符串）。**禁止**用未登记的 `audio` 键冒充编码清单；**禁止** `videoVersion`；**禁止**把顶层 `video` 写成数组冒充编码清单；**禁止**把 `frameMs`／`bitrateMaxBps` 写进 codec 对象（须用顶层 `opusFrameMsMax`／`opusBitrateMaxBps`）。
+- **`opusFrameMsMax`／`opusBitrateMaxBps`**（可选，**顶层**）：对方可接受的 Opus 帧长上限（ms）与码率上限（bps）；缺省按本端默认。
+- **`videoMaxFrag`／`videoMaxEdge`**（可选，**顶层**）：分片数上限与长边像素上限；协商取双方**较小值**。
+- **`video`（整数，caps 顶层，唯一）**：`3`＝本端支持 BV01 视频线；老端 **`2`**＝仅旧视频线（**不**支持 BV01，协商视频回退 `bjp2`）。与 `voice_video_enable_v1.v` 对齐：enable 的 `v=3` 表示 BV01 开启意图；缺／非法 `v` 丢弃。**不得**再把 `"video"` 定义为编码数组。
+- **`from`**：发送方 EOA（小写）；**`at`**：Unix ms，服从 §8。
+- **未知 `type`**：整包丢弃；**不**推进 CVC2 头 `seq`，也**不**推进 §2.6 已签控制正文 `seq`。
+- **CVC2 头 `seq`（对齐 §3）**：每接收通道发送方向**单一**递增，**不**按 `kind` 拆三条；媒体控制帧占用该通道方向的头 `seq`。§2.6 已签控制正文 `seq`（ready／hangup）与头 `seq` **分离**，媒体控制**不得**推进已签控制正文 `seq`。
+- **iOS SDK 公开闸门（题 A ④）**：接通（active）后，iOS SDK 新增一个公开方法放行上表四类无签名媒体控制（Android 同类逻辑在壳内、不改 SDK）。四条不变式（向量 `media-control.json` → `iosSdkPublicGate.invariants`）：**不推进已签控制序号**、**不触发 `active`**、**不换中继**、**不挂断**。
+- **PLI 限频（D5）**：收端每通对 `voice_video_pli_v1` **最多处理 1 次／1000 ms**；发端收到有效 PLI 后至少间隔 **1000 ms** 才再强制一次关键帧。
+- **接通后 Hangup／ready** 是**带 EIP-191 签名**的 `kind=2` 控制帧（§2.6／§3），**不是**「不走 `kind=2`」；连接前 reject／timeout 等仍走聊天信令路径。
+- **跨语言重放**：`vectors/media/media-control.json` 顶层提供默认 `peerFrom`／`now`／`active`；负例覆写时须显式 `context: { active, peerFrom, now }`。
+
+**`validateMediaControl` 错误码（r15 登记；负例各一条干净单点）**：
+
+| `reason` | 触发 |
+|---|---|
+| `call_id_not_32_hex` | `callId` 非 32 位小写 hex（格式先于 mismatch） |
+| `forbidden_video_version_key` | caps 含 `videoVersion` |
+| `forbidden_audio_key` | caps 含 legacy `audio` 键 |
+| `forbidden_video_array` | caps 顶层 `video` 为数组 |
+| `bad_audio_codecs_item`／`bad_video_codecs_item` | `audioCodecs[]`／`videoCodecs[]` 元素非 `{codec,…}` 对象（含字符串／数组元素） |
+| `forbidden_codec_frame_ms` | codec 对象含 `frameMs` |
+| `forbidden_codec_bitrate_max` | codec 对象含 `bitrateMaxBps` |
+| `bad_fmtp` | 可选 `fmtp` 存在但非普通对象 |
+
+**能力协商参考函数（r15）**：仅实现 `negotiateCodecsExtended(local, remote)`。**已删除**旧 `negotiateCodecs()`。协商**只读**锁定字段 `audioCodecs[]`／`videoCodecs[]` 与整型 `video:2|3`；legacy `audio`／`videoVersion` **忽略**（不参与交集）；数组形态的 `video` 因非整型 `2|3` 导致协商失败（`null`）。向量：`ignore-legacy-audio-videoversion-keys`。
+
+### 3A.4 能力协商（caps）
+
+1. **突发发送（D2，必须）**：媒体通道 active 后，本端按时刻 **`[0, 500, 1500, 4000, 8000]` ms**（相对 active）各发一条 `voice_media_caps_v1`；**收到对方首条有效 caps 时立即再回一条**；之后以最新有效 caps 为准。
+2. **接通默认（D2）**：对方 caps **未到**（`remote===null`）或不支持新编码时——音频 **BPCM**、视频 **BJP2** 起播。双方都支持后：音频切 **Opus／BOPU**（三端 libopus）；视频切 **BV01**（优先 `h264`，否则 `vp8`；老端 `video=2` 或仅 VP8 而本端 iOS 仅 H.264 时回退 **BJP2**），切换后首帧须关键帧。
+3. **交集规则**：本端发送编解码＝本端能力与对端宣告的交集；`videoMaxFrag`／`videoMaxEdge` 取双方**较小值**；对方编码器出错后发出的降级 caps（移除失败编码）须立即收敛，且视频切 BV01 后**首帧必须关键帧**。交集为空则该方向保持过渡编码或不发新媒体。参考实现**仅** `negotiateCodecsExtended`（已删除旧 `negotiateCodecs`）；只认 `audioCodecs[]`／`videoCodecs[]`＋整型 `video`。
+4. 协商结果只影响**内层** codec 选择；不改变 CVC2／中继／签名账户边界。
+
+### 3A.5 向量与不变式
+
+- 机器可读向量：`spec/voice-v4/vectors/media/`（`bopu-frames.json`、`bv01-frames.json`、`media-control.json`、`media-caps-negotiation.json`、`opus-params.json`、`opus-boundary.json`、`client-constants.json`）；由 `node generate.mjs` 生成，`node generate.mjs --check` 与 `SHA256SUMS` 锁字节；生成器源文件含 `media-codec-vectors.mjs`。
+- **不改动**：既有 `vectors/lifecycle/`、`vectors/crypto/`、`vectors/wire/`、`vectors/hello/`、`vectors/ephemeral/`、`vectors/relay/` 的字节与语义；CVC2 外层与 SI 命令形状不因本节变更。
+
+### 3A.6 客户端常量 A-1／A-2（阻断-8）
+
+出处：B6 b91783d8 §4；守则 §0A 第 14、16、17 条；机器可读：`vectors/media/client-constants.json`。
+
+**A-1 媒体帧 entry 选法（低延迟分带）**：
+
+| 常量 | 值 |
+|---|---|
+| `ENTRY_POOL_TARGET` | 6（开局目标池） |
+| `ENTRY_POOL_MAX_TRIED` | 12（尝试上限） |
+| `ENTRY_BAND_MIN_SAMPLES` | 3（满样本才分带） |
+| `ENTRY_BAND_RATIO` | 1.0 |
+| `ENTRY_BAND_SLACK_MS` | 50（最快×1.0＋50 ms） |
+| `ENTRY_BAND_MIN_KEEP` | 2（组内至少保留） |
+| `ENTRY_BAND_WANT` | 3 |
+| `ENTRY_BAND_PROBE_EVERY` | 8（每 8 帧探测 1 帧） |
+| EWMA 旧值权重 | 0.7 |
+| 前 N 帧全随机 | 18 |
+| 不连用同一 entry | 是 |
+
+**A-2 乱序缓冲窗口**：默认 **8** 帧、上限 **12** 帧；计数分 `skippedByWindow` 与 `skippedByTimeout`。
+
+### 3A.7 冒烟与跨端一致性判据（定点档）
+
+三端须统一 `buildArithmetic.mode = fixed_point`（见 `vectors/media/opus-params.json`），**不得**混用定点与浮点构建。浮点档容差**不**写入本契约（已裁定定点）。
+
+**Opus 1.6.1 三端冒烟通过判据（0.53.84）**
+
+Opus 为有损感知编解码器，波形 SNR（含 `OPUS_GET_LOOKAHEAD` 延迟对齐后的参考值）**仅记录为诊断指标，不作为通过门槛**。三端（Web WASM、iOS、Android）须全部满足以下三项可复算判据方可通过冒烟：
+
+1. **测试信号生成逐字节一致**：三端按 `opus-boundary.json` 规范（xorshift32 `(13,17,5)`、`seed=20261210`、`only_noise_segments`、`float64` 映射 `u/2147483648.0 - 1.0`、半值远离零量化为 `int16 LE`）生成输入 PCM，前 960 个样本（1920 字节）的 SHA-256 必须与向量公布值逐字节一致。
+2. **CBR 包长、帧长与保护边界合规**：
+   - 在 VOIP、48 kHz 单声道、60 ms（2880 样本／包）、CBR（`VBR=0`）、`INBAND_FEC=1`、`PACKET_LOSS_PERC=10`、`max_data_bytes=200` 配置下，16／20／24 kbps 编码产出的每包字节数必须严格等于 **`120`／`150`／`180`** 字节（允许编码器在极端边界受 `max_data_bytes=200` 保护；任何超 `200` 字节或负返回值须丢弃并计入丢弃计数，不得越界崩溃）。
+   - 每包经 `opus_packet_get_nb_samples(pkt, len, 48000)` 解析须恰为 `2880` 样本。
+   - 编码包字节**不要求**跨平台逐字节相同。
+3. **三端 3×3 交叉互解、FEC／PLC 路径与输出一致性（按字长分层）**：
+   - 记 Web、iOS、Android 三端各自编出的包集为 \(P_W, P_I, P_A\)。三端各自新建干净解码器，分别对 \(P_W, P_I, P_A\) 执行完整解码（覆盖三路径：①正常逐包解码；②按向量丢包序号跳包并以随后一包调用 `decode_fec=1` 做带内 FEC 恢复——丢包模式为 **包序号 `% 10 == 9`**；③无后续包时以 `data=NULL` 调用 PLC 恢复）。
+   - 所有路径解码均不得报错，每帧输出样本数必须严格等于 `2880`；非静音段输出须有有效能量（非全零、无 NaN／溢出），静音段输出能量不超过静音上限，且 FEC 恢复帧在有能量语音段须输出非全零有效波形。
+   - **① 64 位层**（iOS arm64、Android arm64-v8a、x86_64）之间：对同一包集，任意两端解码输出序列须 \(\max_i |x_i - y_i| = 0\) LSB。**这是唯一的停止条件。**
+   - **② 32 位层**（wasm32、Android armeabi-v7a）对「32 位路径参考解码器」（`qa-tools/opus-ref32`，仅测试用，强制 `OPUS_FAST_INT64=0`）：逐样本 \(0\) LSB。
+   - **③ 跨层**（任一 32 位解码输出 vs 任一 64 位解码输出）：须同时满足 \(\max_i |x_i - y_i| \le 102\) LSB，且非静音段归一化误差能量比 \(\frac{\sum (x_i-y_i)^2}{\max(\sum x_i^2, \sum y_i^2, 1)} \le 2\times 10^{-7}\)。只覆盖 **SILK_WB、SILK_MB、Hybrid**；编码参数为 VOIP、60 ms、CBR 16–24 kbps。编码参数一改，或出现 SILK_NB、纯 CELT，须重测。超限上报，**不设停止条件**。
+   - **成因**：libopus `celt/arch.h` 的 `OPUS_FAST_INT64` 在 LP64／x86_64／Win64／mips 上为 `1`，在 32 位路径上为 `0`。出货件不改上游源码；保留 SIMD。参考解码器名称 `opus-ref32`；补丁路径 `qa-tools/opus-ref32/fast-int64-0.patch`（sha256 `f7322c2cd05e6c7b0dda31c87ee28226a0cbfc03e7e381986ab986b7f138416a`；补丁本体只在 qa 分支，不进本分支）。
+
+机器可读字段镜像：`vectors/media/opus-boundary.json` → `expect.crossDecode`／`expect.packetLossPattern`；`vectors/media/opus-params.json` → `buildArithmetic`／`crossDecode`。〔c9 实施裁定（报 Peter 备案）；字长分层〕
 
 ## 4. 临时密钥四入口（同一状态机）
 
@@ -127,7 +294,7 @@ PWA 是本端用户挂断意图唯一产生者，向宿主发一次 `voiceV4Hang
 
 权威目录为本仓库 `spec/voice-v4/`；`node spec/voice-v4/generate.mjs --check` 验证固定测试 PGP 夹具可解密、四份指纹不同、`fixtures/test-only-relay-pgp.json` 的中继与信箱公钥夹具 keyID 与推导值一致（仓库内只有公钥）、EIP-191 恢复地址与生成内容完全一致，并逐字节比对全部 JSON 与 `SHA256SUMS`。无参数运行可重新生成相同字节。夹具中的私钥是公开、一次性、**仅测试用**密钥，不得用于真实账户、生产签名或网络投递。向量覆盖 wire、crypto、ephemeral、hello、lifecycle 的正反例，负例给出相对正例的单点变异与期望。跨语言实现必须执行变异，不能仅对照期望文字。〔§94.4、§96.4、§108.9、§119.3、§148.4、§176.4〕
 
-五包副本位置（仓库相对路径；权威为 chat-sdk 仓库 `spec/voice-v4/`）：PWA（beamio-UI 仓库）无契约副本，0.53.83 主线仅 `src/services/__fixtures__/voice-v4/` 下两个 `*-shared.json`；iOS SDK（chat-sdk-ios 仓库）`Tests/ConetChatSDKTests/Resources/voice-v4/`；Android SDK（chat-sdk-android 仓库）`chat/src/test/resources/voice-v4/`；iOS 宿主（Beamio-iOS 仓库）`CashTrees_iOSTests/Fixtures/voice-v4/`；Android 壳（Android 仓库）`app/src/test/resources/voice-v4/`。本席不改五包仓库。上列四包（iOS SDK、Android SDK、iOS 宿主、Android 壳）须整套替换为本提交 `spec/voice-v4/` 的全部权威文件（CONTRACT-V4.md、SHA256SUMS、generate.mjs、media-vectors.mjs、si-interop.cjs、fixtures/、vectors/ 全部，含 `vectors/wire/relay-announce.json`），包内自有的额外文件保留、不删；替换后执行 `node generate.mjs --check`、`shasum -a 256 -c SHA256SUMS`，并核权威清单 SHA256，交付同件源码/制品哈希与本提交验收。不可只替换单一 JSON。当前 PWA r6 与两宿主 r6 仍是本地候选，不能宣称五包已同步或原生主链已开。
+五包副本位置（仓库相对路径；权威为 chat-sdk 仓库 `spec/voice-v4/`）：PWA（beamio-UI 仓库）无契约副本，0.53.83 主线仅 `src/services/__fixtures__/voice-v4/` 下两个 `*-shared.json`；iOS SDK（chat-sdk-ios 仓库）`Tests/ConetChatSDKTests/Resources/voice-v4/`；Android SDK（chat-sdk-android 仓库）`chat/src/test/resources/voice-v4/`；iOS 宿主（Beamio-iOS 仓库）`CashTrees_iOSTests/Fixtures/voice-v4/`；Android 壳（Android 仓库）`app/src/test/resources/voice-v4/`。本席不改五包仓库。上列四包（iOS SDK、Android SDK、iOS 宿主、Android 壳）须整套替换为本提交 `spec/voice-v4/` 的全部权威文件（CONTRACT-V4.md、SHA256SUMS、generate.mjs、**media-codec-vectors.mjs**、media-vectors.mjs、si-interop.cjs、fixtures/、vectors/ 全部，含 `vectors/wire/relay-announce.json` 与 `vectors/media/`），包内自有的额外文件保留、不删；替换后执行 `node generate.mjs --check`、`shasum -a 256 -c SHA256SUMS`，并核权威清单 SHA256，交付同件源码/制品哈希与本提交验收。不可只替换单一 JSON。当前 PWA r6 与两宿主 r6 仍是本地候选，不能宣称五包已同步或原生主链已开。
 
 验收必须分别证明：真实临时 PGP 签解密、四通道唯一性、签名/类型/有效零值与故障分流；重复 prepare、forget 后调用、超时迟到清理；旧壳与纯浏览器；CVC2 媒体乱序/去重、认证挂断当即结束、控制丢失 25 秒兜底；SSE 重建与冷启动无钥恢复；PWA↔PWA 及 iOS/Android/PWA 六个跨平台方向的双向音视频、静音、路由、拒接、挂断和系统界面。各端报告实际源码/制品 SHA、SDK 锁、安装版本、冷启动结果。上线仍遵守 PWA 先于双壳 QA 的门槛，不因契约冻结视为发布授权。〔语音规则 §2、§7；Beamio 发布顺序规则〕
 

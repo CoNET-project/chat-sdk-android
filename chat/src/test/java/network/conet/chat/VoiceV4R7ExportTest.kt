@@ -9,7 +9,7 @@ import org.junit.Test
 import java.security.MessageDigest
 
 /**
- * Verifies that the bundled voice-v4 specification export matches its 24-file SHA256SUMS manifest
+ * Verifies that the bundled voice-v4 specification export matches its 32-file SHA256SUMS manifest
  * and carries the r7 relay-armor, pay-free accept canonical, listen-pay, and infrastructure table vectors.
  */
 class VoiceV4R7ExportTest {
@@ -28,7 +28,7 @@ class VoiceV4R7ExportTest {
         val manifestLines = String(readResourceBytes("SHA256SUMS"), Charsets.UTF_8)
             .lines()
             .filter { it.isNotBlank() }
-        assertEquals(24, manifestLines.size)
+        assertEquals(32, manifestLines.size)
         for (line in manifestLines) {
             val parts = line.trim().split(Regex("\\s+"), limit = 2)
             assertEquals("bad manifest line: $line", 2, parts.size)
