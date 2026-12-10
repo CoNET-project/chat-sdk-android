@@ -228,9 +228,6 @@ class VoiceEntryPool<N : VoiceEntryNode>(
 
     val size: Int get() = synchronized(lock) { nodes.size }
 
-    /** True after C1 quota fallback engages for the rest of this call. */
-    internal val isFullTableFallback: Boolean get() = synchronized(lock) { fullTableFallback }
-
     /** Entry for the next frame; never one in [exclude] (relay, mailboxes, already tried). */
     fun next(exclude: Set<String>, nowMs: Long? = null): N? = synchronized(lock) {
         val now = nowMs ?: System.currentTimeMillis()
@@ -244,13 +241,19 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         } else if (needsCloserEntries(exclude)) {
             refill(exclude, closer = true)
         }
+        maybeEnterFullTableFallback(exclude, now)
+        if (fullTableFallback) {
+            return nextFullTable(exclude, now)
+        }
         val avail = nodes.filter { selectable(it.domain(), exclude, now) }
         if (avail.isEmpty()) return null
-        var band = entryLatencyBand(avail.map { it.domain() }, ewma, samples, pickIndex)
-        band = expandBandForRate(band, avail.map { it.domain() }, now)
+        val availDomains = avail.map { it.domain() }
+        val band = entryLatencyBand(availDomains, ewma, samples, pickIndex)
+        val isProbeSlot = isProbeBand(band, availDomains)
+        val rateBand = expandBandForRate(band, availDomains, now, isProbeSlot)
         // Prefer entries still under the soft per-second cap (C1b).
-        val underCap = band.filter { postsInLastSecond(it, now) < ENTRY_MAX_POSTS_PER_SEC }
-        val pickBand = if (underCap.isNotEmpty()) underCap else band
+        val underCap = rateBand.filter { postsInLastSecond(it, now) < ENTRY_MAX_POSTS_PER_SEC }
+        val pickBand = if (underCap.isNotEmpty()) underCap else rateBand
         pickIndex += 1
         val domain = pickFromBand(pickBand, last, random) ?: return null
         last = domain
@@ -298,28 +301,6 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         removeEntry(domain, countAsDrop = true)
     }
 
-    internal data class Snapshot(val domain: String, val ms: Int?, val samples: Int)
-
-    /** Diagnostics: entries in the pool with their average post time. */
-    internal fun snapshot(): List<Snapshot> = synchronized(lock) {
-        nodes.map { n ->
-            Snapshot(
-                domain = n.domain(),
-                ms = ewma[n.domain()]?.let { kotlin.math.round(it).toInt() },
-                samples = samples[n.domain()] ?: 0,
-            )
-        }
-    }
-
-    internal fun transportFailCount(domain: String): Int = synchronized(lock) {
-        transportFailCounts[domain] ?: 0
-    }
-
-    internal fun coolRemainingMs(domain: String, atMs: Long = System.currentTimeMillis()): Long = synchronized(lock) {
-        val until = coolUntilMs[domain] ?: return 0L
-        return (until - atMs).coerceAtLeast(0L)
-    }
-
     private fun selectable(domain: String, exclude: Set<String>, now: Long): Boolean {
         if (domain in exclude) return false
         val until = coolUntilMs[domain]
@@ -344,10 +325,40 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         val known = HashSet<String>().apply {
             addAll(exclude)
             addAll(dropped)
+            for ((domain, until) in coolUntilMs) {
+                if (until > now) add(domain)
+            }
+        }
+        val capped = HashSet<String>().apply {
+            for (domain in postTimesMs.keys) {
+                if (domain !in known && postsInLastSecond(domain, now) >= ENTRY_MAX_POSTS_PER_SEC) {
+                    add(domain)
+                }
+            }
+        }
+        val avoidLast = last?.takeIf { it !in known }
+        val attempts = ArrayList<Set<String>>(4).apply {
+            add(known + capped + listOfNotNull(avoidLast))
+            if (avoidLast != null && avoidLast !in capped) {
+                add(known + capped)
+            }
+            if (capped.isNotEmpty()) {
+                add(known + listOfNotNull(avoidLast))
+                if (avoidLast != null) {
+                    add(known)
+                }
+            }
         }
         return try {
-            val fresh = pickCandidates(1, known)
-            val n = fresh.firstOrNull() ?: return null
+            var picked: N? = null
+            for (ex in attempts) {
+                val candidate = pickCandidates(1, ex).firstOrNull { it.domain() !in known }
+                if (candidate != null) {
+                    picked = candidate
+                    break
+                }
+            }
+            val n = picked ?: return null
             last = n.domain()
             notePost(n.domain(), now)
             n
@@ -366,9 +377,9 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     }
 
     private fun applyTransport(domain: String, countFailure: Boolean, atMs: Long) {
+        if (domain in dropped || nodes.none { it.domain() == domain }) return
         coolUntilMs[domain] = atMs + ENTRY_TRANSPORT_COOLDOWN_MS
         if (!countFailure) return
-        if (nodes.none { it.domain() == domain }) return
         val n = (transportFailCounts[domain] ?: 0) + 1
         transportFailCounts[domain] = n
         if (n >= ENTRY_TRANSPORT_FAIL_LIMIT) {
@@ -409,20 +420,41 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         return callPostTimesMs.size
     }
 
+    private fun isProbeBand(band: List<String>, availDomains: List<String>): Boolean {
+        if (availDomains.size <= ENTRY_BAND_MIN_KEEP || band.size != 1) return false
+        val measuredCount = availDomains.count { (samples[it] ?: 0) >= ENTRY_BAND_MIN_SAMPLES }
+        if (pickIndex < ENTRY_POOL_TARGET * ENTRY_BAND_MIN_SAMPLES || measuredCount < ENTRY_BAND_MIN_KEEP) {
+            return false
+        }
+        return pickIndex % ENTRY_BAND_PROBE_EVERY == ENTRY_BAND_PROBE_EVERY - 1 &&
+            (samples[band[0]] ?: 0) < ENTRY_BAND_MIN_SAMPLES
+    }
+
     /**
      * C1b: enlarge [band] so it has at least the dynamic floor
      * (max(2, ceil(callPosts/s / 15))), then keep expanding with the
      * next-fastest candidates until at least one member is still under
-     * [ENTRY_MAX_POSTS_PER_SEC] in the last second.
+     * [ENTRY_MAX_POSTS_PER_SEC] in the last second. Skip the floor expansion
+     * during an unthrottled probe slot so the unmeasured entry keeps its slot.
      */
-    private fun expandBandForRate(band: List<String>, avail: List<String>, now: Long): List<String> {
+    private fun expandBandForRate(
+        band: List<String>,
+        avail: List<String>,
+        now: Long,
+        isProbeSlot: Boolean = false,
+    ): List<String> {
         if (band.isEmpty()) return band
         val ordered = sortedByTime(avail, ewma)
         val expanded = band.toMutableList()
-        val minKeep = entryRateBandMinKeep(callPostsInLastSecond(now))
-        while (expanded.size < minKeep) {
-            val next = ordered.firstOrNull { it !in expanded } ?: break
-            expanded.add(next)
+        val unthrottledProbe = isProbeSlot &&
+            band.size == 1 &&
+            postsInLastSecond(band[0], now) < ENTRY_MAX_POSTS_PER_SEC
+        if (!unthrottledProbe) {
+            val minKeep = entryRateBandMinKeep(callPostsInLastSecond(now))
+            while (expanded.size < minKeep) {
+                val next = ordered.firstOrNull { it !in expanded } ?: break
+                expanded.add(next)
+            }
         }
         while (expanded.none { postsInLastSecond(it, now) < ENTRY_MAX_POSTS_PER_SEC }) {
             val next = ordered.firstOrNull { it !in expanded } ?: break
