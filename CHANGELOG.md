@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.43
+
+- Bump the Android chat SDK version to 0.2.43. No Maven artifacts are generated or published in this change.
+
 ## 0.2.42
 
 - `sdkVersion` reports 0.2.42. The hello capability list is unchanged from 0.2.40.

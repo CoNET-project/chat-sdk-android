@@ -32,9 +32,9 @@ class FirstIdentityProductionDefaultTest {
 
     @Test
     fun theVersionIsTheNewRelease() {
-        assertEquals("0.2.42", BeamioConetChatProtocol.SDK_VERSION)
+        assertEquals("0.2.43", BeamioConetChatProtocol.SDK_VERSION)
         val gradle = File("build.gradle.kts").readText(Charsets.UTF_8)
-        assertTrue(gradle.contains("\"0.2.42\""))
+        assertTrue(gradle.contains("\"0.2.43\""))
     }
 
     @Test

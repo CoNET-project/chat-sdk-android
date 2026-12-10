@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "network.conet"
-version = "0.2.42"
+version = "0.2.43"
 
 android {
     namespace = "network.conet.chat"
