@@ -27,6 +27,8 @@ import org.junit.Test
  * the signed text. Negative controls first (each is red on the earlier rule that read the whole frame), then the positive controls.
  */
 class InboundCallControlTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     @Before
     fun clearCallStage() {
         VoiceV4CallStage.clear()

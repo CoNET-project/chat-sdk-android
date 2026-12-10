@@ -22,6 +22,101 @@ object VoiceV4Wire {
     private const val MAX_SAFE = 9007199254740991L
     private const val FUTURE_OFFER_MS = 300_000L
     private const val MAX_SIGNAL_BYTES = 16_384
+    @Volatile private var boundContext: android.content.Context? = null
+    @Volatile internal var relayNodeLoader: (() -> List<BeamioChatPgpStore.SiNode>)? = null
+    @Volatile internal var relayRefreshOnce: (() -> Unit)? = null
+    @Volatile internal var mailboxKeyLoader: ((localEoa: String, peerEoa: String) -> Set<String>)? = null
+    private val peerRouteKeyIds = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private const val MAX_PEER_ROUTES = 2048
+
+    internal fun bindContext(context: android.content.Context) {
+        boundContext = context.applicationContext
+    }
+
+    internal fun clearBoundContext() {
+        boundContext = null
+    }
+
+    internal fun recordPeerRouteArmor(rawEoa: String, armor: String) {
+        val addr = rawEoa.trim().lowercase()
+        if (!eoa.matches(addr)) return
+        val keyId = BeamioGuardianNodeWatch.keyIdOfArmor(armor) ?: return
+        recordPeerRouteKeyId(addr, keyId)
+    }
+
+    internal fun recordPeerRouteKeyId(rawEoa: String, keyId: String) {
+        val addr = rawEoa.trim().lowercase()
+        val id = keyId.trim().uppercase()
+        if (!eoa.matches(addr) || id.isEmpty()) return
+        if (peerRouteKeyIds.size >= MAX_PEER_ROUTES) peerRouteKeyIds.clear()
+        peerRouteKeyIds[addr] = id
+    }
+
+    internal fun clearPeerRoutes() {
+        peerRouteKeyIds.clear()
+    }
+
+    internal fun verifyRelayArmorForCall(
+        armor: String,
+        localEoa: String,
+        peerEoa: String,
+        context: android.content.Context? = null,
+    ): Boolean {
+        val keyId = BeamioGuardianNodeWatch.keyIdOfArmor(armor) ?: return false
+        val ctx = context?.applicationContext ?: boundContext
+        val excluded = mailboxKeyLoader?.invoke(localEoa, peerEoa) ?: runtimeMailboxKeyIds(ctx, localEoa, peerEoa)
+        if (keyId in excluded) return false
+        val loader = relayNodeLoader
+        if (loader != null) {
+            return BeamioGuardianNodeWatch.relayKeyCheck(armor, loader, relayRefreshOnce ?: {})
+        }
+        return if (ctx != null) BeamioGuardianNodeWatch.relayKeyIsInfrastructure(ctx, armor) else false
+    }
+
+    private fun runtimeMailboxKeyIds(ctx: android.content.Context?, localEoa: String, peerEoa: String): Set<String> {
+        val out = HashSet<String>()
+        val isMain = runCatching {
+            android.os.Looper.myLooper() != null && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        }.getOrDefault(false)
+        fun collectParty(rawEoa: String, isLocal: Boolean) {
+            val addr = rawEoa.trim().lowercase()
+            if (!eoa.matches(addr)) return
+            peerRouteKeyIds[addr]?.let { out.add(it); return }
+            if (isLocal && ctx != null) {
+                val localArmor = runCatching { BeamioChatPgpStore.loadRouteForAccount(ctx, addr) }.getOrNull().orEmpty()
+                if (localArmor.isNotEmpty()) {
+                    BeamioGuardianNodeWatch.keyIdOfArmor(localArmor)?.let {
+                        recordPeerRouteKeyId(addr, it)
+                        out.add(it)
+                        return
+                    }
+                }
+                network.conet.chat.nativekey.FirstIdentityRegistered.routeOf[addr]
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let {
+                        val id = it.uppercase()
+                        recordPeerRouteKeyId(addr, id)
+                        out.add(id)
+                        return
+                    }
+            }
+            if (ctx != null && !isMain) {
+                val ep = network.conet.chat.nativekey.AddressPgpConfig.default.endpoints.firstOrNull()?.url ?: return
+                val res = BeamioOwnRouteCheck.readChainRoute(ep, addr, timeoutMs = 4_000)
+                if (res is BeamioOwnRouteCheck.ChainRoute.Ok) {
+                    val id = res.routeKeyId.ifBlank { BeamioGuardianNodeWatch.keyIdOfArmor(res.routeArmor).orEmpty() }.uppercase()
+                    if (id.isNotEmpty()) {
+                        recordPeerRouteKeyId(addr, id)
+                        out.add(id)
+                    }
+                }
+            }
+        }
+        collectParty(localEoa, isLocal = true)
+        collectParty(peerEoa, isLocal = false)
+        return out
+    }
+
     private const val RELAY_KEY_CHECK_FAILED = "relay_key_check_failed"
 
     private val offerKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "codec", "createdAt", "expiresAt", "timestamp", "cv", "cV", "sig")
@@ -174,8 +269,8 @@ object VoiceV4Wire {
         if (!channelOk(cv, "cv", callId, sessionId, from, expires, nowMs) ||
             !channelOk(cV, "cV", callId, sessionId, from, expires, nowMs)) return "channel"
         if (recover(offerCanonical(offer), string(offer, "sig") ?: "") != from) return "signature"
-        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cv, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from) ||
-            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cV, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from)
+        if (!verifyRelayArmorForCall(string(cv, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from) ||
+            !verifyRelayArmorForCall(string(cV, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from)
         ) {
             return RELAY_KEY_CHECK_FAILED
         }
@@ -204,8 +299,8 @@ object VoiceV4Wire {
             if (!channelOk(c, role, offer.getString("callId"), offer.getString("sessionId"), from, expires, nowMs)) return "channel"
         }
         if (recover(acceptCanonical(offer, accept), string(accept, "sig") ?: "") != from) return "signature"
-        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(ev, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from) ||
-            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(eV, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from)
+        if (!verifyRelayArmorForCall(string(ev, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from) ||
+            !verifyRelayArmorForCall(string(eV, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from)
         ) {
             return RELAY_KEY_CHECK_FAILED
         }

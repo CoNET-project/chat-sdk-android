@@ -239,98 +239,7 @@ object BeamioGuardianNodeWatch {
      * miss the table is refreshed once on demand and judged again. Must not run on the main thread or on the watcher thread: a miss
      * waits up to [ON_DEMAND_WAIT_MS].
      */
-    @Volatile private var boundContext: Context? = null
-    @Volatile internal var relayNodeLoader: (() -> List<SiNode>)? = null
-    @Volatile internal var relayRefreshOnce: (() -> Unit)? = null
-    @Volatile internal var mailboxKeyLoader: ((localEoa: String, peerEoa: String) -> Set<String>)? = null
-    private val peerRouteKeyIds = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private const val MAX_PEER_ROUTES = 2048
-    private val RELAY_ARMOR_EOA = Regex("^0x[0-9a-f]{40}$")
     private const val MAX_RELAY_ARMOR_BYTES = 8192
-
-    internal fun bindContext(context: Context) {
-        boundContext = context.applicationContext
-    }
-
-    internal fun recordPeerRouteArmor(eoa: String, armor: String) {
-        val addr = eoa.trim().lowercase()
-        if (!RELAY_ARMOR_EOA.matches(addr)) return
-        val keyId = keyIdOfArmor(armor) ?: return
-        recordPeerRouteKeyId(addr, keyId)
-    }
-
-    internal fun recordPeerRouteKeyId(eoa: String, keyId: String) {
-        val addr = eoa.trim().lowercase()
-        val id = keyId.trim().uppercase()
-        if (!RELAY_ARMOR_EOA.matches(addr) || id.isEmpty()) return
-        if (peerRouteKeyIds.size >= MAX_PEER_ROUTES) peerRouteKeyIds.clear()
-        peerRouteKeyIds[addr] = id
-    }
-
-    internal fun clearPeerRoutes() {
-        peerRouteKeyIds.clear()
-    }
-
-    internal fun verifyRelayArmorForCall(
-        armor: String,
-        localEoa: String,
-        peerEoa: String,
-        context: Context? = null,
-    ): Boolean {
-        val keyId = keyIdOfArmor(armor) ?: return false
-        val ctx = context?.applicationContext ?: boundContext
-        val excluded = mailboxKeyLoader?.invoke(localEoa, peerEoa) ?: runtimeMailboxKeyIds(ctx, localEoa, peerEoa)
-        if (keyId in excluded) return false
-        val loader = relayNodeLoader
-        if (loader != null) {
-            return relayKeyCheck(armor, loader, relayRefreshOnce ?: {})
-        }
-        return if (ctx != null) relayKeyIsInfrastructure(ctx, armor) else false
-    }
-
-    private fun runtimeMailboxKeyIds(ctx: Context?, localEoa: String, peerEoa: String): Set<String> {
-        val out = HashSet<String>()
-        val isMain = runCatching {
-            android.os.Looper.myLooper() != null && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
-        }.getOrDefault(false)
-        fun collectParty(rawEoa: String, isLocal: Boolean) {
-            val addr = rawEoa.trim().lowercase()
-            if (!RELAY_ARMOR_EOA.matches(addr)) return
-            peerRouteKeyIds[addr]?.let { out.add(it); return }
-            if (isLocal && ctx != null) {
-                val localArmor = runCatching { BeamioChatPgpStore.loadRouteForAccount(ctx, addr) }.getOrNull().orEmpty()
-                if (localArmor.isNotEmpty()) {
-                    keyIdOfArmor(localArmor)?.let {
-                        recordPeerRouteKeyId(addr, it)
-                        out.add(it)
-                        return
-                    }
-                }
-                network.conet.chat.nativekey.FirstIdentityRegistered.routeOf[addr]
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let {
-                        val id = it.uppercase()
-                        recordPeerRouteKeyId(addr, id)
-                        out.add(id)
-                        return
-                    }
-            }
-            if (ctx != null && !isMain) {
-                val ep = network.conet.chat.nativekey.AddressPgpConfig.default.endpoints.firstOrNull()?.url ?: return
-                val res = BeamioOwnRouteCheck.readChainRoute(ep, addr, timeoutMs = 4_000)
-                if (res is BeamioOwnRouteCheck.ChainRoute.Ok) {
-                    val id = res.routeKeyId.ifBlank { keyIdOfArmor(res.routeArmor).orEmpty() }.uppercase()
-                    if (id.isNotEmpty()) {
-                        recordPeerRouteKeyId(addr, id)
-                        out.add(id)
-                    }
-                }
-            }
-        }
-        collectParty(localEoa, isLocal = true)
-        collectParty(peerEoa, isLocal = false)
-        return out
-    }
 
     internal fun relayKeyCheck(
         armor: String,
@@ -346,10 +255,9 @@ object BeamioGuardianNodeWatch {
     /** [relayKeyCheck] against the SDK's stored chain table. */
     internal fun relayKeyIsInfrastructure(context: Context, armor: String): Boolean {
         val ctx = context.applicationContext
-        bindContext(ctx)
         return relayKeyCheck(
             armor,
-            loadNodes = { BeamioChatPgpStore.loadSiNodes(ctx) },
+            loadNodes = { runCatching { BeamioChatPgpStore.loadSiNodes(ctx) }.getOrElse { emptyList() } },
             refreshOnce = { refreshOnDemand(ctx) },
         )
     }

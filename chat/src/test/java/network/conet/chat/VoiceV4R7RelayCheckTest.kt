@@ -47,16 +47,18 @@ class VoiceV4R7RelayCheckTest {
 
     @Before
     fun installFixtures() {
-        BeamioGuardianNodeWatch.relayNodeLoader = { infraNodes() }
-        BeamioGuardianNodeWatch.relayRefreshOnce = {}
-        BeamioGuardianNodeWatch.mailboxKeyLoader = { _, _ -> mailboxKeyIds() }
+        VoiceV4Wire.relayNodeLoader = { infraNodes() }
+        VoiceV4Wire.relayRefreshOnce = {}
+        VoiceV4Wire.mailboxKeyLoader = { _, _ -> mailboxKeyIds() }
     }
 
     @After
     fun clearFixtures() {
-        BeamioGuardianNodeWatch.relayNodeLoader = null
-        BeamioGuardianNodeWatch.relayRefreshOnce = null
-        BeamioGuardianNodeWatch.mailboxKeyLoader = null
+        VoiceV4Wire.relayNodeLoader = null
+        VoiceV4Wire.relayRefreshOnce = null
+        VoiceV4Wire.mailboxKeyLoader = null
+        VoiceV4Wire.clearBoundContext()
+        VoiceV4Wire.clearPeerRoutes()
     }
 
     @Test
@@ -85,7 +87,7 @@ class VoiceV4R7RelayCheckTest {
         val offer = offerAccept.getJSONObject("offer")
         val accept = offerAccept.getJSONObject("accept")
         val now = offer.getLong("createdAt") + 1_000L
-        assertFalse(BeamioGuardianNodeWatch.verifyRelayArmorForCall(offer.getJSONObject("cv").getString("relayArmor"), offer.getString("to"), offer.getString("from")))
+        assertFalse(VoiceV4Wire.verifyRelayArmorForCall(offer.getJSONObject("cv").getString("relayArmor"), offer.getString("to"), offer.getString("from")))
         assertNotNull(VoiceV4Wire.verifyOffer(offer, offer.getString("to"), now))
         assertNotNull(VoiceV4Wire.verifyAccept(offer, accept, offer.getString("from"), now))
     }
@@ -132,12 +134,12 @@ class VoiceV4R7RelayCheckTest {
 
         // Infrastructure user-key check (temp PGP key absent from infra table) triggers refresh once on miss and still fails.
         var refreshes = 0
-        BeamioGuardianNodeWatch.relayRefreshOnce = { refreshes++ }
+        VoiceV4Wire.relayRefreshOnce = { refreshes++ }
         val userKeyNeg = (0 until infraTable.getJSONArray("checks").length())
             .map { infraTable.getJSONArray("checks").getJSONObject(it) }
             .first { it.getString("id") == "relay-key-is-user-key" }
         val userArmor = userKeyNeg.getString("relayArmor")
-        assertFalse(BeamioGuardianNodeWatch.verifyRelayArmorForCall(userArmor, callee, offer.getString("from")))
+        assertFalse(VoiceV4Wire.verifyRelayArmorForCall(userArmor, callee, offer.getString("from")))
         assertEquals(1, refreshes)
     }
 

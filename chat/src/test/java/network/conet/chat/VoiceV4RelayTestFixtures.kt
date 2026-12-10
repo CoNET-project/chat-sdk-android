@@ -34,16 +34,17 @@ object VoiceV4RelayTestFixtures {
     }
 
     fun install() {
-        BeamioGuardianNodeWatch.relayNodeLoader = { nodes }
-        BeamioGuardianNodeWatch.relayRefreshOnce = {}
-        BeamioGuardianNodeWatch.mailboxKeyLoader = { _, _ -> mailboxKeyIds }
+        VoiceV4Wire.relayNodeLoader = { nodes }
+        VoiceV4Wire.relayRefreshOnce = {}
+        VoiceV4Wire.mailboxKeyLoader = { _, _ -> mailboxKeyIds }
     }
 
     fun clear() {
-        BeamioGuardianNodeWatch.relayNodeLoader = null
-        BeamioGuardianNodeWatch.relayRefreshOnce = null
-        BeamioGuardianNodeWatch.mailboxKeyLoader = null
-        BeamioGuardianNodeWatch.clearPeerRoutes()
+        VoiceV4Wire.relayNodeLoader = null
+        VoiceV4Wire.relayRefreshOnce = null
+        VoiceV4Wire.mailboxKeyLoader = null
+        VoiceV4Wire.clearBoundContext()
+        VoiceV4Wire.clearPeerRoutes()
     }
 
     fun rule(): ExternalResource = object : ExternalResource() {
