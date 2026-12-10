@@ -22,6 +22,8 @@ object VoiceV4Wire {
     private const val MAX_SAFE = 9007199254740991L
     private const val FUTURE_OFFER_MS = 300_000L
     private const val MAX_SIGNAL_BYTES = 16_384
+    private const val RELAY_KEY_CHECK_FAILED = "relay_key_check_failed"
+
     private val offerKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "codec", "createdAt", "expiresAt", "timestamp", "cv", "cV", "sig")
     private val acceptKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "createdAt", "expiresAt", "ev", "eV", "sig")
     private val channelRequired = setOf("sid", "key", "wk", "temp", "tempPgpFpr", "auth", "relayArmor")
@@ -172,10 +174,10 @@ object VoiceV4Wire {
         if (!channelOk(cv, "cv", callId, sessionId, from, expires, nowMs) ||
             !channelOk(cV, "cV", callId, sessionId, from, expires, nowMs)) return "channel"
         if (recover(offerCanonical(offer), string(offer, "sig") ?: "") != from) return "signature"
-        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cv, "relayArmor") ?: return "relay_key", localEoa, from) ||
-            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cV, "relayArmor") ?: return "relay_key", localEoa, from)
+        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cv, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from) ||
+            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(cV, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from)
         ) {
-            return "relay_key"
+            return RELAY_KEY_CHECK_FAILED
         }
         null
     } catch (_: Exception) { "malformed" }
@@ -184,7 +186,7 @@ object VoiceV4Wire {
     /** Revalidates the retained offer before accepting the accept signature. */
     fun verifyAccept(offer: JSONObject, accept: JSONObject, localEoa: String, nowMs: Long): String? {
         return try {
-        verifyOffer(offer, string(offer, "to") ?: "", nowMs)?.let { return if (it == "relay_key") it else "offer:$it" }
+        verifyOffer(offer, string(offer, "to") ?: "", nowMs)?.let { return if (it == RELAY_KEY_CHECK_FAILED) it else "offer:$it" }
         if (accept.toString().toByteArray(Charsets.UTF_8).size > MAX_SIGNAL_BYTES) return "too_large"
         if (keys(accept) != acceptKeys || number(accept, "proto") != 4L || string(accept, "type") != "voice_call_accept_v1") return "shape"
         val from = string(accept, "from") ?: return "from"
@@ -202,10 +204,10 @@ object VoiceV4Wire {
             if (!channelOk(c, role, offer.getString("callId"), offer.getString("sessionId"), from, expires, nowMs)) return "channel"
         }
         if (recover(acceptCanonical(offer, accept), string(accept, "sig") ?: "") != from) return "signature"
-        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(ev, "relayArmor") ?: return "relay_key", localEoa, from) ||
-            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(eV, "relayArmor") ?: return "relay_key", localEoa, from)
+        if (!BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(ev, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from) ||
+            !BeamioGuardianNodeWatch.verifyRelayArmorForCall(string(eV, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from)
         ) {
-            return "relay_key"
+            return RELAY_KEY_CHECK_FAILED
         }
         null
     } catch (_: Exception) { "malformed" }

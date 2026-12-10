@@ -120,8 +120,12 @@ object VoiceOfferDecrypt {
         if (result !is Result.Ok) return V4Result.Fail((result as Result.Fail).code)
         val offer = runCatching { org.json.JSONObject(result.signalJson) }.getOrNull() ?: return V4Result.Fail(INVALID_V4_OFFER)
         val sender = VoiceV4Wire.recover(result.envelopeText, result.envelopeSignMessage)
-        if (sender == null || sender != result.envelopeFrom || sender != offer.optString("from") ||
-            VoiceV4Wire.verifyOffer(offer, localEoa, nowMs) != null) return V4Result.Fail(INVALID_V4_OFFER)
+        if (sender == null || sender != result.envelopeFrom || sender != offer.optString("from")) {
+            return V4Result.Fail(INVALID_V4_OFFER)
+        }
+        VoiceV4Wire.verifyOffer(offer, localEoa, nowMs)?.let { err ->
+            return V4Result.Fail(if (err == "relay_key_check_failed") "relay_key_check_failed" else INVALID_V4_OFFER)
+        }
         val callId = offer.getString("callId")
         val sessionId = offer.getString("sessionId")
         val expiresAt = when (val v = offer.opt("expiresAt")) {
