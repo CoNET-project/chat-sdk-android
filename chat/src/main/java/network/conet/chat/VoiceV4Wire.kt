@@ -73,16 +73,21 @@ object VoiceV4Wire {
         return if (ctx != null) BeamioGuardianNodeWatch.relayKeyIsInfrastructure(ctx, armor) else false
     }
 
+    /**
+     * Collects the mailbox key IDs of [localEoa] and [peerEoa] that are already known at runtime
+     * (peer-route map, then the local PGP store, then the first-identity route, then one chain read).
+     * Both parties use the same fallback order.
+     */
     private fun runtimeMailboxKeyIds(ctx: android.content.Context?, localEoa: String, peerEoa: String): Set<String> {
         val out = HashSet<String>()
         val isMain = runCatching {
             android.os.Looper.myLooper() != null && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
         }.getOrDefault(false)
-        fun collectParty(rawEoa: String, isLocal: Boolean) {
+        fun collectParty(rawEoa: String) {
             val addr = rawEoa.trim().lowercase()
             if (!eoa.matches(addr)) return
             peerRouteKeyIds[addr]?.let { out.add(it); return }
-            if (isLocal && ctx != null) {
+            if (ctx != null) {
                 val localArmor = runCatching { BeamioChatPgpStore.loadRouteForAccount(ctx, addr) }.getOrNull().orEmpty()
                 if (localArmor.isNotEmpty()) {
                     BeamioGuardianNodeWatch.keyIdOfArmor(localArmor)?.let {
@@ -112,12 +117,13 @@ object VoiceV4Wire {
                 }
             }
         }
-        collectParty(localEoa, isLocal = true)
-        collectParty(peerEoa, isLocal = false)
+        collectParty(localEoa)
+        collectParty(peerEoa)
         return out
     }
 
-    private const val RELAY_KEY_CHECK_FAILED = "relay_key_check_failed"
+    /** Shared failure code when a verified offer/accept `relayArmor` is not a listed CoNET infrastructure node. */
+    const val RELAY_KEY_CHECK_FAILED = "relay_key_check_failed"
 
     private val offerKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "codec", "createdAt", "expiresAt", "timestamp", "cv", "cV", "sig")
     private val acceptKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "createdAt", "expiresAt", "ev", "eV", "sig")
@@ -245,37 +251,58 @@ object VoiceV4Wire {
         } catch (_: Exception) { false }
     }
 
-    /** Returns null only for a fully authenticated, locally addressed V4 offer. */
-    fun verifyOffer(offer: JSONObject, localEoa: String, nowMs: Long): String? {
+    /**
+     * Shape + signature only (no infrastructure-node relay check). Used by inbound admission so a
+     * relay miss can still retain the offer, run busy/key, then seal declined on the host path.
+     */
+    fun verifyOfferWireFailureCode(offer: JSONObject, localEoa: String, nowMs: Long): String? {
         return try {
-        if (offer.toString().toByteArray(Charsets.UTF_8).size > MAX_SIGNAL_BYTES) return "too_large"
-        if (keys(offer) != offerKeys || number(offer, "proto") != 4L || string(offer, "type") != "voice_call_offer_v1") return "shape"
-        val callId = string(offer, "callId") ?: return "call_id"
-        val sessionId = string(offer, "sessionId") ?: return "session_id"
-        val from = string(offer, "from") ?: return "from"
-        val to = string(offer, "to") ?: return "to"
-        if (!sid.matches(callId) || !sid.matches(sessionId) || callId == sessionId || !eoa.matches(from) || !eoa.matches(to)) return "identity"
-        if (to != localEoa || !eoa.matches(localEoa)) return "recipient"
-        val codec = string(offer, "codec")
-        // Reject empty codec and any codec that embeds a line break (\n or \r), matching iOS
-        // BeamioVoiceV4.verifyOffer (newline) and the shared three-SDK strictness (D78 / J228).
-        if (codec.isNullOrEmpty() || codec.contains('\n') || codec.contains('\r')) return "codec"
-        val created = number(offer, "createdAt") ?: return "time"
-        val expires = number(offer, "expiresAt") ?: return "time"
-        if (number(offer, "timestamp") != created || created > nowMs + FUTURE_OFFER_MS || nowMs > expires || expires < created) return "time"
-        val cv = offer.optJSONObject("cv") ?: return "channel"
-        val cV = offer.optJSONObject("cV") ?: return "channel"
-        if (listOf(callId, sessionId, string(cv, "sid"), string(cV, "sid")).toSet().size != 4) return "channel_sid"
-        if (!channelOk(cv, "cv", callId, sessionId, from, expires, nowMs) ||
-            !channelOk(cV, "cV", callId, sessionId, from, expires, nowMs)) return "channel"
-        if (recover(offerCanonical(offer), string(offer, "sig") ?: "") != from) return "signature"
-        if (!verifyRelayArmorForCall(string(cv, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from) ||
-            !verifyRelayArmorForCall(string(cV, "relayArmor") ?: return RELAY_KEY_CHECK_FAILED, localEoa, from)
-        ) {
-            return RELAY_KEY_CHECK_FAILED
+            if (offer.toString().toByteArray(Charsets.UTF_8).size > MAX_SIGNAL_BYTES) return "too_large"
+            if (keys(offer) != offerKeys || number(offer, "proto") != 4L || string(offer, "type") != "voice_call_offer_v1") return "shape"
+            val callId = string(offer, "callId") ?: return "call_id"
+            val sessionId = string(offer, "sessionId") ?: return "session_id"
+            val from = string(offer, "from") ?: return "from"
+            val to = string(offer, "to") ?: return "to"
+            if (!sid.matches(callId) || !sid.matches(sessionId) || callId == sessionId || !eoa.matches(from) || !eoa.matches(to)) return "identity"
+            if (to != localEoa || !eoa.matches(localEoa)) return "recipient"
+            val codec = string(offer, "codec")
+            if (codec.isNullOrEmpty() || codec.contains('\n') || codec.contains('\r')) return "codec"
+            val created = number(offer, "createdAt") ?: return "time"
+            val expires = number(offer, "expiresAt") ?: return "time"
+            if (number(offer, "timestamp") != created || created > nowMs + FUTURE_OFFER_MS || nowMs > expires || expires < created) return "time"
+            val cv = offer.optJSONObject("cv") ?: return "channel"
+            val cV = offer.optJSONObject("cV") ?: return "channel"
+            if (listOf(callId, sessionId, string(cv, "sid"), string(cV, "sid")).toSet().size != 4) return "channel_sid"
+            if (!channelOk(cv, "cv", callId, sessionId, from, expires, nowMs) ||
+                !channelOk(cV, "cV", callId, sessionId, from, expires, nowMs)
+            ) {
+                return "channel"
+            }
+            if (recover(offerCanonical(offer), string(offer, "sig") ?: "") != from) return "signature"
+            null
+        } catch (_: Exception) {
+            "malformed"
         }
-        null
-    } catch (_: Exception) { "malformed" }
+    }
+
+    /** True when both offer channel `relayArmor` values are listed CoNET infrastructure nodes. */
+    fun offerRelayKeyCheckPasses(offer: JSONObject, localEoa: String): Boolean {
+        return try {
+            val from = string(offer, "from") ?: return false
+            val cv = offer.optJSONObject("cv") ?: return false
+            val cV = offer.optJSONObject("cV") ?: return false
+            val cvArmor = string(cv, "relayArmor") ?: return false
+            val cVArmor = string(cV, "relayArmor") ?: return false
+            verifyRelayArmorForCall(cvArmor, localEoa, from) && verifyRelayArmorForCall(cVArmor, localEoa, from)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Returns null only for a fully authenticated, locally addressed V4 offer (wire + relay). */
+    fun verifyOffer(offer: JSONObject, localEoa: String, nowMs: Long): String? {
+        verifyOfferWireFailureCode(offer, localEoa, nowMs)?.let { return it }
+        return if (offerRelayKeyCheckPasses(offer, localEoa)) null else RELAY_KEY_CHECK_FAILED
     }
 
     /** Revalidates the retained offer before accepting the accept signature. */

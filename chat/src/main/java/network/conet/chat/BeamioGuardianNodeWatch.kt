@@ -62,7 +62,7 @@ object BeamioGuardianNodeWatch {
     private const val FAIL_BACKOFF_MAX_MS = 15 * 60_000L
     private const val SHRINK_CONFIRM_MS = 20 * 60_000L
 
-    /** 中继公钥检查: a miss waits at most this long for one on-demand refresh. */
+    /** Relay-key check: a miss waits at most this long for one on-demand refresh. */
     private const val ON_DEMAND_WAIT_MS = 8_000L
 
     /** At most one on-demand refresh per span, so unknown keys cannot drive full reads. */
@@ -221,12 +221,13 @@ object BeamioGuardianNodeWatch {
         return "shrink $before→$after; needs a second read in 20 min"
     }
 
-    // ---- 中继公钥检查 (internal; not wired to the offer or accept verdict in this batch) ----------
+    // ---- Relay-key check (infrastructure node table fingerprint match) ----------
 
     /**
-     * 中继公钥检查: true only when [armor]'s encryption subkey keyID is the domain of a qualified row of the chain table. On a
-     * miss the table is refreshed once on demand and judged again. Must not run on the main thread or on the watcher thread: a miss
-     * waits up to [ON_DEMAND_WAIT_MS].
+     * True only when [armor]'s encryption subkey keyID matches a qualified row domain and the
+     * primary + encryption-subkey fingerprints match that row's `armoredPublicKey`. On a miss the
+     * table is refreshed once on demand and judged again. Must not run on the main thread or on the
+     * watcher thread: a miss waits up to [ON_DEMAND_WAIT_MS].
      */
     private const val MAX_RELAY_ARMOR_BYTES = 8192
 
@@ -235,10 +236,11 @@ object BeamioGuardianNodeWatch {
         loadNodes: () -> List<SiNode>,
         refreshOnce: () -> Unit,
     ): Boolean {
-        val keyId = keyIdOfArmor(armor) ?: return false
-        if (listed(loadNodes(), keyId)) return true
+        // Unparseable / no encryption subkey: fail without refreshing (format gate, not a table miss).
+        if (parseArmorKeys(armor) == null) return false
+        if (listed(loadNodes(), armor)) return true
         refreshOnce()
-        return listed(loadNodes(), keyId)
+        return listed(loadNodes(), armor)
     }
 
     /** [relayKeyCheck] against the SDK's stored chain table. */
@@ -251,8 +253,28 @@ object BeamioGuardianNodeWatch {
         )
     }
 
-    private fun listed(nodes: List<SiNode>, keyId: String): Boolean =
-        nodes.any { it.domain.uppercase() == keyId && rowQualified(it) }
+    /**
+     * True when [armor] matches a qualified row by domain (encryption subkey keyID) and by
+     * primary + encryption-subkey fingerprints of the row's `armoredPublicKey`.
+     */
+    private fun listed(nodes: List<SiNode>, armor: String): Boolean {
+        val parsed = parseArmorKeys(armor) ?: return false
+        return nodes.any { row ->
+            row.domain.uppercase() == parsed.keyId &&
+                rowQualified(row) &&
+                parseArmorKeys(row.armoredPublicKey)?.let { rowKeys ->
+                    rowKeys.primaryFingerprint == parsed.primaryFingerprint &&
+                        rowKeys.encSubkeyFingerprint == parsed.encSubkeyFingerprint
+                } == true
+        }
+    }
+
+    /** Parsed OpenPGP public-key identities used by the relay-key check. */
+    private data class ArmorKeys(
+        val keyId: String,
+        val primaryFingerprint: String,
+        val encSubkeyFingerprint: String,
+    )
 
     /** One background refresh for a miss, at most once per [ON_DEMAND_COOLDOWN_MS]. Waits at most [ON_DEMAND_WAIT_MS]; a slower poll finishes on its own. */
     private fun refreshOnDemand(ctx: Context) {
@@ -280,7 +302,13 @@ object BeamioGuardianNodeWatch {
      * when oversize (> 8192 UTF-8 bytes), private-block, unparseable, multi-key, missing primary,
      * or missing an encryption subkey.
      */
-    internal fun keyIdOfArmor(armor: String): String? {
+    internal fun keyIdOfArmor(armor: String): String? = parseArmorKeys(armor)?.keyId
+
+    /**
+     * Encryption-subkey keyID plus primary and encryption-subkey fingerprints (lowercase hex).
+     * Null when the armor fails the same format gates as [keyIdOfArmor].
+     */
+    private fun parseArmorKeys(armor: String): ArmorKeys? {
         if (armor.isEmpty() || armor.contains("PRIVATE KEY")) return null
         val bytes = armor.toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_RELAY_ARMOR_BYTES) return null
@@ -309,17 +337,22 @@ object BeamioGuardianNodeWatch {
             val ring = foundRing ?: return null
             val keys = ring.publicKeys
             var primaryCount = 0
-            var found: String? = null
+            var primaryFp: String? = null
+            var encKeyId: String? = null
+            var encFp: String? = null
             while (keys.hasNext()) {
                 val key = keys.next() as PGPPublicKey
                 if (key.isMasterKey) {
                     primaryCount++
                     if (primaryCount > 1) return null
-                } else if (found == null && key.isEncryptionKey) {
-                    found = java.lang.Long.toHexString(key.keyID).uppercase().padStart(16, '0')
+                    primaryFp = ConetChatCryptoUtil.toHex(key.fingerprint).lowercase()
+                } else if (encKeyId == null && key.isEncryptionKey) {
+                    encKeyId = java.lang.Long.toHexString(key.keyID).uppercase().padStart(16, '0')
+                    encFp = ConetChatCryptoUtil.toHex(key.fingerprint).lowercase()
                 }
             }
-            if (primaryCount == 1) found else null
+            if (primaryCount != 1 || encKeyId == null || primaryFp == null || encFp == null) return null
+            ArmorKeys(encKeyId, primaryFp, encFp)
         } catch (_: Exception) {
             null
         }
@@ -487,11 +520,10 @@ object BeamioGuardianNodeWatch {
      * Node-table `encodedKey` / PGP column decode (B6 §3 rule 15; three clients identical):
      * ① strip all whitespace (space, tab, CR, LF);
      * ② if length mod 4 equals 1, drop the last character;
-     * ③ RFC 4648 standard alphabet strict decode (trailing `=` padding allowed);
-     * ④ any other illegal case (illegal mid chars, URL-safe `-`/`_`, length errors other than
-     *    mod4=1) rejects this row;
-     * ⑤ rejecting a row drops only that row;
-     * ⑥ callers still run the five OpenPGP format checks and keyID==domain.
+     * ③ length must then be a multiple of 4;
+     * ④ alphabet `A–Za–z0–9+/` with trailing `=` padding only (`={0,2}` at end);
+     * ⑤ RFC 4648 decode + canonical re-encode (strip trailing `=`) must match the given body;
+     * ⑥ any other illegal case rejects this row only; callers still run OpenPGP format checks.
      */
     @VisibleForTesting
     internal fun decodeEncodedKey(raw: String): String? {
@@ -502,23 +534,20 @@ object BeamioGuardianNodeWatch {
         }
         if (stripped.isEmpty()) return null
         val prepared = if (stripped.length % 4 == 1) stripped.dropLast(1) else stripped
-        if (prepared.isEmpty() || prepared.length % 4 == 1) return null
-        for (ch in prepared) {
-            val ok =
-                ch in 'A'..'Z' ||
-                    ch in 'a'..'z' ||
-                    ch in '0'..'9' ||
-                    ch == '+' ||
-                    ch == '/' ||
-                    ch == '='
-            if (!ok) return null
-        }
+        if (prepared.isEmpty() || prepared.length % 4 != 0) return null
+        if (!ENCODED_KEY_BODY.matches(prepared)) return null
         return try {
-            String(java.util.Base64.getDecoder().decode(prepared), Charsets.UTF_8)
+            val decoded = java.util.Base64.getDecoder().decode(prepared)
+            val canonical = java.util.Base64.getEncoder().encodeToString(decoded).trimEnd('=')
+            val given = prepared.trimEnd('=')
+            if (canonical != given) return null
+            String(decoded, Charsets.UTF_8)
         } catch (_: IllegalArgumentException) {
             null
         }
     }
+
+    private val ENCODED_KEY_BODY = Regex("^[A-Za-z0-9+/]+={0,2}$")
 
     private fun armorFromBase64(raw: String): String = decodeEncodedKey(raw).orEmpty()
 

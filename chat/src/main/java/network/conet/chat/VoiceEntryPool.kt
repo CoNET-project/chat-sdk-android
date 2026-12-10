@@ -125,6 +125,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     private val pickCandidates: (count: Int, exclude: Set<String>) -> List<N>,
     private val random: () -> Double = { Math.random() },
 ) {
+    private val lock = Any()
     private val nodes = mutableListOf<N>()
     private val ewma = HashMap<String, Double>()
     private val samples = HashMap<String, Int>()
@@ -134,10 +135,10 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     private var tried = 0
     private var refilling = false
 
-    val size: Int get() = nodes.size
+    val size: Int get() = synchronized(lock) { nodes.size }
 
     /** Entry for the next frame; never one in [exclude] (relay, mailboxes, already tried). */
-    fun next(exclude: Set<String>): N? {
+    fun next(exclude: Set<String>): N? = synchronized(lock) {
         if (nodes.count { it.domain() !in exclude } < ENTRY_POOL_MIN) {
             refill(exclude, closer = false)
         } else if (needsCloserEntries(exclude)) {
@@ -153,7 +154,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     }
 
     /** One post through [domain]: its time, or a failure (the entry leaves this call's pool). */
-    fun record(domain: String, ms: Double, ok: Boolean) {
+    fun record(domain: String, ms: Double, ok: Boolean) = synchronized(lock) {
         if (!ok) {
             nodes.removeAll { it.domain() == domain }
             ewma.remove(domain)
@@ -161,6 +162,8 @@ class VoiceEntryPool<N : VoiceEntryNode>(
             dropped.add(domain)
             return
         }
+        // Ignore non-finite or negative timings (A-1 locking / poison samples).
+        if (!ms.isFinite() || ms < 0.0) return
         if (nodes.none { it.domain() == domain }) return
         val prev = ewma[domain]
         ewma[domain] = if (prev == null) ms else prev * EWMA_KEEP + ms * (1.0 - EWMA_KEEP)
@@ -170,12 +173,14 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     data class Snapshot(val domain: String, val ms: Int?, val samples: Int)
 
     /** Diagnostics: entries in the pool with their average post time. */
-    fun snapshot(): List<Snapshot> = nodes.map { n ->
-        Snapshot(
-            domain = n.domain(),
-            ms = ewma[n.domain()]?.let { kotlin.math.round(it).toInt() },
-            samples = samples[n.domain()] ?: 0,
-        )
+    fun snapshot(): List<Snapshot> = synchronized(lock) {
+        nodes.map { n ->
+            Snapshot(
+                domain = n.domain(),
+                ms = ewma[n.domain()]?.let { kotlin.math.round(it).toInt() },
+                samples = samples[n.domain()] ?: 0,
+            )
+        }
     }
 
     /**

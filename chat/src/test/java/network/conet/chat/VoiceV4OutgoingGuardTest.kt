@@ -35,7 +35,8 @@ class VoiceV4OutgoingGuardTest {
         VoiceV4CallStage.retain(callId, sessionId, now + 1000, "0x2222222222222222222222222222222222222222")
         assertNull(VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
         VoiceV4CallStage.markActive(callId, sessionId)
-        assertEquals("bad_voice_signal", VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
+        // After answer, hangup still uses the same retained row (F7 after active).
+        assertNull(VoiceV4OutgoingGuard.check(end.toString(), from, to, now))
         VoiceV4CallStage.clear()
     }
 }

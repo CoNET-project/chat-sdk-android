@@ -3536,10 +3536,6 @@ object BeamioConetChatModule {
         }
         if (stale()) { fail("session_ended"); return }
         val payload = body.optString("payload", "")
-        VoiceV4OutgoingGuard.check(payload, s.eoa, to.optString("eoaAddress", ""), System.currentTimeMillis())?.let {
-            fail(it)
-            return
-        }
         val sendId = body.optString("sendId", "").ifBlank { UUID.randomUUID().toString() }
         val noPush = body.optBoolean("beamioNoPush", false)
         val userPgp = to.optString("userPublicKeyArmored", "").trim()
@@ -3554,7 +3550,12 @@ object BeamioConetChatModule {
             fail("recipient_mailbox_unknown")
             return
         }
+        // Record the peer mailbox key before OutgoingGuard so accept/relay checks can exclude both parties.
         VoiceV4Wire.recordPeerRouteArmor(to.optString("eoaAddress", ""), mailboxRoute)
+        VoiceV4OutgoingGuard.check(payload, s.eoa, to.optString("eoaAddress", ""), System.currentTimeMillis())?.let {
+            fail(it)
+            return
+        }
         val host = BeamioOpenPgpHost.shared(ctx)
         BeamioConetChatSignBroker.requestEip191(payload) { signResult ->
             val signature = signResult.getOrElse {
@@ -4489,14 +4490,37 @@ object BeamioConetChatModule {
                                     }
                                 },
                             ) { verdict ->
-                                if (verdict.passed) main.post {
-                                    if (currentSession() !== s) return@post
-                                    try {
-                                        callControlObserver?.invoke(d.type, d.callId, d.sessionId, d.from)
-                                    } catch (e: Exception) {
-                                        Log.w(TAG, "call control observer failed: ${e.message}")
+                                if (!verdict.passed) return@request
+                                // After busy + key: infrastructure relay check (A1-1). Wire already retained the offer.
+                                val offerObj = runCatching {
+                                    signalJson?.let { JSONObject(it) }
+                                }.getOrNull()
+                                io.execute {
+                                    val relayOk = offerObj != null &&
+                                        VoiceV4Wire.offerRelayKeyCheckPasses(offerObj, s.eoa)
+                                    main.post {
+                                        if (currentSession() !== s) return@post
+                                        if (!relayOk) {
+                                            VoiceV4CallStage.markEnded(d.callId, d.sessionId)
+                                            try {
+                                                callKeyVerdictObserver?.invoke(
+                                                    d.callId, d.sessionId, d.from,
+                                                    VoiceV4Wire.RELAY_KEY_CHECK_FAILED,
+                                                )
+                                            } catch (e: Exception) {
+                                                Log.w(TAG, "relay key announce failed: ${e.message}")
+                                            }
+                                            // Host seals declined via I-6; page sees silentBusy (no ring).
+                                            deliverFrame(silentBusy = true)
+                                            return@post
+                                        }
+                                        try {
+                                            callControlObserver?.invoke(d.type, d.callId, d.sessionId, d.from)
+                                        } catch (e: Exception) {
+                                            Log.w(TAG, "call control observer failed: ${e.message}")
+                                        }
+                                        deliverFrame()
                                     }
-                                    deliverFrame()
                                 }
                             }
                         },

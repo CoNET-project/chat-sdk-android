@@ -153,7 +153,9 @@ internal object VoiceV4PreconnectReject {
     ) {
         val local = localEoa?.takeIf { it.isNotEmpty() } ?: return done(null)
         if (reason !in REASONS) return done(null)
-        if (VoiceV4Wire.verifyOffer(offer, local, nowMs) != null) return done(null)
+        // Offer must verify on wire. A relay-key failure still prepares the sealed reject (A1-1 declined / busy).
+        val offerFail = VoiceV4Wire.verifyOffer(offer, local, nowMs)
+        if (offerFail != null && offerFail != VoiceV4Wire.RELAY_KEY_CHECK_FAILED) return done(null)
         val judged = judge(deps, local, offer, nowMs) ?: return done(null)
         val userPgp = judged.userPgp ?: return done(null)
         val route = judged.route ?: return done(null)

@@ -21,6 +21,7 @@ import org.bouncycastle.openpgp.operator.bc.BcPublicKeyKeyEncryptionMethodGenera
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -311,5 +312,29 @@ class VoiceV4PreconnectRejectTest {
         assertEquals(local, reject.localEoa)
         assertEquals(record.armor.trim(), reject.callerUserPgp.trim())
         assertEquals(record.armor.trim(), reject.callerRoute.trim())
+    }
+
+    /**
+     * Relay miss alone is not a silent drop for declined/busy: the host still prepares the
+     * reject so I-6 can seal it after the key gate.
+     */
+    @Test fun relayKeyCheckFailedStillPreparesDeclined() {
+        val prevLoader = VoiceV4Wire.relayNodeLoader
+        val prevRefresh = VoiceV4Wire.relayRefreshOnce
+        try {
+            VoiceV4Wire.relayNodeLoader = { emptyList() }
+            VoiceV4Wire.relayRefreshOnce = {}
+            assertEquals(
+                VoiceV4Wire.RELAY_KEY_CHECK_FAILED,
+                VoiceV4Wire.verifyOffer(offer, local, now),
+            )
+            assertNull(VoiceV4Wire.verifyOfferWireFailureCode(offer, local, now))
+            assertFalse(VoiceV4Wire.offerRelayKeyCheckPasses(offer, local))
+            assertNotNull(prepare(reason = "declined"))
+            assertNotNull(prepare(reason = "busy"))
+        } finally {
+            VoiceV4Wire.relayNodeLoader = prevLoader
+            VoiceV4Wire.relayRefreshOnce = prevRefresh
+        }
     }
 }

@@ -124,7 +124,7 @@ object VoiceOfferDecrypt {
             return V4Result.Fail(INVALID_V4_OFFER)
         }
         VoiceV4Wire.verifyOffer(offer, localEoa, nowMs)?.let { err ->
-            return V4Result.Fail(if (err == "relay_key_check_failed") "relay_key_check_failed" else INVALID_V4_OFFER)
+            return V4Result.Fail(if (err == VoiceV4Wire.RELAY_KEY_CHECK_FAILED) VoiceV4Wire.RELAY_KEY_CHECK_FAILED else INVALID_V4_OFFER)
         }
         val callId = offer.getString("callId")
         val sessionId = offer.getString("sessionId")

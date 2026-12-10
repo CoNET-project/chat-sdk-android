@@ -38,7 +38,9 @@ object VoiceV4AcceptFactory {
             if (!CallKeyJudgeFlow.shared.passed(calleeEoa, offer.optString("callId"), offer.optString("sessionId"), nowMs)) {
                 return fail("not_approved")
             }
-            VoiceV4Wire.verifyOffer(offer, calleeEoa, nowMs)?.let { return fail("offer:$it") }
+            VoiceV4Wire.verifyOffer(offer, calleeEoa, nowMs)?.let { err ->
+                return fail(if (err == VoiceV4Wire.RELAY_KEY_CHECK_FAILED) err else "offer:$err")
+            }
             val expires = offer.getLong("expiresAt")
             if (nowMs !in 0..MAX_SAFE) return fail("limits")
             // Copy prepared public material; never mutate a host-owned channel or accept an existing auth.

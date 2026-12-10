@@ -281,4 +281,22 @@ class VoiceEntryPoolTest {
         assertEquals(0, nextCall.size)
         assertTrue(nextCall.snapshot().isEmpty())
     }
+
+    @Test
+    fun recordIgnoresNonFiniteAndNegativeLatency() {
+        resetUniverse()
+        seed = 3
+        val pool = VoiceEntryPool(::picker, ::rand)
+        val node = pool.next(emptySet())!!
+        pool.record(node.domain(), Double.NaN, true)
+        pool.record(node.domain(), Double.POSITIVE_INFINITY, true)
+        pool.record(node.domain(), -1.0, true)
+        val poisoned = pool.snapshot().single { it.domain == node.domain() }
+        assertNull("poison samples must not set ewma", poisoned.ms)
+        assertEquals(0, poisoned.samples)
+        pool.record(node.domain(), 310.0, true)
+        val ok = pool.snapshot().single { it.domain == node.domain() }
+        assertEquals(310, ok.ms)
+        assertEquals(1, ok.samples)
+    }
 }

@@ -15,8 +15,15 @@ internal object VoiceV4OutgoingGuard {
         if (payload.toByteArray(Charsets.UTF_8).size > 16_384) return "bad_voice_signal"
         val obj = signal.signalJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return "bad_voice_signal"
         if (obj.opt("from") != localEoa || obj.opt("to") != targetEoa) return "bad_voice_signal"
-        if (signal.kind in setOf("reject", "end", "timeout", "ringing") &&
+        // Reject / timeout / ringing stay pre-connect only. F7 voice_end is allowed while the call
+        // is still retained, including after markActive (connected hangup).
+        if (signal.kind in setOf("reject", "timeout", "ringing") &&
             !VoiceV4CallStage.isRetainedPreconnect(signal.callId, signal.sessionId, nowMs)
+        ) {
+            return "bad_voice_signal"
+        }
+        if (signal.kind == "end" &&
+            !VoiceV4CallStage.hasRetained(signal.callId, signal.sessionId, nowMs)
         ) {
             return "bad_voice_signal"
         }

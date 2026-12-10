@@ -36,15 +36,16 @@ object VoiceV4InboundAdmission {
 
     /**
      * Both sides lower-cased before comparing. The inner format is not relaxed here:
-     * [VoiceV4Wire.verifyOffer], [VoiceV4Wire.acceptShape] and [VoiceV4PreconnectGuard.valid] still require
-     * the lower-case EOA rule on the inner `from`.
+     * [VoiceV4Wire.verifyOfferWireFailureCode], [VoiceV4Wire.acceptShape] and [VoiceV4PreconnectGuard.valid]
+     * still require the lower-case EOA rule on the inner `from`.
      */
     private fun sameFrom(inner: Any?, outerFrom: String): Boolean =
         inner is String && inner.lowercase() == outerFrom.lowercase()
 
     private fun admitOffer(offer: JSONObject, outerFrom: String, localEoa: String, nowMs: Long): String? {
         if (!sameFrom(offer.opt("from"), outerFrom)) return "inner_from_mismatch"
-        val err = VoiceV4Wire.verifyOffer(offer, localEoa, nowMs)
+        // Wire only (shape + signature). Relay is checked after busy + key so a miss can seal declined.
+        val err = VoiceV4Wire.verifyOfferWireFailureCode(offer, localEoa, nowMs)
         if (err == null) {
             val callId = offer.optString("callId")
             val sessionId = offer.optString("sessionId")

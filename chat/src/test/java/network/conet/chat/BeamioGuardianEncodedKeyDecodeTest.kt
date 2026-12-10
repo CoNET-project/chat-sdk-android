@@ -13,8 +13,8 @@ import java.security.MessageDigest
 import java.util.Base64
 
 /**
- * B6 §3 rule 15 / D564 encodedKeyDecode: five shared cases from
- * vectors/wire/infra-node-table.json, driven by the live BB64E2DB230F4EA3 fixture.
+ * Encoded-key decode cases from vectors/wire/infra-node-table.json,
+ * driven by the live BB64E2DB230F4EA3 fixture (B6 §3 rule 15).
  */
 class BeamioGuardianEncodedKeyDecodeTest {
     private val loader = requireNotNull(javaClass.classLoader)
@@ -152,6 +152,31 @@ class BeamioGuardianEncodedKeyDecodeTest {
         }
         assertTrue(threw)
         assertFalse(threw && BeamioGuardianNodeWatch.decodeEncodedKey(raw) == null)
+    }
+
+    @Test
+    fun encodedKeyRejectsWhenLengthModFourIsNotZeroAfterDrop() {
+        // After stripping whitespace and the optional trailing char, length must be divisible by 4.
+        assertNull(BeamioGuardianNodeWatch.decodeEncodedKey("ABC")) // len 3 → no drop → reject
+        assertNull(BeamioGuardianNodeWatch.decodeEncodedKey("ABCDEFG")) // len 7 → no drop → reject
+    }
+
+    @Test
+    fun encodedKeyAcceptsStandardTrailingPaddingEquals() {
+        // Live BB64 body is a multiple of 3 bytes, so the clean form has no `=`.
+        // A shorter payload that needs RFC4648 padding must still pass rule ⑤.
+        val clean = cleanBase64()
+        val full = Base64.getDecoder().decode(clean)
+        val partial = full.copyOf(full.size - 1)
+        val padded = Base64.getEncoder().encodeToString(partial)
+        assertTrue("fixture must exercise trailing =", padded.endsWith("="))
+        assertNotNull(BeamioGuardianNodeWatch.decodeEncodedKey(padded))
+    }
+
+    @Test
+    fun encodedKeyRejectsExtraPaddingPastCanonicalBody() {
+        // clean is already length % 4 == 0; appending "==" breaks rule ③ (length mod 4).
+        assertNull(BeamioGuardianNodeWatch.decodeEncodedKey(cleanBase64() + "=="))
     }
 
     private data class RawRow(val pgp: String, val domain: String, val ip: String)

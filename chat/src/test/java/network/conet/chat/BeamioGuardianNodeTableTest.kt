@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -14,7 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.util.Base64
 
 /**
- * Node table trust (B6 §3 ③④) and 中继公钥检查 (internal). Chain calls go to a stub transport; nothing reaches the network.
+ * Node table trust (B6 §3 ③④) and relay public-key checks. Chain calls go to a stub transport; nothing reaches the network.
  * The armor is a real public key from the voice V4 wire vectors (offer-accept.json, accept.ev). gpg reports its encryption
  * subkey 8FDE6A7CEEDB4623 and its primary key A6C80F466636E6AB.
  */
@@ -210,7 +211,7 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
         assertFalse(BeamioGuardianNodeWatch.rootsAgree(block, rootA))
     }
 
-    // ---- 中继公钥检查: a miss refreshes once on demand, then judges again ---------------------
+    // ---- Relay public-key check: a miss refreshes once on demand, then judges again -----------
 
     @Test
     fun aKeyNotInTheTableIsNotAMatchUntilARefreshListsIt() {
@@ -249,6 +250,31 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
         var refreshes = 0
         assertFalse(BeamioGuardianNodeWatch.relayKeyCheck("not a key", { emptyList() }, { refreshes++ }))
         assertEquals(0, refreshes)
+    }
+
+    /** Same key id with a different public armor is not a table hit (fingerprint mismatch). */
+    @Test
+    fun listedRequiresMatchingFingerprintNotOnlyKeyId() {
+        val json = JSONObject(
+            javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText(),
+        )
+        val peerArmor = json.getJSONObject("accept").getJSONObject("eV").getString("relayArmor")
+        assertNotEquals(armor.trim(), peerArmor.trim())
+        val peerId = requireNotNull(BeamioGuardianNodeWatch.keyIdOfArmor(peerArmor))
+        // Force a keyId collision: row claims our subkeyId but carries a different armor.
+        val colliding = SiNode("203.0.113.99", subkeyId, "r1", peerArmor)
+        assertFalse(
+            "keyId alone must not list a different fingerprint",
+            BeamioGuardianNodeWatch.relayKeyCheck(armor, { listOf(colliding) }, {}),
+        )
+        assertTrue(BeamioGuardianNodeWatch.relayKeyCheck(armor, { listOf(good("203.0.113.10")) }, {}))
+        assertTrue(
+            BeamioGuardianNodeWatch.relayKeyCheck(
+                peerArmor,
+                { listOf(SiNode("203.0.113.99", peerId, "r1", peerArmor)) },
+                {},
+            ),
+        )
     }
 }
 

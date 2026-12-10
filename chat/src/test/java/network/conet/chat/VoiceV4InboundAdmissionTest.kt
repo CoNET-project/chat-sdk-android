@@ -37,6 +37,26 @@ class VoiceV4InboundAdmissionTest {
         )
     }
 
+    /** Wire-only admit: a relay miss does not block retain; the host seals declined after the key gate. */
+    @Test
+    fun inboundOfferAdmitsOnWireEvenWhenRelayMisses() {
+        val offer = fixture.getJSONObject("offer")
+        val callee = offer.getString("to")
+        val now = offer.getLong("createdAt") + 1000
+        val prevLoader = VoiceV4Wire.relayNodeLoader
+        val prevRefresh = VoiceV4Wire.relayRefreshOnce
+        try {
+            VoiceV4Wire.relayNodeLoader = { emptyList() }
+            VoiceV4Wire.relayRefreshOnce = {}
+            assertEquals(VoiceV4Wire.RELAY_KEY_CHECK_FAILED, VoiceV4Wire.verifyOffer(offer, callee, now))
+            assertNull(VoiceV4InboundAdmission.admit(offer, offer.getString("from"), callee, now))
+            assertTrue(VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), now))
+        } finally {
+            VoiceV4Wire.relayNodeLoader = prevLoader
+            VoiceV4Wire.relayRefreshOnce = prevRefresh
+        }
+    }
+
     @Test
     fun controlWithoutRetainIsSessionReject() {
         val offer = fixture.getJSONObject("offer")

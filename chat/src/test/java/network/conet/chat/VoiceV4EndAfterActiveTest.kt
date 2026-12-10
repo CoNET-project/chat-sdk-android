@@ -133,7 +133,7 @@ class VoiceV4EndAfterActiveTest {
         assertEquals("time", admit(frame().put("createdAt", NOW + 300_001L).put("expiresAt", NOW + 400_000L)))
     }
 
-    /** D539 R11: a frame without proto, with an extra key, or without expiresAt is refused after the answer. */
+    /** A frame without proto, with an extra key, or without expiresAt is refused after the answer. */
     @Test
     fun malformedEndIsRefusedAfterTheAnswer() {
         answeredCall()
