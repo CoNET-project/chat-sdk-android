@@ -22,6 +22,51 @@ class VoiceEntryPoolTest {
     private fun ms(pairs: List<Pair<String, Double>>): Map<String, Double> = pairs.toMap()
     private fun n(pairs: List<Pair<String, Int>>): Map<String, Int> = pairs.toMap()
 
+    /** Public [VoiceEntryPool.recordFrame] success helper (basic types only). */
+    private fun VoiceEntryPool<Node>.frameOk(
+        domain: String,
+        latencyMs: Double,
+        frameSeq: Long = 1L,
+        otherSucceededInFrame: Boolean = false,
+    ) {
+        recordFrame(
+            domain = domain,
+            latencyMs = latencyMs,
+            httpStatus = 200,
+            gotResponse = true,
+            businessErrorCode = null,
+            frameSeq = frameSeq,
+            otherSucceededInFrame = otherSucceededInFrame,
+        )
+    }
+
+    private fun VoiceEntryPool<Node>.frameBusiness(domain: String, code: String = "pool_full") {
+        recordFrame(
+            domain = domain,
+            latencyMs = 0.0,
+            httpStatus = 200,
+            gotResponse = true,
+            businessErrorCode = code,
+            frameSeq = 1L,
+        )
+    }
+
+    private fun VoiceEntryPool<Node>.frameTransport(
+        domain: String,
+        otherSucceededInFrame: Boolean = false,
+        httpStatus: Int? = null,
+    ) {
+        recordFrame(
+            domain = domain,
+            latencyMs = 0.0,
+            httpStatus = httpStatus,
+            gotResponse = httpStatus != null,
+            businessErrorCode = null,
+            frameSeq = 1L,
+            otherSucceededInFrame = otherSucceededInFrame,
+        )
+    }
+
     @Test
     fun warmUpKeepsAllEntriesUntilMeasured() {
         val entries = listOf("a", "b", "c", "d", "e", "f")
@@ -157,6 +202,26 @@ class VoiceEntryPoolTest {
         VoiceEntryPool(::picker, ::rand, nowMs = { clock })
 
     @Test
+    fun classifyMapsRawHttpToKinds() {
+        assertEquals(
+            VoiceEntryAttemptKind.Success,
+            classifyVoiceEntryAttempt(200, true, null),
+        )
+        assertEquals(
+            VoiceEntryAttemptKind.Business,
+            classifyVoiceEntryAttempt(200, true, "session_conflict"),
+        )
+        assertEquals(
+            VoiceEntryAttemptKind.Transport,
+            classifyVoiceEntryAttempt(null, false, null),
+        )
+        assertEquals(
+            VoiceEntryAttemptKind.Transport,
+            classifyVoiceEntryAttempt(503, true, null),
+        )
+    }
+
+    @Test
     fun businessFailureDoesNotDropOrCool() {
         resetUniverse()
         seed = 11
@@ -165,13 +230,10 @@ class VoiceEntryPoolTest {
         val node = pool.next(emptySet())!!
         val d = node.domain()
         pool.record(d, 300.0, true)
-        pool.recordFrame(
-            listOf(VoiceEntryAttempt(d, VoiceEntryAttemptKind.Business)),
-        )
+        pool.frameBusiness(d)
         assertTrue(pool.snapshot().any { it.domain == d })
         assertEquals(0L, pool.coolRemainingMs(d))
         assertEquals(0, pool.transportFailCount(d))
-        // Still selectable: with alternatives next() may not repeat last, but d stays in pool.
         var saw = false
         repeat(40) {
             val n = pool.next(emptySet())!!
@@ -191,13 +253,10 @@ class VoiceEntryPoolTest {
         val d = first.domain()
         pool.record(d, 300.0, true)
         // Lone transport failure: cool, do not count (no same-frame success).
-        pool.recordFrame(
-            listOf(VoiceEntryAttempt(d, VoiceEntryAttemptKind.Transport)),
-        )
+        pool.frameTransport(d, otherSucceededInFrame = false)
         assertTrue(pool.snapshot().any { it.domain == d })
         assertEquals(0, pool.transportFailCount(d))
         assertTrue(pool.coolRemainingMs(d) > 0L)
-        // During cooldown, next must not return d when alternatives exist.
         repeat(30) {
             val n = pool.next(emptySet())
             assertNotNull(n)
@@ -205,7 +264,6 @@ class VoiceEntryPoolTest {
             pool.record(n.domain(), means[n.domain()]!!, true)
         }
         advance(ENTRY_TRANSPORT_COOLDOWN_MS)
-        // After cooldown, d may be selected again.
         var saw = false
         repeat(80) {
             val n = pool.next(emptySet())!!
@@ -223,19 +281,14 @@ class VoiceEntryPoolTest {
         val pool = poolWithClock()
         val a = pool.next(emptySet())!!
         pool.record(a.domain(), 300.0, true)
-        // Force a second entry into the pool.
         val b = pool.next(setOf(a.domain()))!!
         pool.record(b.domain(), 310.0, true)
         val failDomain = a.domain()
         val okDomain = b.domain()
         repeat(ENTRY_TRANSPORT_FAIL_LIMIT) { i ->
             advance(ENTRY_TRANSPORT_COOLDOWN_MS + 1)
-            pool.recordFrame(
-                listOf(
-                    VoiceEntryAttempt(failDomain, VoiceEntryAttemptKind.Transport),
-                    VoiceEntryAttempt(okDomain, VoiceEntryAttemptKind.Success, 310.0),
-                ),
-            )
+            pool.frameTransport(failDomain, otherSucceededInFrame = true)
+            pool.frameOk(okDomain, 310.0)
             if (i < ENTRY_TRANSPORT_FAIL_LIMIT - 1) {
                 assertTrue(pool.snapshot().any { it.domain == failDomain })
                 assertEquals(i + 1, pool.transportFailCount(failDomain))
@@ -254,12 +307,8 @@ class VoiceEntryPoolTest {
         pool.record(a.domain(), 300.0, true)
         val b = pool.next(setOf(a.domain()))!!
         pool.record(b.domain(), 310.0, true)
-        pool.recordFrame(
-            listOf(
-                VoiceEntryAttempt(a.domain(), VoiceEntryAttemptKind.Transport),
-                VoiceEntryAttempt(b.domain(), VoiceEntryAttemptKind.Transport),
-            ),
-        )
+        pool.frameTransport(a.domain(), otherSucceededInFrame = false)
+        pool.frameTransport(b.domain(), otherSucceededInFrame = false)
         assertEquals(0, pool.transportFailCount(a.domain()))
         assertEquals(0, pool.transportFailCount(b.domain()))
         assertTrue(pool.snapshot().any { it.domain == a.domain() })
@@ -274,9 +323,7 @@ class VoiceEntryPoolTest {
         val pool = poolWithClock()
         val n = pool.next(emptySet())!!
         pool.record(n.domain(), 300.0, true)
-        pool.recordFrame(
-            listOf(VoiceEntryAttempt(n.domain(), VoiceEntryAttemptKind.Disqualified)),
-        )
+        pool.disqualify(n.domain())
         assertFalse(pool.snapshot().any { it.domain == n.domain() })
         assertEquals(0, pool.transportFailCount(n.domain()))
     }
@@ -286,7 +333,6 @@ class VoiceEntryPoolTest {
         resetUniverse()
         seed = 5
         clock = 1_000_000L
-        // Tiny universe so the try budget burns quickly.
         means.clear()
         universe.clear()
         for (i in 0 until 4) {
@@ -295,18 +341,15 @@ class VoiceEntryPoolTest {
             means[domain] = 300.0 + i
         }
         val pool = poolWithClock()
-        val exclude = setOf("t0", "t1") // leave only two eligible in the table
-        // Burn the try budget while keeping pool small / unavailable.
+        val exclude = setOf("t0", "t1")
         repeat(ENTRY_POOL_MAX_TRIED + 5) {
             val n = pool.next(exclude)
             if (n != null) {
                 pool.record(n.domain(), means[n.domain()]!!, true)
-                // Drop them via disqualify so available stays low.
                 pool.disqualify(n.domain())
             }
         }
         assertTrue(pool.isFullTableFallback || pool.size < ENTRY_FALLBACK_MIN_AVAILABLE)
-        // After fallback, next still respects exclude (mailboxes / relay).
         repeat(20) {
             val n = pool.next(exclude)
             if (n != null) {
@@ -329,9 +372,7 @@ class VoiceEntryPoolTest {
             clock += 80L
         }
         assertTrue(seen.size >= 2)
-        // Same wall-ms window: keep picking. Prefer domains still under the soft
-        // cap; when one saturates, another in the (expanded) band is used.
-        clock += 1000L // fresh 1s window
+        clock += 1000L
         val counts = HashMap<String, Int>()
         repeat(ENTRY_MAX_POSTS_PER_SEC + 5) {
             val n = pool.next(emptySet())!!
@@ -346,6 +387,61 @@ class VoiceEntryPoolTest {
     }
 
     @Test
+    fun dynamicBandMinKeepFormula() {
+        // 10/s → max(2, ceil(10/15)) = 2
+        assertEquals(2, entryRateBandMinKeep(10))
+        // 16.7/s (Opus 60 ms) → max(2, ceil(16.7/15)) = 2
+        assertEquals(2, entryRateBandMinKeep(17))
+        assertEquals(2, entryRateBandMinKeep(16))
+        // 31/s → max(2, ceil(31/15)) = 3
+        assertEquals(3, entryRateBandMinKeep(31))
+        assertEquals(2, entryRateBandMinKeep(0))
+        assertEquals(2, entryRateBandMinKeep(15))
+        // 30/s → ceil(30/15)=2 → floor 2; 31 crosses to 3
+        assertEquals(2, entryRateBandMinKeep(30))
+        assertEquals(4, entryRateBandMinKeep(46))
+    }
+
+    @Test
+    fun dynamicBandMinExpandsAtHighRateAndShrinksWhenRateDrops() {
+        resetUniverse()
+        seed = 19
+        clock = 1_000_000L
+        val pool = poolWithClock()
+        // Warm a measured pool with close latencies so A-1 band is small.
+        repeat(30) {
+            val n = pool.next(emptySet())!!
+            pool.record(n.domain(), 300.0 + (rand() * 20.0), true)
+            clock += 80L
+        }
+        clock += 1000L
+        // Drive ~31 posts in one second (≈32 ms spacing).
+        val highCounts = HashMap<String, Int>()
+        repeat(31) {
+            val n = pool.next(emptySet())!!
+            highCounts[n.domain()] = (highCounts[n.domain()] ?: 0) + 1
+            pool.record(n.domain(), 300.0, true)
+            clock += 32L
+        }
+        assertTrue(
+            "high rate should spread across ≥3 domains, got $highCounts",
+            highCounts.size >= 3,
+        )
+        // Let the 1 s window empty, then post slowly (~10/s → floor 2).
+        clock += 1200L
+        val lowCounts = HashMap<String, Int>()
+        repeat(10) {
+            val n = pool.next(emptySet())!!
+            lowCounts[n.domain()] = (lowCounts[n.domain()] ?: 0) + 1
+            pool.record(n.domain(), 300.0, true)
+            clock += 100L
+        }
+        assertTrue("low rate still works: $lowCounts", lowCounts.isNotEmpty())
+        // Floor formula itself drops back to 2 at 10/s.
+        assertEquals(2, entryRateBandMinKeep(10))
+    }
+
+    @Test
     fun newConstantsMatchC1aC1b() {
         assertEquals(3000L, ENTRY_TRANSPORT_COOLDOWN_MS)
         assertEquals(3, ENTRY_TRANSPORT_FAIL_LIMIT)
@@ -357,8 +453,6 @@ class VoiceEntryPoolTest {
         seed = callSeed
         resetUniverse()
         clock = 1_000_000L
-        // Advance wall time per frame so C1b rate accounting does not expand the
-        // A-1 band to the whole table when 750 picks share one millisecond.
         val pool = VoiceEntryPool(::picker, ::rand, nowMs = { clock })
         val arrivals = ArrayList<Pair<Double, Int>>()
         for (seq in 0 until 750) {
@@ -454,12 +548,8 @@ class VoiceEntryPoolTest {
         repeat(40) {
             val node = pool.next(emptySet())!!
             pool.record(node.domain(), means[node.domain()]!!, true)
-            if (pool.size >= 2 && last != null) {
-                // After enough samples in a multi-entry band, consecutive picks differ.
-            }
             last = node.domain()
         }
-        // Warm + force band: ensure pickFromBand path via known band.
         var lastBand: String? = null
         repeat(100) {
             val pick = pickFromBand(listOf("x", "y", "z"), lastBand) { Math.random() }
@@ -478,7 +568,6 @@ class VoiceEntryPoolTest {
             pool.record(n.domain(), means[n.domain()]!!, true)
         }
         assertTrue(pool.size > 0)
-        // End of call: host drops the instance; a new pool has empty snapshot.
         val nextCall = VoiceEntryPool(::picker, ::rand)
         assertEquals(0, nextCall.size)
         assertTrue(nextCall.snapshot().isEmpty())

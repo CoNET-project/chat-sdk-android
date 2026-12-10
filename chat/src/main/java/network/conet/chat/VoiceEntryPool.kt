@@ -27,7 +27,7 @@ const val ENTRY_BAND_MIN_SAMPLES = 3
  */
 const val ENTRY_BAND_RATIO = 1.0
 const val ENTRY_BAND_SLACK_MS = 50
-/** Never fewer than this many entries in the band. */
+/** Latency-band floor while warming / pairing (A-1). C1b uses a dynamic floor. */
 const val ENTRY_BAND_MIN_KEEP = 2
 /** Look for more candidates until this many are close to the fastest. */
 const val ENTRY_BAND_WANT = 3
@@ -63,17 +63,14 @@ fun interface VoiceEntryNode {
 
 /**
  * How one media-frame attempt against an entry finished (B6 §4 C1a).
- *
- * Hosts report a whole frame with [VoiceEntryPool.recordFrame]; the pool then
- * applies cooldown / counted failures / immediate removal per kind.
+ * Internal only — hosts report raw HTTP / body fields via the public
+ * [VoiceEntryPool.recordFrame] overload; the pool classifies failures itself.
  */
-enum class VoiceEntryAttemptKind {
-    /** HTTP 2xx with accepted body; latency [VoiceEntryAttempt.ms] updates EWMA. */
+internal enum class VoiceEntryAttemptKind {
+    /** HTTP 2xx with accepted body; latency updates EWMA. */
     Success,
     /**
-     * HTTP 200 with a JSON error the relay/node understands
-     * (`target_voice_session_closed`, `session_conflict`, `pool_full`,
-     * `no_route`, `target_voice_session_not_found`, unknown codes, …).
+     * HTTP 200 with a JSON error the relay/node understands.
      * Rotate only — no drop, no cooldown, no counted failure.
      */
     Business,
@@ -90,13 +87,43 @@ enum class VoiceEntryAttemptKind {
     Disqualified,
 }
 
-/** One attempt inside a media frame for [VoiceEntryPool.recordFrame]. */
-data class VoiceEntryAttempt(
+/** One classified attempt; internal companion to [VoiceEntryAttemptKind]. */
+internal data class VoiceEntryAttempt(
     val domain: String,
     val kind: VoiceEntryAttemptKind,
     /** Wall post time in ms; used only when [kind] is [VoiceEntryAttemptKind.Success]. */
     val ms: Double = 0.0,
 )
+
+/**
+ * Classify a raw HTTP / body outcome into [VoiceEntryAttemptKind] (C1a).
+ * Business = HTTP 200 with a non-blank JSON error code; Success = 2xx with no
+ * business code; everything else is Transport.
+ */
+internal fun classifyVoiceEntryAttempt(
+    httpStatus: Int?,
+    gotResponse: Boolean,
+    businessErrorCode: String?,
+): VoiceEntryAttemptKind {
+    val code = businessErrorCode?.trim().orEmpty()
+    if (gotResponse && httpStatus == 200 && code.isNotEmpty()) {
+        return VoiceEntryAttemptKind.Business
+    }
+    if (gotResponse && httpStatus != null && httpStatus in 200..299 && code.isEmpty()) {
+        return VoiceEntryAttemptKind.Success
+    }
+    return VoiceEntryAttemptKind.Transport
+}
+
+/**
+ * C1b dynamic band floor: max(2, ceil(callPostsPerSec / 15)).
+ * Rate is the call-wide POST count in the last wall-clock second.
+ */
+internal fun entryRateBandMinKeep(callPostsPerSec: Int): Int {
+    val rate = callPostsPerSec.coerceAtLeast(0)
+    val need = kotlin.math.ceil(rate / ENTRY_MAX_POSTS_PER_SEC.toDouble()).toInt()
+    return maxOf(ENTRY_BAND_MIN_KEEP, need)
+}
 
 /**
  * Entries allowed to carry the next frame. [pickIndex] counts picks in this call.
@@ -177,9 +204,9 @@ internal fun pickFromBand(
  * healthy-entry picker). Synchronous so JVM unit tests need no coroutines;
  * hosts may wrap a network picker on a background thread.
  *
- * Hosts should call [recordFrame] once per media frame with every attempt made
- * for that frame (including the successful one). Prefer that over the
- * single-shot [record] helper when applying C1a same-frame counting.
+ * Hosts should call [recordFrame] once per attempt with raw HTTP / body fields.
+ * Prefer that over the single-shot [record] helper when applying C1a same-frame
+ * counting ([otherSucceededInFrame]).
  */
 class VoiceEntryPool<N : VoiceEntryNode>(
     private val pickCandidates: (count: Int, exclude: Set<String>) -> List<N>,
@@ -194,6 +221,8 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     private val transportFailCounts = HashMap<String, Int>()
     private val coolUntilMs = HashMap<String, Long>()
     private val postTimesMs = HashMap<String, ArrayDeque<Long>>()
+    /** Call-wide POST times for C1b dynamic band floor (last 1 s window). */
+    private val callPostTimesMs = ArrayDeque<Long>()
     private var last: String? = null
     private var pickIndex = 0
     private var tried = 0
@@ -233,17 +262,52 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     }
 
     /**
-     * Report every attempt made for one media frame (C1a same-frame rules).
-     * Empty list is a no-op. Order does not matter.
+     * Report one entry attempt for a media frame using only basic types.
+     * Pending Peter approval — hosts may code against this surface; do not
+     * freeze or push until approved.
+     *
+     * Call once per attempt. Set [otherSucceededInFrame] when another entry in
+     * the same frame already succeeded (C1a counted transport failures).
+     * [frameSeq] is reserved for host correlation and is not stored by the pool.
+     * When [atMs] is null, the pool clock ([nowMs] constructor) is used for
+     * cooldown bookkeeping.
      */
-    fun recordFrame(attempts: List<VoiceEntryAttempt>) = synchronized(lock) {
+    fun recordFrame(
+        domain: String,
+        latencyMs: Double,
+        httpStatus: Int?,
+        gotResponse: Boolean,
+        businessErrorCode: String?,
+        frameSeq: Long,
+        otherSucceededInFrame: Boolean = false,
+        atMs: Long? = null,
+    ) = synchronized(lock) {
+        @Suppress("UNUSED_VARIABLE")
+        val ignoredFrameSeq = frameSeq
+        val kind = classifyVoiceEntryAttempt(httpStatus, gotResponse, businessErrorCode)
+        val clock = atMs ?: nowMs()
+        when (kind) {
+            VoiceEntryAttemptKind.Success -> applySuccess(domain, latencyMs)
+            VoiceEntryAttemptKind.Business -> { /* rotate only */ }
+            VoiceEntryAttemptKind.Transport ->
+                applyTransport(domain, countFailure = otherSucceededInFrame, atMs = clock)
+            VoiceEntryAttemptKind.Disqualified -> removeEntry(domain, countAsDrop = true)
+        }
+    }
+
+    /**
+     * Classified multi-attempt helper (internal). Prefer the public basic-type
+     * [recordFrame] overload from hosts.
+     */
+    internal fun recordFrame(attempts: List<VoiceEntryAttempt>) = synchronized(lock) {
         if (attempts.isEmpty()) return
         val hadSuccess = attempts.any { it.kind == VoiceEntryAttemptKind.Success }
         for (a in attempts) {
             when (a.kind) {
                 VoiceEntryAttemptKind.Success -> applySuccess(a.domain, a.ms)
                 VoiceEntryAttemptKind.Business -> { /* rotate only */ }
-                VoiceEntryAttemptKind.Transport -> applyTransport(a.domain, countFailure = hadSuccess)
+                VoiceEntryAttemptKind.Transport ->
+                    applyTransport(a.domain, countFailure = hadSuccess)
                 VoiceEntryAttemptKind.Disqualified -> removeEntry(a.domain, countAsDrop = true)
             }
         }
@@ -333,11 +397,8 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         samples[domain] = (samples[domain] ?: 0) + 1
     }
 
-    private fun applyTransport(domain: String, countFailure: Boolean) {
-        if (nodes.none { it.domain() == domain } && domain !in dropped) {
-            // May still cool a domain we just tried that was never added.
-        }
-        coolUntilMs[domain] = nowMs() + ENTRY_TRANSPORT_COOLDOWN_MS
+    private fun applyTransport(domain: String, countFailure: Boolean, atMs: Long = nowMs()) {
+        coolUntilMs[domain] = atMs + ENTRY_TRANSPORT_COOLDOWN_MS
         if (!countFailure) return
         if (nodes.none { it.domain() == domain }) return
         val n = (transportFailCounts[domain] ?: 0) + 1
@@ -361,6 +422,10 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         val q = postTimesMs.getOrPut(domain) { ArrayDeque() }
         q.addLast(now)
         while (q.isNotEmpty() && now - q.first() >= 1000L) q.removeFirst()
+        callPostTimesMs.addLast(now)
+        while (callPostTimesMs.isNotEmpty() && now - callPostTimesMs.first() >= 1000L) {
+            callPostTimesMs.removeFirst()
+        }
     }
 
     private fun postsInLastSecond(domain: String, now: Long): Int {
@@ -369,15 +434,28 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         return q.size
     }
 
+    private fun callPostsInLastSecond(now: Long): Int {
+        while (callPostTimesMs.isNotEmpty() && now - callPostTimesMs.first() >= 1000L) {
+            callPostTimesMs.removeFirst()
+        }
+        return callPostTimesMs.size
+    }
+
     /**
-     * C1b: enlarge [band] with the next-fastest available candidates until at
-     * least one member is still under [ENTRY_MAX_POSTS_PER_SEC] in the last
-     * second (so [next] can pick without exceeding the soft cap).
+     * C1b: enlarge [band] so it has at least the dynamic floor
+     * (max(2, ceil(callPosts/s / 15))), then keep expanding with the
+     * next-fastest candidates until at least one member is still under
+     * [ENTRY_MAX_POSTS_PER_SEC] in the last second.
      */
     private fun expandBandForRate(band: List<String>, avail: List<String>, now: Long): List<String> {
         if (band.isEmpty()) return band
         val ordered = sortedByTime(avail, ewma)
         val expanded = band.toMutableList()
+        val minKeep = entryRateBandMinKeep(callPostsInLastSecond(now))
+        while (expanded.size < minKeep) {
+            val next = ordered.firstOrNull { it !in expanded } ?: break
+            expanded.add(next)
+        }
         while (expanded.none { postsInLastSecond(it, now) < ENTRY_MAX_POSTS_PER_SEC }) {
             val next = ordered.firstOrNull { it !in expanded } ?: break
             expanded.add(next)
