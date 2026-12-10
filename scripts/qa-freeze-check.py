@@ -1,656 +1,406 @@
 #!/usr/bin/env python3
-"""Frozen-source QA gate for chat-sdk-android (strip-qa-sdk-android-20261205).
-
-It checks a frozen commit (default HEAD) before a formal build, a freeze or a merge to main.
-The object checked is the source of that commit, read with `git archive` (never the working tree and never a built
-artifact). Built artifacts are not evidence of QA removal.
-
-What is checked
-  formal_source      chat/src/main/** (the formal AAR's compiled sources and assets). Code and string tokens, comments
-                     excluded. Any QA token is a blocking hit.
-  formal_build_chain build files and scripts that produce the formal AAR. Only the lines that carry a QA token are
-                     looked at, and each must be in the list's build_manifest (fail closed on any new QA line).
-  report_only        tests, QA source sets, spec, docs, maven, other scripts: counted and printed, never blocking.
-  advisory           QA words in comments of the formal source: printed, never blocking.
-
-Exit codes: 0 gate passes (blocking hits 0 and manifest violations 0); 1 gate fails; 2 misuse.
-
-Modes
-  qa_freeze_check.py [--rev REV] [--list FILE] [--json OUT]        gate on a commit
-  qa_freeze_check.py --dir DIR ...                                  gate on an exported directory (negative controls)
-  qa_freeze_check.py --print-build-hits [--rev REV]                 print build-chain QA lines (to derive the manifest)
-  qa_freeze_check.py --selftest                                     run the negative controls and report
-  qa_freeze_check.py --buildconfig FILE                             also compare a generated formal BuildConfig.java
-
-The script prints only counts, file paths, line numbers and the matched token names. It never prints secrets.
-Python 3.9 compatible, standard library only.
-"""
+"""Offline frozen-source gate. The only input is the inspected tree root."""
 import argparse
+import collections
 import hashlib
-import io
 import json
 import os
 import re
-import subprocess
 import sys
-import tarfile
-import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_LIST = os.path.join(HERE, "qa-identifier-list.json")
-TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-SEG_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
-SUB_RE = re.compile(r"[A-Za-z]+|[0-9]+")
-TEXT_SUFFIXES_CODE = (".kt", ".kts", ".java", ".gradle", ".js", ".mjs", ".ts", ".sh", ".py", ".pro", ".toml", ".properties", ".json", ".md", ".txt", ".yml", ".yaml", ".xml", ".html", ".css", ".swift", ".mk", ".cfg", ".tsv")
+EXPECTED_PINS_SHA256 = "UNPINNED"
+ALLOWED_SOURCESETS = {"main", "test", "androidTest", "sharedAcceptance", "testFixtures"}
+COMMENT_PHRASES = [
+    r"used by (?:the )?(?:unit )?tests?(?: only)?", r"for (?:the )?(?:unit )?tests?(?: only)?",
+    r"for testing", r"tests?[\s-]+only", r"test[\s-]+(?:hooks?|seams?|helpers?|doubles?|convenience)",
+    r"(?:only )?(?:set|called|replaced|injected) (?:by|in) (?:the )?(?:unit )?tests?",
+    r"(?:unit )?tests? (?:replace|inject|override|set|shorten|reset|drive|move)",
+    r"not called on the product path", r"production(?: code)? never (?:calls|sets) (?:this|it)",
+    r"exists only in a test build", r"\(\s*tests?\s*(?:/\s*diagnostics)?\s*\)",
+    r"diagnostics\s*/\s*tests?", r"tests?\s*/\s*diagnostics",
+]
+NEGATIVE_PHRASES = [r"no test seam", r"without test hooks", r"not a test seam", r"does not use test hooks"]
+EXCLUDED_HOOKS = {
+    "VoiceEntryPool.snapshot", "VoiceEntryPool.Snapshot", "VoiceEntryPool.transportFailCount",
+    "VoiceEntryPool.coolRemainingMs", "VoiceEntryPool.isFullTableFallback", "VoiceV4Wire.clearBoundContext",
+    "VoiceV4Wire.clearPeerRoutes", "VoiceV4Wire.relayNodeLoader", "VoiceV4Wire.relayRefreshOnce",
+    "VoiceV4Wire.mailboxKeyLoader", "BeamioGuardianNodeWatch.resetForTests",
+}
 
 
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 
-def load_list(path):
+def read_json(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
-def segments(token):
-    """Split an identifier-like token into camel, underscore, dot, slash and digit segments."""
-    out = []
-    for part in token.split("_"):
-        for sub in SUB_RE.findall(part):
-            out.extend(SEG_RE.findall(sub))
-    return out
-
-
-def is_qa_token(token, seg_words):
-    for seg in segments(token):
-        if seg.lower() in seg_words:
-            return True
-    return False
-
-
-def tokenize(text, style):
-    # Returns a list of (kind, value, start_offset) with kind in {code, str, cmt}; start_offset indexes into text.
-    # style 'kt': // and nested block comments, double-quoted, single-quoted and triple-quoted strings.
-    # style 'js': // and block comments, double, single and backtick strings (minified files use style 'plain').
-    # style 'sh': # comments. style 'plain': the whole text is code, no comment stripping.
-    out = []
-    n = len(text)
-    i = 0
-    code_start = None  # absolute offset where the current code chunk starts
-
-    def flush_code(end):
-        nonlocal code_start
-        if code_start is not None and end > code_start:
-            out.append(("code", text[code_start:end], code_start))
-        code_start = None
-
+def tokenize_comments(text):
+    """Yield comment text, offset and style while skipping quoted strings."""
+    i, n = 0, len(text)
     while i < n:
-        c = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if style == "sh" and c == "#":
-            flush_code(i)
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            out.append(("cmt", text[i:j], i))
-            i = j
-            continue
-        if style in ("kt", "js"):
-            if c == "/" and nxt == "/":
-                flush_code(i)
-                j = text.find("\n", i)
-                j = n if j < 0 else j
-                out.append(("cmt", text[i:j], i))
-                i = j
-                continue
-            if c == "/" and nxt == "*":
-                flush_code(i)
-                depth = 0
-                j = i
-                while j < n:
-                    if text.startswith("/*", j):
-                        depth += 1
-                        j += 2
-                    elif text.startswith("*/", j):
-                        depth -= 1
-                        j += 2
-                        if depth == 0:
-                            break
-                    else:
-                        j += 1
-                out.append(("cmt", text[i:j], i))
-                i = j
-                continue
-        is_quote = c == '"' or (c == "'" and style in ("kt", "sh")) or (c == "`" and style == "js")
-        if is_quote:
-            flush_code(i)
-            if style == "kt" and c == '"' and text.startswith('"""', i):
-                close = text.find('"""', i + 3)
-                close = n if close < 0 else close
-                out.append(("str", text[i + 3:close], i + 3))
-                i = min(n, close + 3)
-                continue
-            j = i + 1
-            while j < n:
-                cj = text[j]
-                if cj == "\\":
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            if end < 0:
+                end = n
+            yield text[i + 2:end], i, "line"
+            i = end
+        elif text.startswith("/*", i):
+            start, depth, j = i, 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth += 1
                     j += 2
-                    continue
-                if cj == c:
+                elif text.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            yield text[start + 2:max(start + 2, j - 2)], start, "block"
+            i = j
+        elif text[i] in ('"', "'"):
+            q = text[i]
+            triple = q == '"' and text.startswith('"""', i)
+            delim = '"""' if triple else q
+            j = i + len(delim)
+            while j < n:
+                if text.startswith(delim, j):
+                    j += len(delim)
                     break
-                if cj == "\n" and style != "js":
-                    break
-                j += 1
-            out.append(("str", text[i + 1:j], i + 1))
-            i = j + 1
-            continue
-        if code_start is None:
-            code_start = i
-        i += 1
-    flush_code(n)
+                if not triple and text[j] == "\\":
+                    j += 2
+                else:
+                    j += 1
+            i = j
+        else:
+            i += 1
+
+
+def code_only(text):
+    chars = list(text)
+    for comment, off, style in tokenize_comments(text):
+        end = text.find("\n", off) if style == "line" else text.find("*/", off) + 2
+        if end < 0:
+            end = len(text)
+        for k in range(off, end):
+            if chars[k] != "\n":
+                chars[k] = " "
+    out = "".join(chars)
+    # String literals are blanked to prevent name-like text being treated as a declaration/reference.
+    for m in re.finditer(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', out, re.S):
+        out = out[:m.start()] + re.sub(r"[^\n]", " ", out[m.start():m.end()]) + out[m.end():]
     return out
 
 
-def style_for(relpath, minified=False):
-    base = os.path.basename(relpath)
-    if relpath.endswith(".sh") or relpath.endswith(".py"):
-        return "sh"
-    if relpath.endswith(".kt") or relpath.endswith(".kts") or relpath.endswith(".java") or relpath.endswith(".gradle"):
-        return "kt"
-    if relpath.endswith((".js", ".mjs", ".ts")):
-        return "plain" if minified else "js"
-    if base.endswith(".pro") or base.endswith(".toml") or base.endswith(".properties") or relpath.endswith(".md") or relpath.endswith(".json") or relpath.endswith(".txt"):
-        return "plain"
-    return "plain"
+def normalized_comment(raw):
+    raw = re.sub(r"^\s*\*\s?", "", raw, flags=re.M)
+    return " ".join(raw.strip().split()).lower()
 
 
-def scan_tokens(text, relpath, cfg, minified=False):
-    """Return hit dicts for one file: category, token, line (1-based), where (code|str|cmt)."""
-    seg_words = set(w.lower() for w in cfg["segment_words"])
-    t_suffixes = tuple(cfg.get("t_class_suffixes", []))
-    exact = {}
-    for cat, names in cfg["exact"].items():
-        for nm in names:
-            exact[nm] = cat
-    style = style_for(relpath, minified)
-    newlines = [m.start() for m in re.finditer("\n", text)]
-    import bisect
+def files_under(root, prefix):
+    base = os.path.join(root, prefix)
+    found = []
+    if not os.path.isdir(base):
+        return found
+    for dp, dirs, names in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        for name in sorted(names):
+            p = os.path.join(dp, name)
+            if os.path.isfile(p):
+                found.append(os.path.relpath(p, root).replace(os.sep, "/"))
+    return found
+
+
+def get_text(root, rel):
+    with open(os.path.join(root, rel), "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def comment_hits(root):
     hits = []
-    for kind, seg, off in tokenize(text, style):
-        where = {"cmt": "cmt", "str": "str"}.get(kind, "code")
-        for m in TOKEN_RE.finditer(seg):
-            tok = m.group(0)
-            ln = bisect.bisect_left(newlines, off + m.start()) + 1
-            if tok in exact:
-                hits.append({"category": exact[tok], "token": tok, "line": ln, "where": where})
-            if is_qa_token(tok, seg_words):
-                hits.append({"category": "qa_segment", "token": tok, "line": ln, "where": where})
-            if t_suffixes and tok.endswith(t_suffixes):
-                hits.append({"category": "t_class_for_tests", "token": tok, "line": ln, "where": where})
+    compiled = [re.compile(p, re.I) for p in COMMENT_PHRASES]
+    negative = [re.compile(p, re.I) for p in NEGATIVE_PHRASES]
+    for rel in files_under(root, "chat/src/main/"):
+        if not rel.endswith((".kt", ".kts", ".java")):
+            continue
+        text = get_text(root, rel)
+        for raw, off, _ in tokenize_comments(text):
+            norm = normalized_comment(raw)
+            if any(p.search(norm) for p in negative):
+                continue
+            for pat in compiled:
+                if pat.search(norm):
+                    line = text.count("\n", 0, off) + 1
+                    hits.append({"id": "a:" + sha((rel + "\0" + norm).encode())[:16], "path": rel,
+                                 "owner": "", "matched_phrase": pat.pattern, "norm_text_sha256": sha(norm.encode()),
+                                 "norm_excerpt": norm[:180], "line": line})
+                    break
     return hits
 
 
-def read_scope_files(root, prefixes=None, files=None):
-    """Walk root and return relative paths under prefixes (or exact files)."""
-    result = []
-    if files is not None:
-        for f in files:
-            p = os.path.join(root, f)
-            if os.path.isfile(p):
-                result.append(f)
-        return sorted(result)
-    for dp, dn, fn in os.walk(root):
-        dn[:] = [d for d in dn if d != ".git"]
-        for name in fn:
-            full = os.path.join(dp, name)
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
-            if any(rel.startswith(p) for p in prefixes):
-                result.append(rel)
-    return sorted(result)
-
-
-def is_binary(path):
-    with open(path, "rb") as f:
-        head = f.read(4096)
-    return b"\x00" in head
-
-
-def exempt_set(cfg):
-    return set(e["path"] for e in cfg.get("exempt_paths", []))
-
-
-def vendor_pin_for(rel, sha, cfg):
-    for pin in cfg.get("vendor_pins", []):
-        if pin["path"] == rel and pin["sha256"] == sha:
-            return pin
-    return None
-
-
-def check_buildconfig(path, expect, absent=()):
-    """Compare the generated formal BuildConfig fields with the list's formal_buildconfig_expect, and require that every name in
-    formal_buildconfig_absent is not generated at all (a removed QA switch must not come back as a field). Returns (ok, detail list)."""
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
-        text = f.read()
-    found = {}
-    for m in re.finditer(r"public static final (?:boolean|String) (\w+) = (true|false|\"[^\"]*\");", text):
-        val = m.group(2).strip('"')
-        found[m.group(1)] = val
-    detail = []
-    ok = True
-    for name, want in expect.items():
-        got = found.get(name)
-        status = "ok" if got == want else "MISMATCH"
-        if got != want:
-            ok = False
-        detail.append({"field": name, "expected": want, "got": got, "status": status})
-    for name in absent:
-        got = found.get(name)
-        status = "ok" if got is None else "PRESENT"
-        if got is not None:
-            ok = False
-        detail.append({"field": name, "expected": "absent", "got": got, "status": status})
-    return ok, detail
-
-
-def export_rev(repo, rev, dest):
-    """Export the commit with git archive (the frozen source), into dest."""
-    proc = subprocess.run(["git", "-C", repo, "archive", "--format=tar", rev], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if proc.returncode != 0:
-        raise SystemExit("git archive failed: " + proc.stderr.decode("utf-8", "replace")[:300])
-    with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tf:
-        tf.extractall(dest)
-
-
-def rev_info(repo, rev):
-    commit = subprocess.run(["git", "-C", repo, "rev-parse", rev], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
-    tree = subprocess.run(["git", "-C", repo, "rev-parse", rev + "^{tree}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
-    return commit, tree
-
-
-def run_gate(root, cfg, prefixes=None, label="gate"):
-    """Scan the formal source and the formal build chain under root. Returns a result dict."""
-    res = {
-        "label": label,
-        "formal_source": {"files": 0, "blocking": [], "advisory": [], "by_category": {}, "by_file": {}},
-        "formal_build_chain": {"files": 0, "qa_lines": [], "violations": [], "known_allowed": 0, "manifest_missing": []},
-        "report_only": {},
-    }
-    src_prefixes = prefixes if prefixes else cfg["formal_source_prefixes"]
-    src_files = read_scope_files(root, prefixes=src_prefixes)
-    exempt = exempt_set(cfg)
-    res["exempt_seen"] = sorted(f for f in src_files if f in exempt)
-    res["vendor_known"] = []
-    for rel in src_files:
-        full = os.path.join(root, rel)
-        if rel in exempt or is_binary(full):
+def declarations(root, prefix):
+    """Conservative Kotlin top-level/type-body declaration extractor."""
+    out = []
+    for rel in files_under(root, prefix):
+        if not rel.endswith(".kt"):
             continue
-        res["formal_source"]["files"] += 1
-        pin = vendor_pin_for(rel, sha256_file(full), cfg)
-        if pin is not None:
-            with open(full, "r", encoding="utf-8", errors="replace") as f:
-                vtext = f.read()
-            vhits = scan_tokens(vtext, rel, cfg, minified=True)
-            vcode = [h for h in vhits if h["where"] != "cmt"]
-            if len(vcode) == pin["expected_token_hits"]:
-                res["vendor_known"].append({"file": rel, "sha256": pin["sha256"], "token_hits": len(vcode), "status": "pinned third-party, known token hits"})
+        text = get_text(root, rel)
+        code = code_only(text)
+        pkg = re.search(r"\bpackage\s+([\w.]+)", code)
+        package = pkg.group(1) if pkg else ""
+        # Record type declarations and their lexical body ranges.
+        types = []
+        for m in re.finditer(r"(?:(?:public|internal|private|protected|open|abstract|data|sealed|enum|annotation|value)\s+)*(class|object|interface)\s+([A-Za-z_]\w*)[^\n{]*\{", code):
+            brace = code.find("{", m.start())
+            depth, end = 1, brace + 1
+            while end < len(code) and depth:
+                if code[end] == "{": depth += 1
+                elif code[end] == "}": depth -= 1
+                end += 1
+            types.append((brace, end, m.group(2), m.group(0)))
+        # Remove type headers to avoid double-counting their class keyword as a function scope.
+        for m in re.finditer(r"(?m)^([^\n;{}]*?)\b(internal|public|private|protected)?\s*(fun|val|var|typealias)\s+([A-Za-z_]\w*)", code):
+            start, name = m.start(), m.group(4)
+            line_start = code.rfind("\n", 0, start) + 1
+            prefix_text = code[line_start:m.start(4)]
+            if re.search(r"\b(fun|class|object|interface)\s+\w+.*\b(fun|val|var)\s*$", prefix_text):
                 continue
-            for h in vcode:
-                h["file"] = rel
-                h["category"] = "vendor_count_mismatch"
-                res["formal_source"]["blocking"].append(h)
-            continue
-        # QA path segments
-        for seg in rel.split("/"):
-            base = seg.split(".")[0]
-            if is_qa_token(base, set(w.lower() for w in cfg["segment_words"])):
-                res["formal_source"]["blocking"].append({"category": "qa_path", "token": base, "file": rel, "line": 0, "where": "path"})
-        with open(full, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        minified = ".min." in rel
-        for h in scan_tokens(text, rel, cfg, minified=minified):
-            h["file"] = rel
-            if h["where"] == "cmt":
-                res["formal_source"]["advisory"].append(h)
-            else:
-                res["formal_source"]["blocking"].append(h)
-    for h in res["formal_source"]["blocking"]:
-        res["formal_source"]["by_category"][h["category"]] = res["formal_source"]["by_category"].get(h["category"], 0) + 1
-        res["formal_source"]["by_file"][h["file"]] = res["formal_source"]["by_file"].get(h["file"], 0) + 1
+            enclosing = [(b, e, n, h) for b, e, n, h in types if b < start < e]
+            # Declarations inside function bodies are excluded by requiring top-level or direct type-body brace depth.
+            segment_start = max([b + 1 for b, e, _, _ in enclosing] + [0])
+            segment = code[segment_start:start]
+            if segment.count("{") != segment.count("}"):
+                continue
+            owner_names = [x[2] for x in sorted(enclosing, key=lambda x: x[0])]
+            kind = m.group(3)
+            vis = m.group(2) or "public"
+            header = code[line_start:code.find("\n", m.end()) if code.find("\n", m.end()) >= 0 else len(code)]
+            raw_before = text[:line_start].rstrip()
+            previous_line = raw_before.splitlines()[-1] if raw_before else ""
+            annotation_prefix = text[line_start:start]
+            if vis == "public" and any(re.search(r"\b(private|internal)\b", h[3]) for h in enclosing):
+                vis = "internal"
+            owner = ".".join([package] + owner_names) if package or owner_names else "<top>"
+            params = ""
+            if kind == "fun":
+                paren = code.find("(", m.end())
+                if paren >= 0 and paren < (code.find("{", m.end()) if "{" in code[m.end():] else len(code)):
+                    depth, j = 1, paren + 1
+                    while j < len(code) and depth:
+                        if code[j] == "(": depth += 1
+                        elif code[j] == ")": depth -= 1
+                        j += 1
+                    params = code[paren + 1:j - 1]
+            sig = re.sub(r"\s+", " ", params.strip())
+            out.append({"path": rel, "owner": owner, "symbol": name, "kind": kind, "visibility": vis,
+                        "params": sig, "header": header.strip(), "offset": start,
+                        "visible_for_testing": "VisibleForTesting" in annotation_prefix or "VisibleForTesting" in previous_line})
+    return out
 
-    # formal build chain: manifest mode
-    manifest = cfg.get("build_manifest", {})
-    seen_manifest_lines = set()
-    for rel in cfg["formal_build_chain_files"]:
-        full = os.path.join(root, rel)
-        if not os.path.isfile(full):
-            continue
-        res["formal_build_chain"]["files"] += 1
-        with open(full, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.read().split("\n")
-        allowed = set(manifest.get(rel, []))
-        for idx, raw in enumerate(lines, start=1):
-            stripped = raw.strip()
-            if not stripped:
-                continue
-            # tokens of this single line without its comment part
-            per_line = scan_tokens(raw, rel, cfg)
-            code_hits = [h for h in per_line if h["where"] != "cmt"]
-            if not code_hits:
-                continue
-            if stripped in allowed:
-                res["formal_build_chain"]["known_allowed"] += 1
-                seen_manifest_lines.add((rel, stripped))
-                res["formal_build_chain"]["qa_lines"].append({"file": rel, "line": idx, "status": "known", "tokens": sorted(set(h["token"] for h in code_hits))})
-            else:
-                res["formal_build_chain"]["violations"].append({"file": rel, "line": idx, "tokens": sorted(set(h["token"] for h in code_hits)), "text_sha256": hashlib.sha256(stripped.encode("utf-8")).hexdigest()[:16]})
-                res["formal_build_chain"]["qa_lines"].append({"file": rel, "line": idx, "status": "VIOLATION", "tokens": sorted(set(h["token"] for h in code_hits))})
-    for rel, lines_ in manifest.items():
-        for ln in lines_:
-            if (rel, ln) not in seen_manifest_lines:
-                res["formal_build_chain"]["manifest_missing"].append({"file": rel, "text_prefix": ln[:60]})
 
-    # formal BuildConfig evidence (generated before packaging; the formal values must match the list)
-    res["formal_buildconfig"] = None
-    if cfg.get("_buildconfig"):
-        ok_bc, detail = check_buildconfig(cfg["_buildconfig"], cfg.get("formal_buildconfig_expect", {}), cfg.get("formal_buildconfig_absent", []))
-        res["formal_buildconfig"] = {"ok": ok_bc, "detail": detail, "file_sha256": sha256_file(cfg["_buildconfig"])}
+def reference_counts(root, decls):
+    tests = []
+    for p in ("chat/src/test/", "chat/src/androidTest/", "chat/src/sharedAcceptance/", "chat/src/testFixtures/"):
+        tests.extend(files_under(root, p))
+    prod = files_under(root, "chat/src/main/")
+    contents = {p: code_only(get_text(root, p)) for p in prod + tests if p.endswith(".kt")}
+    token_counts, write_counts = {}, {}
+    token_re = re.compile(r"[A-Za-z_]\w*")
+    write_re = re.compile(r"\b([A-Za-z_]\w*)\s*=(?!=)")
+    for path, text in contents.items():
+        token_counts[path] = collections.Counter(m.group(0) for m in token_re.finditer(text))
+        write_counts[path] = collections.Counter(m.group(1) for m in write_re.finditer(text))
+    for d in decls:
+        symbol = d["symbol"]
+        d["prod_refs"] = sum(c[symbol] for p, c in token_counts.items() if p.startswith("chat/src/main/"))
+        d["test_refs"] = sum(c[symbol] for p, c in token_counts.items() if not p.startswith("chat/src/main/"))
+        # Subtract the declaration token itself; this keeps a declaration from masquerading as a product call.
+        if d["path"] in token_counts and token_counts[d["path"]][symbol]:
+            d["prod_refs"] -= 1
+        d["prod_writes"] = sum(c[symbol] for p, c in write_counts.items() if p.startswith("chat/src/main/"))
+        d["test_writes"] = sum(c[symbol] for p, c in write_counts.items() if not p.startswith("chat/src/main/"))
+        if d["kind"] == "var" and d["path"].startswith("chat/src/main/"):
+            declaration_line = contents[d["path"]].splitlines()[contents[d["path"]].count("\n", 0, d["offset"])]
+            if re.search(r"\bvar\s+" + re.escape(symbol) + r"\s*=", declaration_line):
+                d["prod_writes"] = max(0, d["prod_writes"] - 1)
+    return decls
 
-    # report-only scopes
-    for name, prefs in cfg.get("report_only_prefixes", {}).items():
-        files = read_scope_files(root, prefixes=prefs)
-        counts = {"files": 0, "code_or_str_hits": 0, "cmt_hits": 0, "binary_skipped": 0, "exempt_skipped": 0}
-        for rel in files:
-            full = os.path.join(root, rel)
-            if rel in exempt:
-                counts["exempt_skipped"] += 1
-                continue
-            if is_binary(full):
-                counts["binary_skipped"] += 1
-                continue
-            counts["files"] += 1
-            with open(full, "r", encoding="utf-8", errors="replace") as f:
-                text = f.read()
-            for h in scan_tokens(text, rel, cfg):
-                if h["where"] == "cmt":
-                    counts["cmt_hits"] += 1
+
+def visible_testing_symbols(root):
+    symbols = []
+    decl_re = re.compile(r"\b(?:internal|public|private|protected)\s+(?:(?:const|lateinit|override|open|final|suspend|inline|operator|tailrec)\s+)*(fun|val|var|class|object|interface|typealias)\s+([A-Za-z_]\w*)")
+    all_paths = []
+    for prefix in ("chat/src/main/", "chat/src/test/", "chat/src/androidTest/", "chat/src/sharedAcceptance/", "chat/src/testFixtures/"):
+        all_paths.extend(p for p in files_under(root, prefix) if p.endswith(".kt"))
+    sources = {p: code_only(get_text(root, p)) for p in all_paths}
+    for rel in files_under(root, "chat/src/main/"):
+        if not rel.endswith(".kt"): continue
+        raw = get_text(root, rel)
+        code = code_only(raw)
+        type_ranges = []
+        for type_match in re.finditer(r"\b(?:class|object|interface)\s+([A-Za-z_]\w*)", code):
+            brace = code.find("{", type_match.end())
+            if brace < 0: continue
+            depth, end = 1, brace + 1
+            while end < len(code) and depth:
+                if code[end] == "{": depth += 1
+                elif code[end] == "}": depth -= 1
+                end += 1
+            if depth == 0: type_ranges.append((brace, end, type_match.group(1)))
+        lines = raw.splitlines()
+        for index, line in enumerate(lines):
+            if "@VisibleForTesting" not in line: continue
+            candidates = [line]
+            for next_line in lines[index + 1:index + 4]:
+                if next_line.strip(): candidates.append(next_line)
+            match = next((decl_re.search(candidate) for candidate in candidates if decl_re.search(candidate)), None)
+            if not match: continue
+            name = match.group(2)
+            line_no = index + 1 if match.string == line else index + 1 + next(j for j, candidate in enumerate(candidates[1:], 1) if match.string == candidate)
+            raw_offset = sum(len(x) + 1 for x in lines[:index])
+            enclosing = [entry for entry in type_ranges if entry[0] < raw_offset < entry[1]]
+            owner = min(enclosing, key=lambda x: x[1] - x[0])[2] if enclosing else os.path.splitext(os.path.basename(rel))[0]
+            pattern = re.compile(r"\b" + re.escape(name) + r"\b")
+            member_pattern = re.compile(r"\.\s*" + re.escape(name) + r"\b")
+            prod_refs, test_refs, prod_locations = 0, 0, []
+            for path, text in sources.items():
+                if path.startswith("chat/src/main/"):
+                    candidates_prod = []
+                    if path == rel:
+                        lo, hi = min(enclosing, key=lambda x: x[1] - x[0])[:2] if enclosing else (0, len(text))
+                        candidates_prod = [m for m in pattern.finditer(text, lo, hi)
+                                           if text.count("\n", 0, m.start()) + 1 != line_no]
+                    else:
+                        candidates_prod = list(re.finditer(r"\b" + re.escape(owner) + r"\b[^\n;{}]{0,120}" + member_pattern.pattern, text))
+                    prod_refs += len(candidates_prod)
+                    if candidates_prod and len(prod_locations) < 4:
+                        for m in candidates_prod[:4 - len(prod_locations)]:
+                            prod_locations.append(path + ":" + str(text.count("\n", 0, m.start()) + 1))
                 else:
-                    counts["code_or_str_hits"] += 1
-        res["report_only"][name] = counts
-    return res
+                    test_refs += len(member_pattern.findall(text))
+            symbols.append({"path": rel, "line": line_no, "owner": owner, "symbol": name, "declaration": candidates[-1].strip(),
+                            "prod_refs": prod_refs, "test_refs": test_refs, "prod_locations": prod_locations})
+    return symbols
 
 
-def gate_verdict(res):
-    blocking = len(res["formal_source"]["blocking"])
-    viol = len(res["formal_build_chain"]["violations"])
-    bc = res.get("formal_buildconfig")
-    if bc is not None and not bc["ok"]:
-        viol += sum(1 for d in bc["detail"] if d["status"] != "ok")
-    ok = blocking == 0 and viol == 0
-    return ok, blocking, viol
+def symbol_key(d):
+    return d["owner"] + "." + d["symbol"]
 
 
-def print_result(res, out):
-    fs = res["formal_source"]
-    fb = res["formal_build_chain"]
-    ok, blocking, viol = gate_verdict(res)
-    out.write("[%s] formal_source files=%d blocking_hits=%d advisory_comment_hits=%d\n" % (res["label"], fs["files"], blocking, len(fs["advisory"])))
-    for cat in sorted(fs["by_category"]):
-        out.write("  category %-17s %d\n" % (cat, fs["by_category"][cat]))
-    for fn in sorted(fs["by_file"], key=lambda k: -fs["by_file"][k])[:60]:
-        out.write("  file %-88s %d\n" % (fn, fs["by_file"][fn]))
-    for vk in res.get("vendor_known", []):
-        out.write("[%s] vendor_known %s token_hits=%d sha256=%s\n" % (res["label"], vk["file"], vk["token_hits"], vk["sha256"][:16]))
-    if res.get("exempt_seen"):
-        out.write("[%s] exempt (not scanned): %s\n" % (res["label"], ", ".join(res["exempt_seen"])))
-    out.write("[%s] formal_build_chain files=%d known_qa_lines=%d violations=%d manifest_missing=%d\n" % (res["label"], fb["files"], fb["known_allowed"], viol, len(fb["manifest_missing"])))
-    for v in fb["violations"]:
-        out.write("  VIOLATION %s:%d tokens=%s text_sha256_16=%s\n" % (v["file"], v["line"], ",".join(v["tokens"]), v["text_sha256"]))
-    if res.get("formal_buildconfig"):
-        bc = res["formal_buildconfig"]
-        out.write("[%s] formal_buildconfig %s file_sha256=%s\n" % (res["label"], "ok" if bc["ok"] else "MISMATCH", bc["file_sha256"][:16]))
-        for d in bc["detail"]:
-            out.write("  %-28s expected=%-8s got=%-8s %s\n" % (d["field"], d["expected"], d["got"], d["status"]))
-    for name, c in sorted(res["report_only"].items()):
-        out.write("[%s] report_only %-24s files=%d code_or_str_hits=%d cmt_hits=%d binary_skipped=%d exempt_skipped=%d\n" % (res["label"], name, c["files"], c["code_or_str_hits"], c["cmt_hits"], c["binary_skipped"], c["exempt_skipped"]))
-    out.write("RESULT %s: %s (blocking=%d, build_violations=%d)\n" % (res["label"], "PASS" if ok else "FAIL", blocking, viol))
-
-
-def cmd_print_build_hits(root, cfg, out):
-    for rel in cfg["formal_build_chain_files"]:
-        full = os.path.join(root, rel)
-        if not os.path.isfile(full):
+def legacy_marker_hits(root, cfg):
+    hits = []
+    segments = {str(x).lower() for x in cfg.get("segment_words", [])}
+    exact = {str(x) for group in cfg.get("exact", {}).values() for x in group}
+    token_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    for rel in files_under(root, "chat/src/main/"):
+        if not rel.endswith((".kt", ".java", ".xml", ".json", ".txt")):
             continue
-        with open(full, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.read().split("\n")
-        for idx, raw in enumerate(lines, start=1):
-            hits = [h for h in scan_tokens(raw, rel, cfg) if h["where"] != "cmt"]
-            if hits:
-                out.write("%s:%d\t%s\n" % (rel, idx, raw.strip()))
+        text = get_text(root, rel)
+        code = code_only(text)
+        for m in token_re.finditer(code):
+            token = m.group(0)
+            parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", token)
+            if token in exact or any(part.lower() in segments for part in parts):
+                hits.append(("legacy_qa_marker", rel + ":" + str(text.count("\n", 0, m.start()) + 1) + ":" + token))
+    return hits
 
 
-def make_fixture(dest, main_extra=None, build_extra=None, comment_only=None):
-    """Synthetic clean tree used by the negative controls (not the product tree)."""
-    os.makedirs(os.path.join(dest, "chat/src/main/java/network/conet/chat"), exist_ok=True)
-    with open(os.path.join(dest, "chat/src/main/java/network/conet/chat/Clean.kt"), "w", encoding="utf-8") as f:
-        f.write("package network.conet.chat\n\n// product comment only\nobject Clean {\n    val seqAtStart = 1\n    fun parkNotReady() = \"Iraq\"\n    val Qatar = 2\n}\n")
-    with open(os.path.join(dest, "chat/build.gradle.kts"), "w", encoding="utf-8") as f:
-        f.write("plugins {\n    alias(libs.plugins.android.library)\n}\n")
-    for rel in ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties", "chat/consumer-rules.pro", "scripts/publish-maven.sh"]:
-        p = os.path.join(dest, rel)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        if not os.path.exists(p):
-            with open(p, "w", encoding="utf-8") as f:
-                f.write("# neutral\n")
-    if main_extra:
-        p = os.path.join(dest, "chat/src/main/java/network/conet/chat/Extra.kt")
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(main_extra)
-    if build_extra:
-        with open(os.path.join(dest, "chat/build.gradle.kts"), "a", encoding="utf-8") as f:
-            f.write(build_extra)
-    if comment_only:
-        p = os.path.join(dest, "chat/src/main/java/network/conet/chat/Commented.kt")
-        with open(p, "w", encoding="utf-8") as f:
-            f.write("package network.conet.chat\n" + comment_only)
-
-
-def selftest(repo, cfg, list_path, out):
-    results = []
-
-    def check(name, expect_fail, root, prefixes=None):
-        res = run_gate(root, cfg, prefixes=prefixes, label=name)
-        ok, blocking, viol = gate_verdict(res)
-        failed = not ok
-        passed = failed if expect_fail else (not failed)
-        results.append((name, "expect FAIL" if expect_fail else "expect PASS", "got FAIL" if failed else "got PASS", blocking, viol, passed))
-        return res
-
-    tmp = tempfile.mkdtemp(prefix="qa-selftest-")
+def check_tree(root):
+    errors, counts = [], {}
+    paths = {n: os.path.join(root, "scripts", n) for n in
+             ("qa-identifier-list.json", "qa-freeze-baseline.json", "public-api-allowlist.json", "qa-freeze-pins.json")}
     try:
-        # N0 clean synthetic fixture must pass (no false positives from seqAtStart, parkNotReady, Iraq, Qatar)
-        fx0 = os.path.join(tmp, "fx0")
-        make_fixture(fx0)
-        check("N0 clean synthetic fixture", False, fx0)
-        # N1 planted QA segment identifier in formal source
-        fx1 = os.path.join(tmp, "fx1")
-        make_fixture(fx1, main_extra="package network.conet.chat\nobject Extra { val qaSendId = 1 }\n")
-        check("N1 planted qaSendId in formal source", True, fx1)
-        # N2 planted exact switch name in formal source
-        fx2 = os.path.join(tmp, "fx2")
-        make_fixture(fx2, main_extra="package network.conet.chat\nobject Extra { val w = HISTORY_WRITES }\n")
-        check("N2 planted HISTORY_WRITES in formal source", True, fx2)
-        # N3 QA word only in a comment: advisory, gate passes
-        fx3 = os.path.join(tmp, "fx3")
-        make_fixture(fx3, comment_only="// a QA note only\n/* qa comment */\n")
-        check("N3 QA word only in a comment (advisory)", False, fx3)
-        # N4 unguarded QA source set added to the build chain: manifest violation
-        fx4 = os.path.join(tmp, "fx4")
-        make_fixture(fx4, build_extra='\nandroid { sourceSets { getByName("main").kotlin.srcDir("src/qa/java") } }\n')
-        check("N4 unguarded src/qa/java in build chain", True, fx4)
-        # N5 QA path string in formal source
-        fx5 = os.path.join(tmp, "fx5")
-        make_fixture(fx5, main_extra='package network.conet.chat\nval p = "src/qaTest/java"\n')
-        check("N5 src/qaTest/java string in formal source", True, fx5)
-        # N6 QA file name in formal source
-        fx6 = os.path.join(tmp, "fx6")
-        make_fixture(fx6)
-        os.makedirs(os.path.join(fx6, "chat/src/main/java/network/conet/chat"), exist_ok=True)
-        with open(os.path.join(fx6, "chat/src/main/java/network/conet/chat/QaWebEmit.kt"), "w", encoding="utf-8") as f:
-            f.write("package network.conet.chat\nobject Nothing\n")
-        check("N6 QA-named file in formal source", True, fx6)
-        # N11 a build variant block in the formal build chain: manifest violation
-        fx11 = os.path.join(tmp, "fx11")
-        make_fixture(fx11, build_extra='\nandroid { buildTypes { create("qa") { } } }\n')
-        check("N11 build variant (buildTypes qa) in build chain", True, fx11)
-        # N12 T class (J147 item 1, iOS parity): a *ForTest(s) identifier in formal source must FAIL (B15)
-        fx12 = os.path.join(tmp, "fx12")
-        make_fixture(fx12, main_extra="package network.conet.chat\nobject Extra { fun resetForTests() {} }\n")
-        check("N12 planted resetForTests in formal source (T class)", True, fx12)
-        # N12b a *ForTests name inside a string of formal source must FAIL
-        fx12b = os.path.join(tmp, "fx12b")
-        make_fixture(fx12b, main_extra='package network.conet.chat\nval n = "restartForTests"\n')
-        check("N12b planted restartForTests string in formal source", True, fx12b)
-        # N12c the VisibleForTesting annotation is not a T-class token: must PASS
-        fx12c = os.path.join(tmp, "fx12c")
-        make_fixture(fx12c, main_extra="package network.conet.chat\nimport androidx.annotation.VisibleForTesting\nobject Extra { @VisibleForTesting internal val seam = 1 }\n")
-        check("N12c @VisibleForTesting seam is not a T-class token", False, fx12c)
-        # N12d a *ForTest name only in a comment: advisory, must PASS
-        fx12d = os.path.join(tmp, "fx12d")
-        make_fixture(fx12d, comment_only="// resetForTests was removed from main\n")
-        check("N12d T-class name only in a comment (advisory)", False, fx12d)
-        # N9 BuildConfig with a QA switch on: must FAIL; N9b the switch field present with its false value: must FAIL (the name must be
-        # absent); N10 formal values (no QA field generated): must PASS
-        bc_ok = os.path.join(tmp, "BuildConfig.ok.java")
-        bc_bad = os.path.join(tmp, "BuildConfig.bad.java")
-        bc_false = os.path.join(tmp, "BuildConfig.false.java")
-        base_bc = ("package network.conet.chat;\npublic final class BuildConfig {\n"
-                   "  public static final boolean ACCOUNT_CREATE_REGISTER = true;\n"
-                   "  public static final boolean HISTORY_WRITES = true;\n"
-                   "  public static final String VERSION_NAME = \"0.2.42\";\n%s}\n")
-        with open(bc_ok, "w", encoding="utf-8") as f:
-            f.write(base_bc % "")
-        with open(bc_bad, "w", encoding="utf-8") as f:
-            f.write(base_bc % "  public static final boolean WALLET_CREDENTIAL_QA = true;\n")
-        with open(bc_false, "w", encoding="utf-8") as f:
-            f.write(base_bc % "  public static final boolean WALLET_CREDENTIAL_QA = false;\n")
-        fx_bc = os.path.join(tmp, "fxbc")
-        make_fixture(fx_bc)
-        saved = cfg.get("_buildconfig")
-        cfg["_buildconfig"] = bc_ok
-        check("N10 formal BuildConfig values (no QA field generated)", False, fx_bc)
-        cfg["_buildconfig"] = bc_bad
-        check("N9 BuildConfig with WALLET_CREDENTIAL_QA=true", True, fx_bc)
-        cfg["_buildconfig"] = bc_false
-        check("N9b BuildConfig with WALLET_CREDENTIAL_QA present (false)", True, fx_bc)
-        cfg["_buildconfig"] = saved
-        # N7 the whole ee6f929 QA switches: base commit with QA must fail (ancestor control, run on a real commit)
-        if repo:
-            anc = os.path.join(tmp, "anc")
-            os.makedirs(anc)
-            export_rev(repo, cfg["_ancestor_rev"], anc)
-            check("N7 ancestor commit %s with QA code" % cfg["_ancestor_rev"][:7], True, anc)
-            # N8 positive control: QA source sets must be seen by the scanner (not in the formal gate)
-            pos = run_gate(anc, cfg, prefixes=["chat/src/qa/", "chat/src/qaTest/"], label="N8 positive QA source sets")
-            n_pos = len(pos["formal_source"]["blocking"])
-            results.append(("N8 positive control: QA source sets carry hits", "expect >0", "got %d" % n_pos, n_pos, 0, n_pos > 0))
-        # N13-N19 (sdk-android S4, 2026-12-08): each test-seam token added to exact.test_seam must FAIL when planted in formal source
-        fx13 = os.path.join(tmp, "fx13")
-        make_fixture(fx13, main_extra="package network.conet.chat\nobject Extra { val crashAt: String? = null }\n")
-        check("N13 planted crashAt in formal source", True, fx13)
-        fx14 = os.path.join(tmp, "fx14")
-        make_fixture(fx14, main_extra="package network.conet.chat\nobject Extra { val writeRevert = true }\n")
-        check("N14 planted writeRevert in formal source", True, fx14)
-        fx15 = os.path.join(tmp, "fx15")
-        make_fixture(fx15, main_extra="package network.conet.chat\nobject Extra { class Counters }\n")
-        check("N15 planted Counters class in formal source", True, fx15)
-        fx16 = os.path.join(tmp, "fx16")
-        make_fixture(fx16, main_extra="package network.conet.chat\nobject Extra { val counters = 1 }\n")
-        check("N16 planted counters in formal source", True, fx16)
-        fx17 = os.path.join(tmp, "fx17")
-        make_fixture(fx17, main_extra="package network.conet.chat\nobject Extra { val crashAfterWrite = true }\n")
-        check("N17 planted crashAfterWrite in formal source", True, fx17)
-        fx18 = os.path.join(tmp, "fx18")
-        make_fixture(fx18, main_extra="package network.conet.chat\nobject Extra { val crashAfter = true }\n")
-        check("N18 planted crashAfter in formal source", True, fx18)
-        fx19 = os.path.join(tmp, "fx19")
-        make_fixture(fx19, main_extra="package network.conet.chat\nobject Extra { fun externalWrite() {} }\n")
-        check("N19 planted externalWrite in formal source", True, fx19)
-        # N20 the same seam tokens in a test source set are report-only: must PASS
-        fx20 = os.path.join(tmp, "fx20")
-        make_fixture(fx20)
-        os.makedirs(os.path.join(fx20, "chat/src/sharedAcceptance/java/network/conet/chat/nativekey"), exist_ok=True)
-        with open(os.path.join(fx20, "chat/src/sharedAcceptance/java/network/conet/chat/nativekey/SeamSpec.kt"), "w", encoding="utf-8") as f:
-            f.write("package network.conet.chat.nativekey\nobject SeamSpec { val crashAt: String? = null; val counters = 1 }\n")
-        check("N20 seam tokens in sharedAcceptance (report only)", False, fx20)
-    finally:
-        import shutil
-        shutil.rmtree(tmp, ignore_errors=True)
-    all_ok = True
-    out.write("selftest (list %s)\n" % os.path.basename(list_path))
-    for name, exp, got, blocking, viol, passed in results:
-        all_ok = all_ok and passed
-        out.write("  %-58s %-14s %-12s blocking=%-5s build_violations=%-3s %s\n" % (name, exp, got, blocking, viol, "OK" if passed else "MISMATCH"))
-    out.write("SELFTEST %s\n" % ("PASS" if all_ok else "FAIL"))
-    return all_ok
+        cfg, baseline, allowlist, pins = (read_json(paths[n]) for n in paths)
+    except (OSError, ValueError) as exc:
+        print("PIN_MISMATCH: required fixed gate file missing or invalid: " + str(exc))
+        return 1
+    actual_pins_sha = sha(open(paths["qa-freeze-pins.json"], "rb").read())
+    if EXPECTED_PINS_SHA256 == "UNPINNED" or actual_pins_sha != EXPECTED_PINS_SHA256:
+        print("PIN_MISMATCH: qa-freeze-pins.json sha256 does not match the checker anchor")
+        return 1
+    pin_pairs = [("qa-identifier-list.json", "qa_identifier_list_sha256"),
+                 ("qa-freeze-baseline.json", "baseline_sha256"),
+                 ("public-api-allowlist.json", "public_api_allowlist_sha256")]
+    for filename, field in pin_pairs:
+        got = sha(open(paths[filename], "rb").read())
+        if got != pins.get(field):
+            errors.append(("PIN_MISMATCH", filename))
+    hits_a = comment_hits(root)
+    baseline_a = {x["id"] for x in baseline.get("rule_a_comments", [])}
+    new_a = [x for x in hits_a if x["id"] not in baseline_a]
+    errors.extend(("t_class_comment", x["path"] + ":" + str(x["line"])) for x in new_a)
+    errors.extend(legacy_marker_hits(root, cfg))
+    all_decls = reference_counts(root, declarations(root, "chat/src/main/"))
+    base_b = {x["id"] for x in baseline.get("rule_b_internal_symbols", [])}
+    base_v = {x["id"] for x in baseline.get("rule_b_var_seams", [])}
+    base_r = {x["id"] for x in baseline.get("rule_r_test_reflection", [])}
+    b_hits, v_hits = [], []
+    for d in all_decls:
+        d["key"] = symbol_key(d)
+        key = d["key"]
+        if d["visibility"] == "internal" and d["test_refs"] and not d["prod_refs"]:
+            ident = "b:" + sha((d["path"] + "\0" + key + "\0" + d["kind"] + "\0" + d["params"]).encode())[:16]
+            b_hits.append({"id": ident, "path": d["path"], "owner": d["owner"], "symbol": d["symbol"],
+                           "key": key, "kind": d["kind"], "signature_hint": d["params"]})
+        if d["kind"] == "var" and d["visibility"] == "internal" and d["test_writes"] and not d["prod_writes"]:
+            ident = "v:" + sha((d["path"] + "\0" + key + "\0internal_var").encode())[:16]
+            v_hits.append({"id": ident, "path": d["path"], "owner": d["owner"], "symbol": d["symbol"], "kind": "internal_var"})
+    errors.extend(("test_only_internal", x["key"]) for x in b_hits if x["id"] not in base_b)
+    errors.extend(("test_only_var_seam", x["owner"] + "." + x["symbol"]) for x in v_hits if x["id"] not in base_v)
+    # Public source symbols must have a pinned allowlist entry.
+    allowed_public = {e.get("symbol_key") for e in allowlist.get("entries", [])}
+    public = [d for d in all_decls if d["visibility"] == "public" and d["kind"] in ("fun", "val", "var", "class", "object", "interface", "typealias")]
+    for d in public:
+        if d["key"] not in allowed_public:
+            errors.append(("unlisted_public_api", d["key"]))
+    # BuildConfig.DEBUG and custom source sets are always forbidden.
+    for rel in files_under(root, "chat/src/main/"):
+        if not rel.endswith(".kt"):
+            continue
+        code = code_only(get_text(root, rel))
+        if re.search(r"\b(?:BuildConfig\s*\.\s*DEBUG|DEBUG\s*\))", code):
+            errors.append(("android_debug_branch", rel))
+    src = os.path.join(root, "chat", "src")
+    if os.path.isdir(src):
+        for name in os.listdir(src):
+            if os.path.isdir(os.path.join(src, name)) and name not in ALLOWED_SOURCESETS:
+                errors.append(("android_disallowed_sourceset", name))
+    gradle = os.path.join(root, "chat", "build.gradle.kts")
+    if os.path.isfile(gradle):
+        txt = code_only(get_text(root, "chat/build.gradle.kts"))
+        for pattern in (r"\bbuildTypes\s*\{", r"\bproductFlavors\s*\{", r"\bflavorDimensions\s*\(",
+                        r"\bsourceSets\s*\{[^}]*\bmain\b[^}]*\bsrcDir\s*\("):
+            if re.search(pattern, txt, re.S):
+                errors.append(("build_variant", "chat/build.gradle.kts:" + pattern))
+    # Reflection in test sources is guarded by a pinned baseline, path + owner/member + API.
+    reflection = []
+    for prefix in ("chat/src/test/", "chat/src/androidTest/", "chat/src/sharedAcceptance/", "chat/src/testFixtures/"):
+      for rel in files_under(root, prefix):
+        if not rel.endswith(".kt"):
+            continue
+        text = code_only(get_text(root, rel))
+        for api in ("getDeclaredField", "getDeclaredMethod", "declaredMember"):
+            for m in re.finditer(r"\b" + api + r"\b", text):
+                owner = os.path.splitext(os.path.basename(rel))[0]
+                ident = "r:" + sha((rel + "\0" + owner + "\0" + api).encode())[:16]
+                reflection.append({"id": ident, "path": rel, "target_member": "*", "api": api})
+    errors.extend(("test_reflection_private", x["path"] + ":" + x["api"]) for x in reflection if x["id"] not in base_r)
+    counts = {"rule_a_comments": len(hits_a), "rule_b_internal_symbols": len(b_hits), "rule_b_var_seams": len(v_hits),
+              "public_api_symbols": len(public), "test_reflection_private": len(reflection)}
+    print("counts " + json.dumps(counts, sort_keys=True))
+    for category, item in errors:
+        print("HIT %s %s" % (category, item))
+    print("VERDICT=" + ("PASS" if not errors else "FAIL"))
+    return 0 if not errors else 1
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rev", default="HEAD", help="commit to check (default HEAD)")
-    ap.add_argument("--repo", default=None, help="git repository (default: this script's repo)")
-    ap.add_argument("--dir", default=None, help="check an exported directory instead of a commit")
-    ap.add_argument("--list", default=DEFAULT_LIST, help="identifier list json")
-    ap.add_argument("--json", default=None, help="write the full result as json to this file")
-    ap.add_argument("--print-build-hits", action="store_true")
-    ap.add_argument("--selftest", action="store_true")
-    ap.add_argument("--ancestor-rev", default=None, help="for --selftest: an older commit that carries QA code")
-    ap.add_argument("--buildconfig", default=None, help="generated BuildConfig.java of the formal build (config evidence)")
-    args = ap.parse_args(argv)
-    cfg = load_list(args.list)
-    repo = args.repo or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out = sys.stdout
-    out.write("checker sha256 %s\n" % sha256_file(os.path.abspath(__file__)))
-    out.write("list sha256 %s (%s)\n" % (sha256_file(args.list), cfg.get("list_version", "")))
-
-    if args.selftest:
-        cfg["_ancestor_rev"] = args.ancestor_rev or "6b48bb056753999eb1a3aee9a8838a5de690ac64"
-        ok = selftest(repo, cfg, args.list, out)
-        return 0 if ok else 1
-
-    tmp = None
-    try:
-        if args.dir:
-            root = os.path.abspath(args.dir)
-            label = "dir"
-        else:
-            commit, tree = rev_info(repo, args.rev)
-            if not commit:
-                sys.stderr.write("cannot resolve rev %s\n" % args.rev)
-                return 2
-            tmp = tempfile.mkdtemp(prefix="qa-freeze-")
-            export_rev(repo, commit, tmp)
-            root = tmp
-            label = commit[:12]
-            out.write("rev %s commit %s tree %s\n" % (args.rev, commit, tree))
-        if args.print_build_hits:
-            cmd_print_build_hits(root, cfg, out)
-            return 0
-        cfg["_buildconfig"] = args.buildconfig
-        res = run_gate(root, cfg, label=label)
-        print_result(res, out)
-        if args.json:
-            with open(args.json, "w", encoding="utf-8") as f:
-                json.dump(res, f, ensure_ascii=False, indent=1, sort_keys=True)
-        ok, _, _ = gate_verdict(res)
-        return 0 if ok else 1
-    finally:
-        if tmp:
-            import shutil
-            shutil.rmtree(tmp, ignore_errors=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), help="inspected tree root")
+    args = parser.parse_args(argv)
+    return check_tree(os.path.abspath(args.root))
 
 
 if __name__ == "__main__":

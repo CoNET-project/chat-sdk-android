@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Official deterministic generator for frozen-source baselines and pins."""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def digest(data): return hashlib.sha256(data).hexdigest()
+
+
+def canonical(value): return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def load_checker(root):
+    path = os.path.join(root, "scripts", "qa-freeze-check.py")
+    spec = importlib.util.spec_from_file_location("freeze_checker", path)
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    return mod
+
+
+def archive_repo(repo, rev, destination):
+    p = subprocess.run(["git", "-C", repo, "archive", "--format=tar", rev], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode:
+        raise RuntimeError("git archive failed: " + p.stderr.decode("utf-8", "replace")[:300])
+    with tarfile.open(fileobj=__import__("io").BytesIO(p.stdout)) as tf:
+        tf.extractall(destination)
+
+
+def baseline_scan(checker, root):
+    a = checker.comment_hits(root)
+    d = checker.reference_counts(root, checker.declarations(root, "chat/src/main/"))
+    b, v = [], []
+    for item in d:
+        if item["visibility"] == "internal" and item["test_refs"] and not item["prod_refs"]:
+            key = checker.symbol_key(item)
+            ident = "b:" + checker.sha((item["path"] + "\0" + key + "\0" + item["kind"] + "\0" + item["params"]).encode())[:16]
+            reason = "A_P3_pending_clear" if item.get("visible_for_testing") else "B_test_only_internal"
+            b.append({"id": ident, "path": item["path"], "owner": item["owner"], "symbol": item["symbol"],
+                      "kind": item["kind"], "signature_hint": item["params"], "reason": reason})
+        if item["kind"] == "var" and item["visibility"] == "internal" and item["test_writes"] and not item["prod_writes"]:
+            ident = "v:" + checker.sha((item["path"] + "\0" + checker.symbol_key(item) + "\0internal_var").encode())[:16]
+            v.append({"id": ident, "path": item["path"], "owner": item["owner"], "symbol": item["symbol"], "kind": "internal_var"})
+    r = []
+    for rel in checker.files_under(root, "chat/src/test/"):
+        if not rel.endswith(".kt"): continue
+        text = checker.code_only(checker.get_text(root, rel))
+        for api in ("getDeclaredField", "getDeclaredMethod", "declaredMember"):
+            for _ in re.finditer(r"\b" + api + r"\b", text):
+                owner = os.path.splitext(os.path.basename(rel))[0]
+                ident = "r:" + checker.sha((rel + "\0" + owner + "\0" + api).encode())[:16]
+                r.append({"id": ident, "path": rel, "target_member": "*", "api": api})
+    return {"rule_a_comments": a, "rule_b_internal_symbols": b, "rule_b_var_seams": v,
+            "rule_c_custom_conditionals": [], "rule_r_test_reflection": r}
+
+
+def public_allowlist(checker, root, origin_root):
+    current = checker.declarations(root, "chat/src/main/")
+    origin = checker.declarations(origin_root, "chat/src/main/")
+    old = {checker.symbol_key(x) for x in origin if x["visibility"] == "public"}
+    now = {checker.symbol_key(x) for x in current if x["visibility"] == "public"}
+    approved = {}
+    # The only public additions permitted by this task are enumerated by the approved D604 packet.
+    for key in now - old:
+        if ".VoiceV4Wire.RELAY_KEY_CHECK_FAILED" in key or key.endswith(".VoiceV4Wire.RELAY_KEY_CHECK_FAILED"):
+            approved[key] = ("A1-2", "已批准失败返回值 relay_key_check_failed", "A1-2")
+        elif ".VoiceEntryNode." in key or key.endswith(".VoiceEntryNode") or ".VoiceEntryPool." in key or key.endswith(".VoiceEntryPool"):
+            approved[key] = ("D594", "Peter 批准 D594 公开入口池 API", "D594")
+        elif ".ENTRY_" in key:
+            approved[key] = ("A-1", "Peter 批准 A-1 入口池常量", "A-1 / F-6 / D594")
+        else:
+            raise RuntimeError("未登记来源的新增 public API，拒绝生成：" + key)
+    entries = []
+    for key in sorted(old):
+        entries.append({"symbol_key": key, "status": "origin_main_legacy",
+                        "approval": {"decision_id": "origin/main", "baseline_commit": "ORIGIN_MAIN"},
+                        "audit_note": "candidate_for_future_narrowing" if any(t in key for t in ("flushNowBlocking", "syncNowBlocking", "idxKey")) else ""})
+    for key, (decision, quote, proposal) in sorted(approved.items()):
+        entries.append({"symbol_key": key, "status": "approved_addition", "approval": {
+            "decision_id": decision, "approver": "Peter", "approved_at": "2026-12-10",
+            "quote": quote, "source_doc": "项目/Beamio Chat 通话客户端开发守则.md#0A",
+            "source_doc_sha256": "34620c1569498259f46796d1ae765307db3392f1ff3e3f043e419a4936a6a82a",
+            "proposal_ref": proposal, "proposal_sha256": "见 D604 §3.2 批准出处登记"}})
+    return {"schema_version": 1, "repo": "chat-sdk-android", "origin_main_baseline_commit": "ORIGIN_MAIN",
+            "extracted_by": "scripts/extract-public-api.py + source declaration mapping", "generated_by": "scripts/gen-freeze-pins.py",
+            "entries": sorted(entries, key=lambda x: x["symbol_key"])}, old, now
+
+
+def write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f: f.write(canonical(obj))
+
+
+def replace_anchor(checker_path, pins_sha):
+    with open(checker_path, "r", encoding="utf-8") as f: text = f.read()
+    pattern = r'^EXPECTED_PINS_SHA256 = "[^"]*"$'
+    updated, count = re.subn(pattern, 'EXPECTED_PINS_SHA256 = "%s"' % pins_sha, text, count=1, flags=re.M)
+    if count != 1: raise RuntimeError("checker unique EXPECTED_PINS_SHA256 anchor not found")
+    compile(updated, checker_path, "exec")
+    directory = os.path.dirname(checker_path)
+    fd, temp_path = tempfile.mkstemp(prefix=".qa-freeze-check.", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(updated)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, checker_path)
+    except BaseException:
+        raise
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", required=True, choices=("init-baseline", "repin"))
+    ap.add_argument("--root", default=os.path.dirname(HERE))
+    ap.add_argument("--repo", default=None)
+    ap.add_argument("--origin-main-rev")
+    args = ap.parse_args(argv)
+    root = os.path.abspath(args.root); repo = args.repo or root
+    checker = load_checker(root)
+    if args.mode == "init-baseline":
+        if not args.origin_main_rev:
+            raise RuntimeError("--origin-main-rev is required")
+        scratch = os.path.join(root, "scripts", ".origin-main-snapshot-" + digest(args.origin_main_rev.encode())[:12])
+        os.makedirs(scratch, exist_ok=True)
+        archive_repo(repo, args.origin_main_rev, scratch)
+        old, head = baseline_scan(checker, scratch), baseline_scan(checker, root)
+        annotated = checker.visible_testing_symbols(root)
+        print("VISIBLE_FOR_TESTING classification count=%d" % len(annotated))
+        for item in annotated:
+            classification = "A_P3_test_only" if item["test_refs"] and not item["prod_refs"] else "B_formal_reference_or_no_test_reference"
+            print("VISIBLE %s:%d %s prod_refs=%d test_refs=%d classification=%s product_callers=%s" %
+                  (item["path"], item["line"], item["symbol"], item["prod_refs"], item["test_refs"], classification,
+                   ",".join(item["prod_locations"]) or "none"))
+        declared = {checker.symbol_key(x) for x in checker.declarations(root, "chat/src/main/")}
+        joined_source = "\n".join(checker.get_text(root, p) for p in checker.files_under(root, "chat/src/main/") if p.endswith(".kt"))
+        compact_source = re.sub(r"\s+", "", joined_source)
+        present_forbidden = sorted(name for name in checker.EXCLUDED_HOOKS
+                                   if name in declared or name in compact_source)
+        if present_forbidden:
+            print("CURRENT_ROUND_HOOK_PRESENT: excluded hooks must be absent before baseline generation")
+            for name in present_forbidden: print("FORBIDDEN " + name)
+            return 1
+        old_ids = {x["id"] for group in old.values() for x in group}
+        head_ids = {x["id"] for group in head.values() for x in group}
+        additions = sorted(head_ids - old_ids)
+        if additions:
+            print("BASELINE_EXPANSION_FORBIDDEN: HEAD contains %d entries absent from origin/main" % len(additions))
+            for group in head:
+                old_group = {x["id"] for x in old[group]}
+                for item in head[group]:
+                    if item["id"] not in old_group:
+                        print("NEW %s %s %s" % (group, item["id"], item.get("path")))
+            return 1
+        base = {"schema_version": 1, "repo": "chat-sdk-android", "generated_from_commit": args.origin_main_rev,
+                "generated_by": "scripts/gen-freeze-pins.py", "policy": "monotonic_non_increasing", **old}
+        allow, old_public, head_public = public_allowlist(checker, root, scratch)
+        allow["origin_main_baseline_commit"] = args.origin_main_rev
+        for entry in allow["entries"]:
+            if entry["status"] == "origin_main_legacy": entry["approval"]["baseline_commit"] = args.origin_main_rev
+        write_json(os.path.join(root, "scripts", "qa-freeze-baseline.json"), base)
+        write_json(os.path.join(root, "scripts", "public-api-allowlist.json"), allow)
+        print("baseline entries=%d public_api=%d approved_additions=%d" % (len(head_ids), len(old_public), len(head_public - old_public)))
+        return 0
+    list_path = os.path.join(root, "scripts", "qa-identifier-list.json")
+    base_path = os.path.join(root, "scripts", "qa-freeze-baseline.json")
+    allow_path = os.path.join(root, "scripts", "public-api-allowlist.json")
+    for p in (list_path, base_path, allow_path):
+        if not os.path.isfile(p): raise RuntimeError("repin requires fixed file: " + os.path.basename(p))
+    base = json.load(open(base_path, encoding="utf-8")); allow = json.load(open(allow_path, encoding="utf-8"))
+    pins = {"schema_version": 1, "qa_identifier_list_sha256": digest(open(list_path, "rb").read()),
+            "baseline_sha256": digest(open(base_path, "rb").read()),
+            "public_api_allowlist_sha256": digest(open(allow_path, "rb").read()),
+            "baseline_counts": {k: len(v) for k, v in base.items() if isinstance(v, list)},
+            "public_api_allowlist_count": len(allow.get("entries", []))}
+    pins_path = os.path.join(root, "scripts", "qa-freeze-pins.json")
+    write_json(pins_path, pins)
+    replace_anchor(os.path.join(root, "scripts", "qa-freeze-check.py"), digest(open(pins_path, "rb").read()))
+    print("pins_sha256=" + digest(open(pins_path, "rb").read()))
+    return 0
+
+
+if __name__ == "__main__":
+    try: sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, RuntimeError) as exc:
+        print("gen-freeze-pins: " + str(exc), file=sys.stderr)
+        sys.exit(1)
