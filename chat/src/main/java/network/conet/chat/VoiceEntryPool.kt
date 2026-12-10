@@ -62,59 +62,6 @@ fun interface VoiceEntryNode {
 }
 
 /**
- * How one media-frame attempt against an entry finished (B6 §4 C1a).
- * Internal only — hosts report raw HTTP / body fields via [VoiceEntryPool.record].
- */
-internal enum class VoiceEntryAttemptKind {
-    /** HTTP 2xx with accepted body; latency updates EWMA. */
-    Success,
-    /**
-     * HTTP 200 with a JSON error the relay/node understands.
-     * Rotate only — no drop, no cooldown, no counted failure.
-     */
-    Business,
-    /**
-     * Connection closed/RST, empty response, network/timeout, or HTTP 5xx.
-     * Cool [ENTRY_TRANSPORT_COOLDOWN_MS]; count a failure only when another
-     * attempt in the same frame was [Success]; three counted failures drop.
-     */
-    Transport,
-    /**
-     * Entry is no longer eligible (left the node table, became a mailbox or
-     * the target relay). Remove immediately without counting a failure.
-     */
-    Disqualified,
-}
-
-/** One classified attempt; internal companion to [VoiceEntryAttemptKind]. */
-internal data class VoiceEntryAttempt(
-    val domain: String,
-    val kind: VoiceEntryAttemptKind,
-    /** Wall post time in ms; used only when [kind] is [VoiceEntryAttemptKind.Success]. */
-    val ms: Double = 0.0,
-)
-
-/**
- * Classify a raw HTTP / body outcome into [VoiceEntryAttemptKind] (C1a).
- * Business = HTTP 200 with a non-blank JSON error code; Success = 2xx with no
- * business code; everything else is Transport.
- */
-internal fun classifyVoiceEntryAttempt(
-    httpStatus: Int?,
-    gotResponse: Boolean,
-    businessErrorCode: String?,
-): VoiceEntryAttemptKind {
-    val code = businessErrorCode?.trim().orEmpty()
-    if (gotResponse && httpStatus == 200 && code.isNotEmpty()) {
-        return VoiceEntryAttemptKind.Business
-    }
-    if (gotResponse && httpStatus != null && httpStatus in 200..299 && code.isEmpty()) {
-        return VoiceEntryAttemptKind.Success
-    }
-    return VoiceEntryAttemptKind.Transport
-}
-
-/**
  * C1b dynamic band floor: max(2, ceil(callPostsPerSec / 15)).
  * Rate is the call-wide POST count in the last wall-clock second.
  */
@@ -286,8 +233,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         frameHadOtherSuccess: Boolean = false,
         nowMs: Long? = null,
     ) = synchronized(lock) {
-        val code = businessError?.trim().orEmpty()
-        if (gotResponse && httpStatus == 200 && code.isNotEmpty()) return
+        if (isBusinessFailure(gotResponse, httpStatus, businessError)) return
         if (ok) {
             applySuccess(domain, ms)
             return
@@ -295,6 +241,9 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         val clock = nowMs ?: System.currentTimeMillis()
         applyTransport(domain, countFailure = frameHadOtherSuccess, atMs = clock)
     }
+
+    private fun isBusinessFailure(gotResponse: Boolean, httpStatus: Int?, businessError: String?): Boolean =
+        gotResponse && httpStatus == 200 && !businessError.isNullOrBlank()
 
     /** Remove [domain] immediately (C1 “no longer eligible”); no failure count. */
     fun disqualify(domain: String) = synchronized(lock) {

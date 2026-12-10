@@ -160,13 +160,24 @@ class VoiceV4R7ClosedSetCanonicalTest {
         val ready = announce.getJSONObject("ready")
         val callerReady = ready.getJSONObject("caller").getJSONObject("body")
         val calleeReady = ready.getJSONObject("callee").getJSONObject("body")
-        assertTrue(VoiceV4Wire.readyRelaysMatch(callerReady, offer, "cv", "cV"))
-        assertTrue(VoiceV4Wire.readyRelaysMatch(calleeReady, accept, "ev", "eV"))
+        val callerVoiceId = BeamioGuardianNodeWatch.keyIdOfArmor(offer.getJSONObject("cv").getString("relayArmor"))
+        val callerVideoId = BeamioGuardianNodeWatch.keyIdOfArmor(offer.getJSONObject("cV").getString("relayArmor"))
+        assertTrue(VoiceV4Wire.relayIdOk(callerReady.getString("voiceRelay")))
+        assertTrue(VoiceV4Wire.relayIdOk(callerReady.getString("videoRelay")))
+        assertEquals(callerVoiceId, callerReady.getString("voiceRelay"))
+        assertEquals(callerVideoId, callerReady.getString("videoRelay"))
+
+        val calleeVoiceId = BeamioGuardianNodeWatch.keyIdOfArmor(accept.getJSONObject("ev").getString("relayArmor"))
+        val calleeVideoId = BeamioGuardianNodeWatch.keyIdOfArmor(accept.getJSONObject("eV").getString("relayArmor"))
+        assertTrue(VoiceV4Wire.relayIdOk(calleeReady.getString("voiceRelay")))
+        assertTrue(VoiceV4Wire.relayIdOk(calleeReady.getString("videoRelay")))
+        assertEquals(calleeVoiceId, calleeReady.getString("voiceRelay"))
+        assertEquals(calleeVideoId, calleeReady.getString("videoRelay"))
 
         val negatives = announce.getJSONArray("negative")
         val mismatch = (0 until negatives.length()).map { negatives.getJSONObject(it) }
             .first { it.getString("id") == "ready-relay-mismatch-announced" }
             .getJSONObject("frame").getJSONObject("body")
-        assertFalse(VoiceV4Wire.readyRelaysMatch(mismatch, offer, "cv", "cV"))
+        assertNotEquals(callerVoiceId, mismatch.getString("voiceRelay"))
     }
 }

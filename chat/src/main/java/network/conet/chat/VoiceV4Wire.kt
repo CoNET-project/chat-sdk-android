@@ -265,20 +265,6 @@ object VoiceV4Wire {
     } catch (_: Exception) { "malformed" }
     }
 
-    /**
-     * Checks that a voice_channel_ready_v3 frame's voiceRelay and videoRelay match the
-     * uppercase hex encryption subkey keyIDs derived from the announced relayArmor fields.
-     */
-    internal fun readyRelaysMatch(ready: JSONObject, source: JSONObject, voiceRole: String, videoRole: String): Boolean {
-        val voiceRelay = string(ready, "voiceRelay") ?: return false
-        val videoRelay = string(ready, "videoRelay") ?: return false
-        if (!relayIdOk(voiceRelay) || !relayIdOk(videoRelay)) return false
-        val voiceArmor = source.optJSONObject(voiceRole)?.let { string(it, "relayArmor") } ?: return false
-        val videoArmor = source.optJSONObject(videoRole)?.let { string(it, "relayArmor") } ?: return false
-        val expectedVoice = BeamioGuardianNodeWatch.keyIdOfArmor(voiceArmor) ?: return false
-        val expectedVideo = BeamioGuardianNodeWatch.keyIdOfArmor(videoArmor) ?: return false
-        return voiceRelay == expectedVoice && videoRelay == expectedVideo
-    }
 }
 
 /** Instance-scoped relay verification state and dependencies for wire validation. */

@@ -164,23 +164,27 @@ class VoiceEntryPoolTest {
         VoiceEntryPool(::picker, ::rand)
 
     @Test
-    fun classifyMapsRawHttpToKinds() {
-        assertEquals(
-            VoiceEntryAttemptKind.Success,
-            classifyVoiceEntryAttempt(200, true, null),
+    fun businessResponseRotatesThroughTheProductPoolWithoutCoolingOrDropping() {
+        val entries = (0 until 6).map { Node("classify$it") }
+        val pool = VoiceEntryPool(
+            pickCandidates = { count, ex -> entries.filterNot { it.domain() in ex }.take(count) },
+            random = { 0.0 },
         )
-        assertEquals(
-            VoiceEntryAttemptKind.Business,
-            classifyVoiceEntryAttempt(200, true, "session_conflict"),
+        clock = 1_000_000L
+
+        assertEquals("classify0", pool.next(emptySet(), nowMs = clock)?.domain())
+        assertEquals(6, pool.size)
+        pool.record(
+            domain = "classify0",
+            ms = 100.0,
+            ok = false,
+            httpStatus = 200,
+            gotResponse = true,
+            businessError = "session_conflict",
+            nowMs = clock,
         )
-        assertEquals(
-            VoiceEntryAttemptKind.Transport,
-            classifyVoiceEntryAttempt(null, false, null),
-        )
-        assertEquals(
-            VoiceEntryAttemptKind.Transport,
-            classifyVoiceEntryAttempt(503, true, null),
-        )
+        assertEquals(6, pool.size)
+        assertEquals("classify0", pool.next(entries.drop(1).map { it.domain() }.toSet(), nowMs = clock)?.domain())
     }
 
     @Test
