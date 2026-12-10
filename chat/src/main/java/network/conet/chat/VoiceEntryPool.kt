@@ -46,7 +46,7 @@ fun interface VoiceEntryNode {
  * Entries allowed to carry the next frame. [pickIndex] counts picks in this call.
  * Warm-up (first target × min-samples picks, or fewer than two measured): all.
  */
-fun entryLatencyBand(
+internal fun entryLatencyBand(
     entries: List<String>,
     ewma: Map<String, Double>,
     samples: Map<String, Int>,
@@ -91,7 +91,7 @@ private fun closeGroup(measured: List<String>, ewma: Map<String, Double>): List<
 }
 
 /** Measured entries in the band (the close group; one entry when none pairs up). */
-fun entriesCloseToFastest(
+internal fun entriesCloseToFastest(
     entries: List<String>,
     ewma: Map<String, Double>,
     samples: Map<String, Int>,
@@ -102,7 +102,7 @@ fun entriesCloseToFastest(
 }
 
 /** Random member of [band], not [last] when there is a choice. */
-fun pickFromBand(
+internal fun pickFromBand(
     band: List<String>,
     last: String?,
     random: () -> Double = { Math.random() },
@@ -170,10 +170,10 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         samples[domain] = (samples[domain] ?: 0) + 1
     }
 
-    data class Snapshot(val domain: String, val ms: Int?, val samples: Int)
+    internal data class Snapshot(val domain: String, val ms: Int?, val samples: Int)
 
     /** Diagnostics: entries in the pool with their average post time. */
-    fun snapshot(): List<Snapshot> = synchronized(lock) {
+    internal fun snapshot(): List<Snapshot> = synchronized(lock) {
         nodes.map { n ->
             Snapshot(
                 domain = n.domain(),
