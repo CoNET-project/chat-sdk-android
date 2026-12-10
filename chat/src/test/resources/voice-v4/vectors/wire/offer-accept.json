@@ -1,5 +1,5 @@
 {
-  "source": "§108, §128–130, §140–145, §157, §173",
+  "source": "§108, §128–130, §140–145, §157, §173; r7 P1' (no pay in offer or accept)",
   "offer": {
     "type": "voice_call_offer_v1",
     "proto": 4,
@@ -22,7 +22,8 @@
         "from": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
         "validUntil": 1796256900000,
         "sig": "0x136b1d24f70854a7e3176eb8af048a3717f8b5dd37915642c08c6c1da669bd98503e0e569e75a9944523599231f98e70e283e9a4917f59cbadd359af8c65e1141b"
-      }
+      },
+      "relayArmor": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEaxn7XBYJKwYBBAHaRw8BAQdAVXMT7dSlrKr8/BEsmQx9qQNwC/CnA89p\nLlQiNO8HNUHNFVI3IHJlbGF5IGN2IFRFU1QgT05MWcLAEwQTFgoAhQWCaxn7\nXAMLCQcJEKwSEh0Vbg98RRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5w\nZ3Bqcy5vcmc8Uu3z0aCkW3Vqm9W6JOm+JKKYEASRXvsrpWcP7xN1/QUVCggO\nDAQWAAIBAhkBApsDAh4BFiEETWnfUR48pNFnnbwgrBISHRVuD3wAAPquAP49\n8J5IdMPuw7Ls3bfVe4ZxCdnHiczYmzxCBSQ4zubD4AD/Xb8TDjsapKBxukyU\n0iiHeLwfZZHSXwdDOK4xOrvWLQzOOARrGftcEgorBgEEAZdVAQUBAQdAl4JW\nz0gep2JskbAO4T4zgeZnNNQMoZscGd8xg9XYUAYDAQgHwr4EGBYKAHAFgmsZ\n+1wJEKwSEh0Vbg98RRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmdI+xdhlEwGvPMn13Obb3VAU59hpFe9MOE7/NDJ4QrqCwKbDBYhBE1p\n31EePKTRZ528IKwSEh0Vbg98AAAqYAEAlGcaA37MX0jynr+yO2BjnRSlgHiw\ntAe21kLoU37ZInkBANoVm7zLnNLBZ1h8HOh4NEreA8E0uVMdjFDg6d3Cz0gL\n=Mlio\n-----END PGP PUBLIC KEY BLOCK-----\n"
     },
     "cV": {
       "sid": "22222222222222222222222222222222",
@@ -35,9 +36,10 @@
         "from": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
         "validUntil": 1796256900000,
         "sig": "0xda89a99b3b729303a866f37a6ed84547868ccafb26b710ff80c505a1e5a7beec30c43c736a3b936dec3ae0de1f29dfc555ba26279fc2463a33b3cee039ea5a491c"
-      }
+      },
+      "relayArmor": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEaxn7XBYJKwYBBAHaRw8BAQdAojiHa6ZjbHFA5oICaUASD+8c4SWUu79b\nVXyhPRIP/07NFVI3IHJlbGF5IGNWIFRFU1QgT05MWcLAEwQTFgoAhQWCaxn7\nXAMLCQcJEJAJXMOgM67SRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5w\nZ3Bqcy5vcmccT61FXqDZ5qyqDEQdx4B1g8NpMm5R0fwYE8SJEOKcNQUVCggO\nDAQWAAIBAhkBApsDAh4BFiEE9bEppQ0Z223Y8S65kAlcw6AzrtIAAK9kAQDW\nuAXSEgET/Q7KNvaV6aEAyBr0G7+RZ2Wz8vRFWIVzDgEAvRh1xVECsmyy+Ull\nx0Xpl/M8C4vi2UZ9GbfVuFndYA3OOARrGftcEgorBgEEAZdVAQUBAQdAETdr\nEzPjvUAa4Knb1+SopPH19+PcES3AN40v8t+tWkQDAQgHwr4EGBYKAHAFgmsZ\n+1wJEJAJXMOgM67SRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmeG8egYJvtV+6rNylf4ONB7yvFSnALdaCNqOjduWDZVMQKbDBYhBPWx\nKaUNGdtt2PEuuZAJXMOgM67SAACODAEA4c3md2viIlBTC3i9OtO0JKGXhYVG\nlRG9KANz8O5cQuwBAOVWtOIqXDTS5I1yd1Oq8jbnCXIUD22Hx0jvztMUxzUF\n=teg2\n-----END PGP PUBLIC KEY BLOCK-----\n"
     },
-    "sig": "0x6f4b849460202290b4ff1d0276e0f5cd570d4c5464fca23fa5e56476ce7373da37b8008996a5f5f5da3d97ccd1d774744a1a8b3e7ad6514ecf2bfe7e45221c211c"
+    "sig": "0x32563ac757458964b9a5e04554350cbc46ed773c4f1294815bbb9c74a61ef6b5475c5e9d68a9f28f11f954046f8149657a419def0f1d59a19096b5cc3590c0b51c"
   },
   "accept": {
     "type": "voice_call_accept_v1",
@@ -60,7 +62,7 @@
         "validUntil": 1796256900000,
         "sig": "0xd78491cb961cc2ca597ed8b50e629f1f1f96ef7cbd83c78b264c2aa0c4af59463904c50d42175650ed802a8fc065a23a01e41bbbb68f1cef431d4bef419f0b531b"
       },
-      "relay": "TESTRELAY3"
+      "relayArmor": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEaxn7XBYJKwYBBAHaRw8BAQdAv2EqhQyv0sH0Xkk27wy6mjLBa9iz3S3C\nqAQuWGQbW6vNFVI3IHJlbGF5IGV2IFRFU1QgT05MWcLAEwQTFgoAhQWCaxn7\nXAMLCQcJEKPkJKs9ziIARRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5w\nZ3Bqcy5vcmfmoOCVktswP0AbtUVIXJgFIrDyYZmaQRZzIdISNzg+DgUVCggO\nDAQWAAIBAhkBApsDAh4BFiEEZP4eHArCDBqqD3hmo+Qkqz3OIgAAAE6jAQD6\nXU+nPOLjs5BZwc54K3JXxlFkVyfj7zek30apyK9XIwD+JuCb7lJVVqmvbqW0\nmN42xFBcMos2YCHVi4DlXmOrbwrOOARrGftcEgorBgEEAZdVAQUBAQdAprdS\npCyJRT58jDem8E9X7RJCnFOrfw7qmO1iyi8jNDkDAQgHwr4EGBYKAHAFgmsZ\n+1wJEKPkJKs9ziIARRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmeFbX+4n4Ihsf47xOH1L+287KpE7YkXl0kgtmf+gA6rLwKbDBYhBGT+\nHhwKwgwaqg94ZqPkJKs9ziIAAABd0AEArTKZtPQfLCQP6GIoL4xjCHNJ7wtH\n3L7rWvSKvV5RaWIBALAg7MiieCkRW3ST/eQTaRYbSRRbqLFFw9Pkh9Hv7U4H\n=2Ju7\n-----END PGP PUBLIC KEY BLOCK-----\n"
     },
     "eV": {
       "sid": "44444444444444444444444444444444",
@@ -74,41 +76,9 @@
         "validUntil": 1796256900000,
         "sig": "0x790c44f1ed828949fa9a1c5b7b189cff8f8ce0cd3f966e16adff00def5b888c224b21c5a12d8ad7b26cafacf26e59539a1b9317ac1168e8d9ab55ee16548dfea1b"
       },
-      "relay": "TESTRELAY4"
+      "relayArmor": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEaxn7XBYJKwYBBAHaRw8BAQdAZR758FS+EFVtNyMKlOdeO0CX2IupIG+6\nWg8PyvbsWwzNFVI3IHJlbGF5IGVWIFRFU1QgT05MWcLAEwQTFgoAhQWCaxn7\nXAMLCQcJEHZizIEzAI7nRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5w\nZ3Bqcy5vcmcmOirzWrW57fGVUxlsmL6EDTFksxO4Dk8lFg29uF1eBAUVCggO\nDAQWAAIBAhkBApsDAh4BFiEEAPH3+HvHswrkNviQdmLMgTMAjucAAA4pAQD8\nil0E9qBwZUjhNcPon2HILqBJb2VpqtijK7jb0HP0tQEA1oSRfldDwByk0zpM\nz4EBo3T5MOhvsS7xV5qKJCsLBgDOOARrGftcEgorBgEEAZdVAQUBAQdAvTif\n5upQMlm1Z9S4kGHb+yAT4S4WCrsT7EjXI3yAOTQDAQgHwr4EGBYKAHAFgmsZ\n+1wJEHZizIEzAI7nRRQAAAAAABwAIHNhbHRAbm90YXRpb25zLm9wZW5wZ3Bq\ncy5vcmew6e4AdMpOncdg6Im6xKUp1G6ytlrdr3FtEbrjhW5kggKbDBYhBADx\n9/h7x7MK5Db4kHZizIEzAI7nAADUpwD/TEmTRwO2KueqEonB5lW6EvGTRPf+\n1fZEOv3DPwGMbtcA/11yRXi4rP/WJGPotGY1sAwv0xwDmkvKM9sRQfluOdcF\n=ZR+M\n-----END PGP PUBLIC KEY BLOCK-----\n"
     },
-    "cv_pay": {
-      "role": "cv",
-      "temp": "0x5cbdd86a2fa8dc4bddd8a8f69dba48572eec07fb",
-      "notAfter": 1796256900,
-      "maxBytes": 0,
-      "maxSeconds": 0,
-      "sig": "0xaf308ba3d145e1b065892f3611b0b17bcb2e4d3d73d04e0ad9c110ab928c283c55277f9e77ac848b3158da0ec2af1d72f0f2e6990630334ab723ea2adc8f06231b"
-    },
-    "cV_pay": {
-      "role": "cV",
-      "temp": "0x7564105e977516c53be337314c7e53838967bdac",
-      "notAfter": 1796256900,
-      "maxBytes": 0,
-      "maxSeconds": 0,
-      "sig": "0xea4749b8bb2f65fb203952bc85b22d4ef297b8a734129289218eb0079f147bd368e0450c3130217342273c7a37893b2eb55b162153e2861c6e55619a82bff2f11c"
-    },
-    "ev_pay": {
-      "role": "ev",
-      "temp": "0xe1fae9b4fab2f5726677ecfa912d96b0b683e6a9",
-      "notAfter": 1796256900,
-      "maxBytes": 0,
-      "maxSeconds": 0,
-      "sig": "0x89aed4c61c4adbe8f8ffbc101038f66cb6534005fa3123f071b4129b0356fc9f4bd030c8c439f6fb44e7bc4895e0bf5fe6a09881e4cd1f0c7754c3d06e22b7741c"
-    },
-    "eV_pay": {
-      "role": "eV",
-      "temp": "0xdb2430b4e9ac14be6554d3942822be74811a1af9",
-      "notAfter": 1796256900,
-      "maxBytes": 0,
-      "maxSeconds": 0,
-      "sig": "0x0e499b5763db617a114988093159e22e398748319dea35fd9168b8cc3cb209fb0083fd3fbaaa55832672b8e0f2f0012d2ca8b0186e9c43d9848ad64d3c0a15821c"
-    },
-    "sig": "0x7e222af4914c1293aa85bd2a7acdeab840f303fd6a1ce0424559fa287b9371df6e77314fb303e2f9269ac490d728dda1d8594bb3541df93371c5dca449d20fde1c"
+    "sig": "0x0844f9c11da18035aad6c38bfd1c3febfafbea2d657fc79047548406ca70cca16a3edbb36eb7be78a4b181e8312de7ec11f73e16c28a85020b0dc5bce85d16151b"
   },
   "negative": [
     {
@@ -177,19 +147,68 @@
       "expect": "silent_reject"
     },
     {
-      "id": "accept-pay-wrong-payer",
-      "mutation": "resign accept.cv_pay with caller account",
-      "expect": "silent_reject"
+      "id": "accept-has-cv-pay",
+      "mutation": "accept.cv_pay = the cv listen pay object of wire/listen-pay.json (any well-formed pay)",
+      "pay": {
+        "role": "cv",
+        "temp": "0x5cbdd86a2fa8dc4bddd8a8f69dba48572eec07fb",
+        "notAfter": 1796256900,
+        "maxBytes": 0,
+        "maxSeconds": 0,
+        "sig": "0x0ee4b91cde5a3d6c7b572ddeeca738ef31da88e72b4d11bf9a691fbba70f9ec7292f98a53469f6985bc4e078c6dfb2401d237ce89da2c6a9509a12913973e00d1b",
+        "payer": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a"
+      },
+      "expect": "silent_reject: accept closed set has no pay key"
     },
     {
-      "id": "accept-pay-seconds-ms",
-      "mutation": "accept.cv_pay.notAfter=expiresAt",
-      "expect": "silent_reject"
+      "id": "accept-has-cV-pay",
+      "mutation": "accept.cV_pay = the cV listen pay object of wire/listen-pay.json (any well-formed pay)",
+      "pay": {
+        "role": "cV",
+        "temp": "0x7564105e977516c53be337314c7e53838967bdac",
+        "notAfter": 1796256900,
+        "maxBytes": 0,
+        "maxSeconds": 0,
+        "sig": "0xbdaa242ddd8ef79f58415d7896de14a744e5da8a9cda9680fbb765c8dcbd7ab530c0e2fd8436c7c975f3eaa5b18414cb43f042228715a7ef5a25b86e3b711b761c",
+        "payer": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a"
+      },
+      "expect": "silent_reject: accept closed set has no pay key"
     },
     {
-      "id": "accept-unknown-payer",
-      "mutation": "accept.cv_pay.payer=accept.from",
-      "expect": "silent_reject"
+      "id": "accept-has-ev-pay",
+      "mutation": "accept.ev_pay = the ev listen pay object of wire/listen-pay.json (any well-formed pay)",
+      "pay": {
+        "role": "ev",
+        "temp": "0xe1fae9b4fab2f5726677ecfa912d96b0b683e6a9",
+        "notAfter": 1796256900,
+        "maxBytes": 0,
+        "maxSeconds": 0,
+        "sig": "0x89aed4c61c4adbe8f8ffbc101038f66cb6534005fa3123f071b4129b0356fc9f4bd030c8c439f6fb44e7bc4895e0bf5fe6a09881e4cd1f0c7754c3d06e22b7741c",
+        "payer": "0x1563915e194d8cfba1943570603f7606a3115508"
+      },
+      "expect": "silent_reject: accept closed set has no pay key"
+    },
+    {
+      "id": "accept-has-eV-pay",
+      "mutation": "accept.eV_pay = the eV listen pay object of wire/listen-pay.json (any well-formed pay)",
+      "pay": {
+        "role": "eV",
+        "temp": "0xdb2430b4e9ac14be6554d3942822be74811a1af9",
+        "notAfter": 1796256900,
+        "maxBytes": 0,
+        "maxSeconds": 0,
+        "sig": "0x0e499b5763db617a114988093159e22e398748319dea35fd9168b8cc3cb209fb0083fd3fbaaa55832672b8e0f2f0012d2ca8b0186e9c43d9848ad64d3c0a15821c",
+        "payer": "0x1563915e194d8cfba1943570603f7606a3115508"
+      },
+      "expect": "silent_reject: accept closed set has no pay key"
+    },
+    {
+      "id": "accept-canonical-with-paydigest-line",
+      "mutation": "accept.sig = callee signature over the pre-r7 canonical that has a payDigest line between chansDigest and createdAt",
+      "signedCanonical": "CoNET voice_call_accept_v4\ncallId:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\nsessionId:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\nfrom:0x1563915e194d8cfba1943570603f7606a3115508\nto:0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a\nofferSigSha256:5f0d17eaade149d4e68ebc707d5f38147172e817323493036e4f39b8efe6946f\nchansDigest:97bbe1d30d01be77e1f6a6aa15f5025a4dc5db96ad3288e69657233db015da0b\npayDigest:c0e0377d589be5f13d9d18d310970061fec6bd9f6b5db713198caef0f481c9b5\ncreatedAt:1796256001000\nexpiresAt:1796256900000",
+      "sig": "0xd229f68cdf7124bf56efd315f79ffd50b07576ffe79a4b3aa927d44d6096ad0857211db80895215e671d024e3fdc3e9deb8efac58631504b1e95c38cb667214c1b",
+      "recoveredUnderNewCanonical": "0xe05779a4867513380561ea1daba6f1eb13b4cf85",
+      "expect": "silent_reject: under the nine-line canonical the recovered signer != callee"
     },
     {
       "id": "envelope-signer-mismatch",

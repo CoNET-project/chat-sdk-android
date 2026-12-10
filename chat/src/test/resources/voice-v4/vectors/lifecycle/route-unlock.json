@@ -1,5 +1,5 @@
 {
-  "source": "r3 contract §3 and §5",
+  "source": "CONTRACT-V4 r7 §3 and §5; B6 §5, §6 (F7), §13 (no blind probing, keep relay handle in memory)",
   "unlockPhase": [
     "load",
     "input"
@@ -16,8 +16,8 @@
         "eV"
       ],
       "waitForPeerReadyBeforeSend": false,
-      "probe": "eligible relays until explicit ok:true",
-      "expect": "callee SSE receives ready on ev/eV"
+      "target": "the relay announced in accept (ev/eV relayArmor), reached through a random entry that is neither the relay itself nor either mailbox",
+      "expect": "callee SSE receives ready on ev/eV; no relay probing"
     },
     {
       "id": "first-ready-callee",
@@ -29,20 +29,19 @@
         "cv",
         "cV"
       ],
-      "waitForPeerReadyBeforeSend": false,
-      "probe": "eligible relays until explicit ok:true",
-      "expect": "caller SSE receives ready on cv/cV"
+      "waitForPeerReadyBeforeSend": true,
+      "target": "the relay announced in offer (cv/cV relayArmor), reached through a random entry that is neither the relay itself nor either mailbox",
+      "expect": "callee sends its ready only after a verified caller ready (B6 §5.4); caller SSE receives ready on cv/cV; no relay probing"
     },
     {
-      "id": "migration",
+      "id": "reconnect-same-handle",
       "sameSid": true,
       "steps": [
-        "old route fails",
-        "receiver relistens same sid on new relay",
-        "sender refreshes candidates and probes with new nonce",
-        "explicit ok:true replaces route"
+        "no voice_ready or stream on this entry",
+        "voice_unlisten the same sid on the same relay",
+        "voice_listen the same sid again through a new random entry"
       ],
-      "expect": "no mailbox fallback"
+      "expect": "the relay handle held in memory is kept for the whole call (B6 §6, F7): no node-table lookup, no blind per-node probing, no relay change, no mailbox fallback; three consecutive entries without voice_ready lose the handle (see state.json relay-handle-lost)"
     },
     {
       "id": "cold-unlock",

@@ -37,8 +37,8 @@
       "expect": "reject"
     },
     {
-      "id": "accept-pay-tamper",
-      "mutation": "replace accept.cv_pay.maxBytes with 1",
+      "id": "offer-relayArmor-tamper",
+      "mutation": "replace offer.cv.relayArmor with offer.cV.relayArmor without re-signing",
       "expect": "reject"
     },
     {

@@ -29,20 +29,18 @@ class MemorySocket extends EventEmitter {
   destroy(){this.destroyed=true;this.emit('close');return this;}
 }
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'vectors/wire/offer-accept.json')));
+const listenVec=JSON.parse(fs.readFileSync(path.join(__dirname,'vectors/wire/listen-pay.json')));
 const media=JSON.parse(fs.readFileSync(path.join(__dirname,'vectors/lifecycle/cvc2-bytes.json')));
 const roles=['cv','cV','ev','eV'];
 const cases=[];
 const listeners={};
 (async()=>{
-  const now=Math.floor(fixedNow/1000);
-  const relayKeyId='ABCDEF1234567890';
   const nodeWallet=new Wallet('0x'+'77'.repeat(32));
   for(let i=0;i<roles.length;i++){
     const role=roles[i],ch=fixture.offer[role]||fixture.accept[role];
-    const pay=fixture.accept[`${role}_pay`];
-    const temp=new Wallet('0x'+(i+3).toString(16).repeat(64));
-    const text=siExports.voiceListenText(ch.sid,ch.wk,relayKeyId,now);
-    const command={v:3,sessionId:ch.sid,wk:ch.wk,temp:ch.temp,timestamp:now,tempSig:await temp.signMessage(text),pay:{payer:fixture.accept.from,notAfter:pay.notAfter,maxBytes:pay.maxBytes,maxSeconds:pay.maxSeconds,sig:pay.sig}};
+    // r7 (P1'): every listener signs its own pay; the command, relay key ID and clock come from vectors/wire/listen-pay.json, nothing is taken from accept.
+    const lv=listenVec.listen[role],relayKeyId=lv.relayKeyId,command=lv.command;
+    if(lv.nowMs!==fixedNow||command.pay.payer!==(role==='cv'||role==='cV'?fixture.offer.from:fixture.accept.from))throw Error(`${role} listen vector clock or payer`);
     const verified=siExports.verifyVoiceListenV3(command,relayKeyId);
     if(!verified.ok)throw Error(`${role} listen: ${verified.error}`);
     const listen=new MemorySocket();await siExports.handleVoiceListen(listen,command,nodeWallet,relayKeyId);listeners[role]=listen;
@@ -76,7 +74,7 @@ const listeners={};
   const wrong=Buffer.from(base.literalHex,'hex');wrong[4]=0xff;
   const badSid=new MemorySocket();siExports.handleVoiceChunk(badSid,wrong);
   if(badSid.responses.at(-1)?.error!=='target_voice_session_not_found')throw Error('wrong sid accepted');
-  const result={source:'original CoNET-SI/src/util/voiceForward.ts transpiled in memory',sourceSha256:crypto.createHash('sha256').update(source).digest('hex'),isolation:'vm with memory Socket, no network and no SI file mutation',cases,oldMac:'voice_chunk_auth',wrongSid:'target_voice_session_not_found',scope:'original verifyVoiceListenV3, handleVoiceListen, isVoiceChunk, handleVoiceChunk; transport HTTP/PGP and live deployed binary not tested'};
+  const result={source:'original CoNET-SI/src/util/voiceForward.ts transpiled in memory',payBy:'each listener signs its own pay (r7 P1\u2032, vectors/wire/listen-pay.json); accept carries no pay',sourceSha256:crypto.createHash('sha256').update(source).digest('hex'),isolation:'vm with memory Socket, no network and no SI file mutation',cases,oldMac:'voice_chunk_auth',wrongSid:'target_voice_session_not_found',scope:'original verifyVoiceListenV3, handleVoiceListen, isVoiceChunk, handleVoiceChunk; transport HTTP/PGP and live deployed binary not tested'};
   const dest=path.join(__dirname,'vectors/relay/si-interop-result.json');fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,JSON.stringify(result,null,2)+'\n');
   console.log(`SI original functions: 4 listen, ${cases.length} POST/SSE exact; old MAC and wrong sid rejected`);
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,5 +1,5 @@
 {
-  "source": "§40–43, §79, §103–107, §110, §116, §126, voice rule §7, owner 2026-12-02",
+  "source": "§40–43, §79, §103–107, §110, §116, §126, voice rule §7, owner 2026-12-02; r7 B6 §3, §6 (F7), §13, protocol §5A (F7, preconnect cancel)",
   "cases": [
     {
       "id": "offer-to-ringing",
@@ -38,15 +38,15 @@
     {
       "id": "callback-before-channels",
       "steps": [
-        "verified offer",
-        "callee signs accept and pay",
-        "send callback via chat route",
-        "caller verifies",
-        "each side listens on own two channels",
-        "each side proactively probes peer receive sid and sends first ready",
+        "verified offer (format and relay public-key check pass)",
+        "callee opens ev/eV listens with its own pay and waits for both voice_ready",
+        "callee signs accept (no pay) and sends callback via chat route",
+        "caller verifies accept (format and relay public-key check pass on both relayArmor)",
+        "caller opens cv/cV listens, waits for both voice_ready, sends first ready to the relay announced in accept",
+        "callee sends its own ready only after a verified caller ready",
         "four ready verified"
       ],
-      "expect": "connected after channel readiness"
+      "expect": "connected after channel readiness; the relay handle is the announced one, no blind probing"
     },
     {
       "id": "authenticated-hangup",
@@ -60,12 +60,28 @@
       "expect": "immediate peer end"
     },
     {
-      "id": "preconnect-end-after-active",
+      "id": "f7-peer-end-after-active",
       "steps": [
         "active",
-        "receive valid old chat route voice_end_v1 for same call"
+        "receive on the main mailbox a plaintext nine-key voice_end_v1 (type, proto 4, callId, sessionId, from, to, createdAt, expiresAt, timestamp) whose outer signer is the peer of this call, callId and sessionId equal this call, to is the local account and the time window holds"
       ],
-      "expect": "ignore as stale preconnect control; remain active"
+      "expect": "accept: end the call and forget own keys (F7, B6 §6; the end reason follows each platform existing mapping, no new reason code); this is not authenticated_peer_end"
+    },
+    {
+      "id": "chat-end-after-active-fails-a-condition",
+      "steps": [
+        "active",
+        "receive a chat-route voice_end_v1 that breaks one of the four F7 conditions (signer is not the call peer, or callId/sessionId differ, or to is not local, or outside the time window) or closed-set/proto check"
+      ],
+      "expect": "silent discard; remain active"
+    },
+    {
+      "id": "chat-ringing-reject-timeout-after-active",
+      "steps": [
+        "active",
+        "receive a chat-route ringing, reject or timeout control for the same call"
+      ],
+      "expect": "reject (not_preconnect); remain active; only voice_end_v1 under the four F7 conditions is accepted after active"
     },
     {
       "id": "multi-channel-duplicate-end",
@@ -89,11 +105,21 @@
       "id": "connection-loss",
       "steps": [
         "active",
-        "8s without peer frames: reconnect same session via new random entry",
+        "8s without peer frames: relisten the same sid on the same relay handle via a new random entry (voice_unlisten first, F1; no node-table lookup, no relay change)",
         "1/2/4/8s backoff",
         "25s no peer frame and no accepted local uplink"
       ],
       "expect": "end connection_lost and forget"
+    },
+    {
+      "id": "relay-handle-lost",
+      "steps": [
+        "active",
+        "the same relay handle fails on three consecutive entries without voice_ready, or the handle is missing from memory",
+        "end locally as connection_lost and forget own keys",
+        "send one plaintext nine-key voice_end_v1 (proto 4) to the peer main mailbox, best effort, once, not blocking the local end"
+      ],
+      "expect": "F7 sender behaviour (B6 §6); no new type, field, reason code, text or screen; while voice_ready still arrives after active this is not counted as a failure"
     },
     {
       "id": "late-hangup",
@@ -122,7 +148,7 @@
         "caller cancels locally",
         "forget own sid"
       ],
-      "expect": "no unprotected end sent"
+      "expect": "no temp-PGP-protected end sent; send one plaintext nine-key voice_end_v1 (proto 4, outer user-PGP envelope, NoPush) to callee per protocol §5A"
     },
     {
       "id": "setup-timeout",

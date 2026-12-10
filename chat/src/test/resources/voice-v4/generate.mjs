@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { Wallet, verifyMessage } from 'ethers';
+import { Wallet, verifyMessage, isAddress } from 'ethers';
 import * as openpgp from 'openpgp';
 import { makeMediaVectors } from './media-vectors.mjs';
 
@@ -31,11 +31,13 @@ for (const f of fixture.keys) {
 if (keys.size !== 4 || new Set([...keys.values()].map(x => x.fingerprint)).size !== 4) throw new Error('Four unique test PGP keys required');
 const roleWallet = {cv: caller, cV: caller, ev: callee, eV: callee};
 const channels = {};
+const tempWallet = {};
 const authVectors = {};
 for (const [i, role] of roles.entries()) {
   const owner = roleWallet[role], f = keys.get(role);
   const sid = (i + 1).toString(16).repeat(32);
-  const temp = new Wallet('0x' + (i + 3).toString(16).repeat(64)).address.toLowerCase();
+  tempWallet[role] = new Wallet('0x' + (i + 3).toString(16).repeat(64));
+  const temp = tempWallet[role].address.toLowerCase();
   const validUntil = expiresAt;
   const canonical = lines('CoNET voice_pgp_auth_v1', `callId:${callId}`, `sessionId:${sessionId}`, `channel:${role}`, `temp:${temp}`, `tempPgpFpr:${f.fingerprint}`, `from:${low(owner)}`, `validUntil:${validUntil}`);
   const sig = await owner.signMessage(canonical);
@@ -43,26 +45,59 @@ for (const [i, role] of roles.entries()) {
   channels[role] = {sid, key:bytes32(i + 1), wk:bytes32(i + 5), temp, tempPgpFpr:f.fingerprint, tempPgpArmor:f.publicKey, auth:{from:low(owner),validUntil,sig}};
   authVectors[role] = {canonical,canonicalUtf8Hex:Buffer.from(canonical).toString('hex'),canonicalSha256:sha(canonical),sig,recovered:verifyMessage(canonical,sig).toLowerCase()};
 }
-// Test relay labels (fixture values only; no sample node names are defined)
-const relayLabel = {cv:'TESTRELAY1', cV:'TESTRELAY2', ev:'TESTRELAY3', eV:'TESTRELAY4'};
-const channelLine = (role, withRelay = false) => {const c=channels[role]; return `role:${role} sid:${c.sid} key:${c.key} wk:${c.wk} temp:${c.temp} tempPgpFpr:${c.tempPgpFpr} armorSha256:${sha(c.tempPgpArmor)}${withRelay ? ` relay:${relayLabel[role]}` : ''}`};
-const offerChansText = lines(...roles.slice(0,2).map(role => channelLine(role)));
-const acceptChansText = lines(...roles.slice(2).map(role => channelLine(role, true)));
-const offerText = lines('CoNET voice_call_offer_v4',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(caller)}`,`to:${low(callee)}`,`createdAt:${createdAt}`,`expiresAt:${expiresAt}`,`timestamp:${createdAt}`,'codec:opus',`chansDigest:${sha(offerChansText)}`);
-const offer = {type:'voice_call_offer_v1',proto:4,callId,sessionId,from:low(caller),to:low(callee),codec:'opus',createdAt,expiresAt,timestamp:createdAt,cv:channels.cv,cV:channels.cV,sig:await caller.signMessage(offerText)};
-const pay = {}, payVectors = {};
-for (const role of roles) {
-  const temp=channels[role].temp, notAfter=Math.floor(expiresAt/1000);
-  const maxBytes=0,maxSeconds=0;
-  const canonical=lines('conet.voice.sse.pay.v3',`temp=${temp}`,`notAfter=${notAfter}`,`maxBytes=${maxBytes}`,`maxSeconds=${maxSeconds}`);
-  const sig=await callee.signMessage(canonical);
-  if (verifyMessage(canonical,sig).toLowerCase() !== low(callee)) throw new Error(`Pay signature failed: ${role}`);
-  pay[`${role}_pay`]={role,temp,notAfter,maxBytes,maxSeconds,sig};
-  payVectors[role]={canonical,canonicalUtf8Hex:Buffer.from(canonical).toString('hex'),canonicalSha256:sha(canonical),sig,recovered:verifyMessage(canonical,sig).toLowerCase()};
+// Relay public-key fixtures (r7, B6 R3-P1): four test-only relay keys and two test-only mailbox route keys.
+// The fixture holds PUBLIC halves only; no relay or mailbox private key exists in the repository.
+const relayFixture = JSON.parse(fs.readFileSync(path.join(root, 'fixtures/test-only-relay-pgp.json'), 'utf8'));
+const relayInfo = new Map();
+for (const f of [...relayFixture.keys, ...relayFixture.mailbox]) {
+  if (/PRIVATE KEY/.test(f.publicKey)) throw new Error(`Relay fixture must be public only: ${f.role}`);
+  const key = await openpgp.readKey({ armoredKey: f.publicKey });
+  if (key.isPrivate()) throw new Error(`Relay fixture is not a public key: ${f.role}`);
+  const keyID = (await key.getEncryptionKey()).getKeyID().toHex().toUpperCase();
+  if (keyID !== f.keyID) throw new Error(`Relay fixture keyID mismatch: ${f.role}`);
+  relayInfo.set(f.role, { armor: f.publicKey, keyID, fingerprint: key.getFingerprint().toLowerCase() });
 }
-const payText=lines(...roles.map(role=>{const p=pay[`${role}_pay`];return `role:${role} temp:${p.temp} notAfter:${p.notAfter} maxBytes:${p.maxBytes} maxSeconds:${p.maxSeconds} sig:${p.sig}`}));
-const acceptText=lines('CoNET voice_call_accept_v4',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(callee)}`,`to:${low(caller)}`,`offerSigSha256:${sha(offer.sig)}`,`chansDigest:${sha(acceptChansText)}`,`payDigest:${sha(payText)}`,`createdAt:${createdAt+1000}`,`expiresAt:${expiresAt}`);
-const accept={type:'voice_call_accept_v1',proto:4,callId,sessionId,from:low(callee),to:low(caller),createdAt:createdAt+1000,expiresAt,ev:{...channels.ev,relay:relayLabel.ev},eV:{...channels.eV,relay:relayLabel.eV},...pay,sig:await callee.signMessage(acceptText)};
+if (relayInfo.size !== 6 || new Set([...relayInfo.values()].map(x => x.keyID)).size !== 6 || !roles.every(r => relayInfo.has(r)) || !relayInfo.has('mailbox-caller') || !relayInfo.has('mailbox-callee')) throw new Error('Six unique relay/mailbox test keys required');
+const relayArmor = Object.fromEntries(roles.map(r => [r, relayInfo.get(r).armor]));
+const relayKeyId = Object.fromEntries(roles.map(r => [r, relayInfo.get(r).keyID]));
+const mailboxInfo = { caller: relayInfo.get('mailbox-caller'), callee: relayInfo.get('mailbox-callee') };
+// Reference relayArmor format check (B6 §3 / r3 section 2): one public key, no private block, encryption subkey, <= 8 KiB, not a call party's mailbox key.
+const RELAY_ARMOR_MAX_BYTES = 8192;
+const relayArmorCheck = async (armor, mailboxKeyIDs = [mailboxInfo.caller.keyID, mailboxInfo.callee.keyID]) => {
+  if (typeof armor !== 'string' || !armor) return { ok: false, reason: 'not_string' };
+  if (Buffer.byteLength(armor, 'utf8') > RELAY_ARMOR_MAX_BYTES) return { ok: false, reason: 'oversize' };
+  if (/PRIVATE KEY BLOCK/.test(armor)) return { ok: false, reason: 'private_key_block' };
+  let ks;
+  try { ks = await openpgp.readKeys({ armoredKeys: armor }); } catch { return { ok: false, reason: 'not_pgp' }; }
+  if (ks.length !== 1) return { ok: false, reason: ks.length ? 'multiple_keys' : 'not_pgp' };
+  if (ks[0].isPrivate()) return { ok: false, reason: 'not_public_key' };
+  let enc;
+  try { enc = await ks[0].getEncryptionKey(); } catch { return { ok: false, reason: 'no_encryption_subkey' }; }
+  const keyID = enc.getKeyID().toHex().toUpperCase();
+  if (mailboxKeyIDs.includes(keyID)) return { ok: false, reason: 'equals_mailbox' };
+  return { ok: true, keyID, fingerprint: ks[0].getFingerprint().toLowerCase() };
+};
+for (const r of roles) if (!(await relayArmorCheck(relayArmor[r])).ok) throw new Error(`Relay fixture must pass the format check: ${r}`);
+// Channel digest line (r7): the same shape for cv, cV, ev and eV.
+const chanLine = (role, c) => `role:${role} sid:${c.sid} key:${c.key} wk:${c.wk} temp:${c.temp} tempPgpFpr:${c.tempPgpFpr} armorSha256:${sha(c.tempPgpArmor)} relayArmorSha256:${sha(c.relayArmor)}`;
+const withRelay = (role, armor = relayArmor[role]) => ({ ...channels[role], relayArmor: armor });
+const buildOffer = async (chs = { cv: withRelay('cv'), cV: withRelay('cV') }) => {
+  const chansText = lines(chanLine('cv', chs.cv), chanLine('cV', chs.cV));
+  const text = lines('CoNET voice_call_offer_v4',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(caller)}`,`to:${low(callee)}`,`createdAt:${createdAt}`,`expiresAt:${expiresAt}`,`timestamp:${createdAt}`,'codec:opus',`chansDigest:${sha(chansText)}`);
+  const sig = await caller.signMessage(text);
+  return { chansText, chansDigest: sha(chansText), text, sig, obj: {type:'voice_call_offer_v1',proto:4,callId,sessionId,from:low(caller),to:low(callee),codec:'opus',createdAt,expiresAt,timestamp:createdAt,cv:chs.cv,cV:chs.cV,sig} };
+};
+// accept carries no pay and no payDigest line (P1'); `extraLines` is only used to build the old-canonical negative.
+const buildAccept = async (offerSig, chs = { ev: withRelay('ev'), eV: withRelay('eV') }, extraLines = []) => {
+  const chansText = lines(chanLine('ev', chs.ev), chanLine('eV', chs.eV));
+  const text = lines('CoNET voice_call_accept_v4',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(callee)}`,`to:${low(caller)}`,`offerSigSha256:${sha(offerSig)}`,`chansDigest:${sha(chansText)}`,...extraLines,`createdAt:${createdAt+1000}`,`expiresAt:${expiresAt}`);
+  const sig = await callee.signMessage(text);
+  return { chansText, chansDigest: sha(chansText), text, sig, obj: {type:'voice_call_accept_v1',proto:4,callId,sessionId,from:low(callee),to:low(caller),createdAt:createdAt+1000,expiresAt,ev:chs.ev,eV:chs.eV,sig} };
+};
+const offerBuilt = await buildOffer();
+const offerChansText = offerBuilt.chansText, offerText = offerBuilt.text, offer = offerBuilt.obj;
+const acceptBuilt = await buildAccept(offer.sig);
+const acceptChansText = acceptBuilt.chansText, acceptText = acceptBuilt.text, accept = acceptBuilt.obj;
 const nativeFixturePath = path.join(root, 'fixtures/native-accept-inner.json');
 let nativeAcceptInner = JSON.parse(fs.readFileSync(nativeFixturePath, 'utf8'));
 const cvPrivateKey = await openpgp.readPrivateKey({armoredKey:keys.get('cv').privateKey});
@@ -109,21 +144,21 @@ const highText=lines('CoNET voice_frame_v2','type:voice_end_v1',`callId:${callId
 const nextText=lines('CoNET voice_frame_v2','type:voice_end_v1',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(caller)}`,`at:${createdAt+2000}`,'seq:2');
 const badHighSig=await callee.signMessage(highText),nextSig=await caller.signMessage(nextText);
 if (verifyMessage(highText,badHighSig).toLowerCase()===low(caller)||verifyMessage(nextText,nextSig).toLowerCase()!==low(caller))throw Error('at seq signatures');
-const helloRegistry=['identity.provision','signing.local','lifecycle.daemon','inbound.deferAck','inbound.generation.v1','history.v2','call.control','voice.delegated','presence.query','mailbox.command','send.mailboxWrap','history.local.v1','history.page.v1','layout.cache.v1','identity.kpresent.v1','identity.native-keys.v1','wallet.passcode.v1','receipt.delivery.v1','identity.first.status.v1','voiceCallV4','identity.route-register.native.v1','wallet.credential.v1'];
-const iosRelease=helloRegistry.slice(0,20), androidRelease=helloRegistry.filter(x=>!['inbound.generation.v1','wallet.passcode.v1','identity.route-register.native.v1','wallet.credential.v1'].includes(x));
+const helloRegistry=['identity.provision','signing.local','lifecycle.daemon','inbound.deferAck','inbound.generation.v1','history.v2','call.control','voice.delegated','presence.query','mailbox.command','send.mailboxWrap','history.local.v1','history.page.v1','layout.cache.v1','identity.kpresent.v1','identity.native-keys.v1','receipt.delivery.v1','identity.first.status.v1','voiceCallV4','identity.route-register.native.v1','wallet.credential.v1'];
+const iosRelease=['identity.provision','signing.local','lifecycle.daemon','inbound.deferAck','inbound.generation.v1','history.v2','call.control','voice.delegated','presence.query','mailbox.command','send.mailboxWrap','history.local.v1','history.page.v1','layout.cache.v1','identity.kpresent.v1','identity.native-keys.v1','receipt.delivery.v1','identity.first.status.v1','voiceCallV4','wallet.credential.v1'], androidRelease=helloRegistry.filter(x=>!['inbound.generation.v1','wallet.passcode.v1','identity.route-register.native.v1'].includes(x));
 const makeHelloVectors=()=>({source:'iOS/Android call-v4-sdk BeamioConetChatProtocol source on 2026-12-02',sourceBaseline:{ios:{commit:'76e03b486aab5e7e66c4c28fa331170a24285c27',sha256:'fb8497d7b79cd7296f72b8f95eb6e404ea359ec1218a88762a7d44ea9cb470e2'},android:{commit:'0d93a726c5fc4eb3d16a6e3a97af16fac55a58d1',sha256:'ced7d01481f946e60010b5d432357ed752c314219c3282c568ab0a9d08c58ea1'}},registry:helloRegistry,platforms:{
- ios:{release:iosRelease,qa:[...iosRelease,'identity.route-register.native.v1','wallet.credential.v1'],releaseCount:20,qaCount:22,nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
- android:{release:androidRelease,qa:[...androidRelease,'wallet.credential.v1'],releaseCount:18,qaCount:19,nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
+ ios:{release:iosRelease,qa:[...iosRelease.filter(x=>x!=='wallet.credential.v1'),'identity.route-register.native.v1','wallet.credential.v1'],releaseCount:20,qaCount:21,nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
+ android:{release:androidRelease,qa:[...androidRelease],releaseCount:19,qaCount:19,nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
 },samples:{
  iosRelease:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.3',implementation:'ios',capabilities:iosRelease,nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
- iosQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.3-qa.1',implementation:'ios',capabilities:[...iosRelease,'identity.route-register.native.v1','wallet.credential.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
+ iosQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.3-qa.1',implementation:'ios',capabilities:[...iosRelease.filter(x=>x!=='wallet.credential.v1'),'identity.route-register.native.v1','wallet.credential.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'}},
  androidRelease:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.34',implementation:'android',capabilities:androidRelease,nativeApp:{platform:'android',version:'1.0.165',build:'184'}},
- androidQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.34',implementation:'android',capabilities:[...androidRelease,'wallet.credential.v1'],nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
+ androidQa:{protocolVersion:1,minProtocolVersion:1,sdkVersion:'0.2.34',implementation:'android',capabilities:[...androidRelease],nativeApp:{platform:'android',version:'1.0.165',build:'184'}}
 },cases:[
  {id:'ios-release',platform:'ios',capabilities:iosRelease,nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'allow only with proven V4 runtime'},
- {id:'ios-qa',platform:'ios',capabilities:[...iosRelease,'identity.route-register.native.v1','wallet.credential.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'allow only with proven V4 runtime'},
+ {id:'ios-qa',platform:'ios',capabilities:[...iosRelease.filter(x=>x!=='wallet.credential.v1'),'identity.route-register.native.v1','wallet.credential.v1'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'allow only with proven V4 runtime'},
  {id:'android-release',platform:'android',capabilities:androidRelease,nativeApp:{platform:'android',version:'1.0.165',build:'184'},expect:'allow only with proven V4 runtime'},
- {id:'android-qa',platform:'android',capabilities:[...androidRelease,'wallet.credential.v1'],nativeApp:{platform:'android',version:'1.0.165',build:'184'},expect:'allow only with proven V4 runtime'},
+ {id:'android-qa',platform:'android',capabilities:[...androidRelease],nativeApp:{platform:'android',version:'1.0.165',build:'184'},expect:'allow only with proven V4 runtime'},
  {id:'missing-name',capabilities:iosRelease.filter(x=>x!=='voiceCallV4'),nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'old_shell'},
  {id:'wrong-platform',capabilities:androidRelease,nativeApp:{platform:'ios',version:'1.5.8',build:'105'},hostPlatform:'android',expect:'old_shell'},
  {id:'missing-native-app',capabilities:iosRelease,expect:'old_shell'},
@@ -131,11 +166,111 @@ const makeHelloVectors=()=>({source:'iOS/Android call-v4-sdk BeamioConetChatProt
  {id:'bad-build',capabilities:androidRelease,nativeApp:{platform:'android',version:'1.0.165',build:'10a'},expect:'old_shell'},
  {id:'duplicate-name',capabilities:[...iosRelease,'voiceCallV4'],nativeApp:{platform:'ios',version:'1.5.8',build:'105'},expect:'reject'},
  {id:'browser',environment:'pure browser',expect:'shell gate does not apply'}]});
-if (new Set(helloRegistry).size!==helloRegistry.length || iosRelease.length!==20 || androidRelease.length!==18) throw Error('hello registry');
-// Relay announcement (CONTRACT-V4 r6, §1–§3)
+if (new Set(helloRegistry).size!==helloRegistry.length || iosRelease.length!==20 || androidRelease.length!==19) throw Error('hello registry');
+// Relay announcement (CONTRACT-V4 r7, B6 §1 R3-P1, §2 P1' structure, §3 R3-P2/A1-1): relayArmor public keys, no pay in signalling.
 const relayRe = /^[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?$/;
-const relayCases = [['TESTRELAY1',true],['A',true],['A'.repeat(63),true],['testrelay1',false],['-TESTRELAY',false],['TESTRELAY-',false],['203.0.113.7',false],['TEST_RELAY',false],['A'.repeat(64),false],['',false]];
-for (const [value, ok] of relayCases) if (relayRe.test(value) !== ok) throw new Error(`relay regex fixture mismatch: ${value}`);
+const relayCases = [[relayKeyId.cv,true],['A',true],['A'.repeat(63),true],[relayKeyId.cv.toLowerCase(),false],['-TESTNODE',false],['TESTNODE-',false],['203.0.113.7',false],['TEST_NODE',false],['A'.repeat(64),false],['',false]];
+for (const [value, ok] of relayCases) if (relayRe.test(value) !== ok) throw new Error(`keyID regex fixture mismatch: ${value}`);
+// Infrastructure node table (r3-add1): synthetic rows shaped like GuardianNodesInfoV6 getAllNodes(uint256,uint256) output.
+const b64 = s => Buffer.from(s, 'utf8').toString('base64');
+const hostLabelRe = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const ipv4Re = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$/;
+const infraRow = async row => {
+  if (!hostLabelRe.test(String(row.PGPKey))) return { ok: false, reason: 'domain_not_host_label' };
+  let ks;
+  try { ks = await openpgp.readKeys({ armoredKeys: Buffer.from(String(row.PGP), 'base64').toString('utf8') }); } catch { return { ok: false, reason: 'pgp_not_public_key' }; }
+  if (ks.length !== 1 || ks[0].isPrivate()) return { ok: false, reason: 'pgp_not_public_key' };
+  let enc;
+  try { enc = await ks[0].getEncryptionKey(); } catch { return { ok: false, reason: 'no_encryption_subkey' }; }
+  const keyID = enc.getKeyID().toHex().toUpperCase();
+  if (keyID !== String(row.PGPKey).toUpperCase()) return { ok: false, reason: 'keyid_not_domain' };
+  if (!ipv4Re.test(String(row.ip_addr))) return { ok: false, reason: 'ip_invalid' };
+  return { ok: true, keyID, fingerprint: ks[0].getFingerprint().toLowerCase() };
+};
+const tableGate = (previousRowCount, newRowCount) => newRowCount === 0 ? 'reject_empty' : (previousRowCount >= 20 && newRowCount * 2 < previousRowCount ? 'hold_until_confirmed' : 'accept');
+const relayKeyCheck = async (armor, acceptedRows) => {
+  const f = await relayArmorCheck(armor, []);
+  if (!f.ok) return { pass: false, reason: f.reason };
+  return acceptedRows.some(r => r.keyID === f.keyID && r.fingerprint === f.fingerprint) ? { pass: true, keyID: f.keyID } : { pass: false, reason: 'not_infrastructure', keyID: f.keyID };
+};
+const nodeNames = ['relay-cv','relay-cV','relay-ev','relay-eV','mailbox-caller','mailbox-callee'];
+const keyOfNode = name => name.replace(/^relay-/, '');
+const nodeRows = nodeNames.map((name, i) => ({ id: i + 1, PGP: b64(relayInfo.get(keyOfNode(name)).armor), PGPKey: relayInfo.get(keyOfNode(name)).keyID, ip_addr: `203.0.113.${11 + i}`, region: 'TEST' }));
+const acceptedNodes = [];
+for (const row of nodeRows) { const r = await infraRow(row); if (!r.ok) throw new Error(`Synthetic node row must pass: ${row.id} ${r.reason}`); acceptedNodes.push(r); }
+const privateCv = await openpgp.readPrivateKey({ armoredKey: keys.get('cv').privateKey });
+const privateCvKeyID = (await privateCv.getEncryptionKey()).getKeyID().toHex().toUpperCase();
+const negativeNodeRows = [
+  { id: 'row-keyid-domain-mismatch', mutation: 'row 1 PGPKey (domain) replaced with the keyID of relay cV; PGP unchanged', row: { ...nodeRows[0], PGPKey: relayKeyId.cV }, expectReason: 'keyid_not_domain' },
+  { id: 'row-pgp-not-public-key', mutation: 'row 1 PGP replaced with base64 of a PRIVATE KEY block (test-only key from fixtures/test-only-pgp.json); PGPKey set to that key\'s own keyID so only the key type is wrong', row: { ...nodeRows[0], PGP: b64(keys.get('cv').privateKey), PGPKey: privateCvKeyID }, expectReason: 'pgp_not_public_key' },
+  { id: 'row-pgp-unparseable', mutation: 'row 1 PGP replaced with base64("not-a-pgp-key")', row: { ...nodeRows[0], PGP: b64('not-a-pgp-key') }, expectReason: 'pgp_not_public_key' }
+];
+for (const n of negativeNodeRows) { const r = await infraRow(n.row); if (r.ok || r.reason !== n.expectReason) throw new Error(`Negative node row must fail with ${n.expectReason}: ${n.id} got ${JSON.stringify(r)}`); n.expect = `drop this row (${n.expectReason}); the other rows of the same table are kept`; }
+// Relay announcement negatives: one point of mutation against the positive offer/accept, re-signed so that the signature is not the reason for rejection.
+const unregisteredArmor = channels.eV.tempPgpArmor;
+const userKeyArmor = channels.cv.tempPgpArmor;
+const offerMut = async (role, armor) => { const chs = { cv: withRelay('cv'), cV: withRelay('cV') }; chs[role] = withRelay(role, armor); const b = await buildOffer(chs); if (verifyMessage(b.text, b.sig).toLowerCase() !== low(caller)) throw new Error('offerMut signer'); return { target: `offer.${role}.relayArmor`, resignedChansDigest: b.chansDigest, resignedSig: b.sig }; };
+const acceptMut = async (role, armor) => { const chs = { ev: withRelay('ev'), eV: withRelay('eV') }; chs[role] = withRelay(role, armor); const b = await buildAccept(offer.sig, chs); if (verifyMessage(b.text, b.sig).toLowerCase() !== low(callee)) throw new Error('acceptMut signer'); return { target: `accept.${role}.relayArmor`, resignedChansDigest: b.chansDigest, resignedSig: b.sig }; };
+const concatArmor = async (a, b) => openpgp.armor(openpgp.enums.armor.publicKey, Buffer.concat([(await openpgp.readKey({ armoredKey: a })).write(), (await openpgp.readKey({ armoredKey: b })).write()]));
+const stripSubkeysArmor = async armor => { const k = await openpgp.readKey({ armoredKey: armor }); k.subkeys = []; return k.armor(); };
+const makeOversizeArmor = armor => {
+  const head = '-----BEGIN PGP PUBLIC KEY BLOCK-----\n', pre = 'Comment: ', need = RELAY_ARMOR_MAX_BYTES + 1 - Buffer.byteLength(armor);
+  const res = armor.replace(head, head + pre + 'x'.repeat(need - pre.length - 1) + '\n');
+  if (Buffer.byteLength(res) !== RELAY_ARMOR_MAX_BYTES + 1) throw new Error('oversize fixture must be exactly limit+1 bytes');
+  return res;
+};
+const twoKeys = await concatArmor(relayArmor.cv, relayArmor.cV);
+const twoKeysAccept = await concatArmor(relayArmor.ev, relayArmor.eV);
+const noEncArmor = await stripSubkeysArmor(relayArmor.cv);
+const noEncAcceptArmor = await stripSubkeysArmor(relayArmor.ev);
+const oversizeArmor = makeOversizeArmor(relayArmor.cv);
+const oversizeAcceptArmor = makeOversizeArmor(relayArmor.ev);
+await openpgp.readKey({ armoredKey: oversizeArmor });
+await openpgp.readKey({ armoredKey: oversizeAcceptArmor });
+const formatCases = [
+  ['relayArmor-not-pgp', 'offer.cv.relayArmor = "not-a-pgp-key"', 'not-a-pgp-key', 'not_pgp'],
+  ['relayArmor-private-key-block', 'offer.cv.relayArmor = PRIVATE KEY block of a test-only key (fixtures/test-only-pgp.json); a private block is never accepted even if it parses', keys.get('cv').privateKey, 'private_key_block'],
+  ['relayArmor-two-keys', 'offer.cv.relayArmor = one armor block holding two primary public keys (relay cv + relay cV)', twoKeys, 'multiple_keys'],
+  ['relayArmor-no-encryption-subkey', 'offer.cv.relayArmor = relay cv public key with its subkeys removed (primary key only)', noEncArmor, 'no_encryption_subkey'],
+  ['relayArmor-oversize', `offer.cv.relayArmor = relay cv armor plus an armor "Comment:" header, exactly ${RELAY_ARMOR_MAX_BYTES + 1} UTF-8 bytes (limit is ${RELAY_ARMOR_MAX_BYTES}); still parses as the same key`, oversizeArmor, 'oversize'],
+  ['relayArmor-equals-own-mailbox', 'offer.cv.relayArmor = the announcing sender\'s own (caller) mailbox route public key', mailboxInfo.caller.armor, 'equals_mailbox'],
+  ['relayArmor-equals-peer-mailbox', 'offer.cv.relayArmor = the peer (callee) mailbox route public key', mailboxInfo.callee.armor, 'equals_mailbox']
+];
+const formatNegatives = [];
+for (const [id, mutation, armor, reason] of formatCases) {
+  const r = await relayArmorCheck(armor);
+  if (r.ok || r.reason !== reason) throw new Error(`${id} must fail with ${reason}, got ${JSON.stringify(r)}`);
+  formatNegatives.push({ id, side: 'callee', mutation, mutatedRelayArmor: armor, ...(await offerMut('cv', armor)), checkReason: reason, sdkResult: '<relay_key_check_failed>', expectCallee: 'relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason "declined" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>', expectCaller: 'same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>', expect: 'relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)' });
+}
+const acceptFormatCases = [
+  ['accept-relayArmor-not-pgp', 'ev', 'accept.ev.relayArmor = "not-a-pgp-key"', 'not-a-pgp-key', 'not_pgp'],
+  ['accept-relayArmor-private-key-block', 'ev', 'accept.ev.relayArmor = PRIVATE KEY block of a test-only key (fixtures/test-only-pgp.json); a private block is never accepted even if it parses', keys.get('ev').privateKey, 'private_key_block'],
+  ['accept-relayArmor-two-keys', 'ev', 'accept.ev.relayArmor = one armor block holding two primary public keys (relay ev + relay eV)', twoKeysAccept, 'multiple_keys'],
+  ['accept-relayArmor-no-encryption-subkey', 'ev', 'accept.ev.relayArmor = relay ev public key with its subkeys removed (primary key only)', noEncAcceptArmor, 'no_encryption_subkey'],
+  ['accept-relayArmor-oversize', 'ev', `accept.ev.relayArmor = relay ev armor plus an armor "Comment:" header, exactly ${RELAY_ARMOR_MAX_BYTES + 1} UTF-8 bytes (limit is ${RELAY_ARMOR_MAX_BYTES}); still parses as the same key`, oversizeAcceptArmor, 'oversize'],
+  ['accept-relayArmor-equals-own-mailbox', 'ev', 'accept.ev.relayArmor = the announcing sender\'s own (callee) mailbox route public key', mailboxInfo.callee.armor, 'equals_mailbox'],
+  ['accept-relayArmor-equals-peer-mailbox', 'ev', 'accept.ev.relayArmor = the peer (caller) mailbox route public key', mailboxInfo.caller.armor, 'equals_mailbox'],
+  ['accept-eV-relayArmor-not-pgp', 'eV', 'accept.eV.relayArmor = "not-a-pgp-key" (video channel symmetry)', 'not-a-pgp-key', 'not_pgp']
+];
+const acceptFormatNegatives = [];
+for (const [id, role, mutation, armor, reason] of acceptFormatCases) {
+  const r = await relayArmorCheck(armor);
+  if (r.ok || r.reason !== reason) throw new Error(`${id} must fail with ${reason}, got ${JSON.stringify(r)}`);
+  acceptFormatNegatives.push({ id, side: 'caller', mutation, mutatedRelayArmor: armor, ...(await acceptMut(role, armor)), checkReason: reason, sdkResult: '<relay_key_check_failed>', expectCaller: 'relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>', expect: 'relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)' });
+}
+const notInTable = await relayKeyCheck(unregisteredArmor, acceptedNodes);
+if (notInTable.pass || notInTable.reason !== 'not_infrastructure') throw new Error('unregistered key must fail the infrastructure check');
+const userKeyCheck = await relayKeyCheck(userKeyArmor, acceptedNodes);
+if (userKeyCheck.pass || userKeyCheck.reason !== 'not_infrastructure') throw new Error('user key must fail the infrastructure check');
+for (const r of roles) if (!(await relayKeyCheck(relayArmor[r], acceptedNodes)).pass) throw new Error(`relay ${r} must pass the infrastructure check`);
+const tamperChansDigest = (await buildOffer({ cv: withRelay('cv', relayArmor.ev), cV: withRelay('cV') })).chansDigest;
+const tamperedOfferText = offerText.replace(`chansDigest:${offerBuilt.chansDigest}`, `chansDigest:${tamperChansDigest}`);
+const tamperedOfferRecovered = verifyMessage(tamperedOfferText, offer.sig).toLowerCase();
+if (tamperedOfferRecovered === low(caller)) throw new Error('relayArmor tamper must break the offer signature');
+const tamperAcceptChansDigest = (await buildAccept(offer.sig, { ev: withRelay('ev', relayArmor.eV), eV: withRelay('eV') })).chansDigest;
+const tamperedAcceptText = acceptText.replace(`chansDigest:${acceptBuilt.chansDigest}`, `chansDigest:${tamperAcceptChansDigest}`);
+const tamperedAcceptRecovered = verifyMessage(tamperedAcceptText, accept.sig).toLowerCase();
+if (tamperedAcceptRecovered === low(callee)) throw new Error('accept relayArmor tamper must break the accept signature');
 const readyAt = createdAt + 2000;
 const readyText = (w, voiceRelay, videoRelay) => lines('CoNET voice_frame_v2','type:voice_channel_ready_v3',`callId:${callId}`,`sessionId:${sessionId}`,`from:${low(w)}`,`at:${readyAt}`,'seq:1',`voiceRelay:${voiceRelay}`,`videoRelay:${videoRelay}`);
 const readyFrame = async (w, voiceRelay, videoRelay) => {
@@ -144,33 +279,143 @@ const readyFrame = async (w, voiceRelay, videoRelay) => {
   return {canonical:text, canonicalUtf8Hex:Buffer.from(text).toString('hex'), canonicalSha256:sha(text), sig, recovered:verifyMessage(text, sig).toLowerCase(),
     body:{type:'voice_channel_ready_v3', callId, sessionId, from:low(w), at:readyAt, seq:1, voiceRelay, videoRelay, sig}};
 };
-const readyCaller = await readyFrame(caller, relayLabel.cv, relayLabel.cV);
-const readyCallee = await readyFrame(callee, relayLabel.ev, relayLabel.eV);
-const tamperedReadyRecovered = verifyMessage(readyText(caller, 'TESTRELAY9', relayLabel.cV), readyCaller.sig).toLowerCase();
+const readyCaller = await readyFrame(caller, relayKeyId.cv, relayKeyId.cV);
+const readyCallee = await readyFrame(callee, relayKeyId.ev, relayKeyId.eV);
+const readyMismatch = await readyFrame(caller, relayKeyId.ev, relayKeyId.cV);
+const tamperedReadyRecovered = verifyMessage(readyText(caller, relayKeyId.ev, relayKeyId.cV), readyCaller.sig).toLowerCase();
 if (tamperedReadyRecovered === low(caller)) throw new Error('Ready relay tamper must break the signature');
-const tamperedAcceptText = acceptText.replace(`chansDigest:${sha(acceptChansText)}`, `chansDigest:${sha(acceptChansText.replace('relay:TESTRELAY3', 'relay:TESTRELAY9'))}`);
-const tamperedAcceptRecovered = verifyMessage(tamperedAcceptText, accept.sig).toLowerCase();
-if (tamperedAcceptRecovered === low(callee)) throw new Error('Accept relay tamper must break the signature');
+const armorInfo = r => ({ keyID: relayInfo.get(r).keyID, fingerprint: relayInfo.get(r).fingerprint, armorBytes: Buffer.byteLength(relayInfo.get(r).armor), relayArmorSha256: sha(relayInfo.get(r).armor) });
 const relayAnnounce = {
-  source:'CONTRACT-V4 r6 §1, §2.2, §2.6, §3; relay labels are test-only fixture values',
-  testRelayLabels:relayLabel,
-  ready:{caller:readyCaller, callee:readyCallee, expectCaller:'accept when from=caller; verifier checks voiceRelay/videoRelay regex and signature', expectCallee:'accept when from=callee'},
+  source:'CONTRACT-V4 r7 §1, §2.2, §2.6, §3; B6 page §1 R3-P1, §2 P1\' structure, §3 R3-P2, A1-1, A1-2; D536 r3 sections 2 and 7; relay and mailbox keys are test-only public fixtures (fixtures/test-only-relay-pgp.json)',
+  rules:{
+    channelClosedSet:'offer.cv/cV and accept.ev/eV all use {sid,key,wk,temp,tempPgpFpr,tempPgpArmor?,auth,relayArmor}; no relay label key; no pay key anywhere in offer or accept',
+    channelLineSuffix:' relayArmorSha256:<sha256 of the relayArmor UTF-8 text, lowercase hex>',
+    relayArmorFormat:`one OpenPGP public key, a single primary key, no PRIVATE KEY block, has an encryption subkey, at most ${RELAY_ARMOR_MAX_BYTES} UTF-8 bytes, not the mailbox route key of either call party`,
+    readyRelayValue:'ready.voiceRelay / videoRelay = uppercase hex keyID of the encryption subkey of the announced relayArmor (equals the infrastructure node table domain); the receiver derives the keyID from the announced armor and requires equality',
+    infrastructureCheck:'after the format check the announced public key must be a chain-registered infrastructure node PGP key (wire/infra-node-table.json); a miss triggers one on-demand refresh of at most 8000 ms, then re-judged',
+    onFailure:'callee (offer, before ringing): no ring, send voice_call_reject_v1 reason "declined" (A1-1), once per callId:sessionId, no push; caller (after accept): F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox, no ready is sent; the SDK verify result returns the new failure value written here as the placeholder <relay_key_check_failed> (A1-2; the name is proposed by the SDK implementation order and registered after the PM review)',
+    failureClasses:'relay public key check failure (A1-1 declined on callee / F7 on caller / SDK returns <relay_key_check_failed>) applies only after closed-set and signature pass, and covers a relayArmor that fails the format/mailbox check or is not a chain-registered infrastructure node key; silent drop (B6 §3; no ring, no declined, no F7, no <relay_key_check_failed>) covers missing fields, closed-set violations (extra or unknown keys, legacy relay label, *_pay), and signature failures'
+  },
+  sdkFailureValue:{placeholder:'<relay_key_check_failed>',note:'name is proposed by the SDK implementation order and registered by the PM after review (A1-2, B6 §3); not named by this vector set'},
+  mailboxKeys:{caller:{keyID:mailboxInfo.caller.keyID,fingerprint:mailboxInfo.caller.fingerprint},callee:{keyID:mailboxInfo.callee.keyID,fingerprint:mailboxInfo.callee.fingerprint}},
+  relayFixtures:{cv:armorInfo('cv'),cV:armorInfo('cV'),ev:armorInfo('ev'),eV:armorInfo('eV')},
+  positive:{offerChannels:{cv:{relayArmorSha256:sha(relayArmor.cv),keyID:relayKeyId.cv},cV:{relayArmorSha256:sha(relayArmor.cV),keyID:relayKeyId.cV}},acceptChannels:{ev:{relayArmorSha256:sha(relayArmor.ev),keyID:relayKeyId.ev},eV:{relayArmorSha256:sha(relayArmor.eV),keyID:relayKeyId.eV}},formatCheckAllRoles:'pass',infrastructureCheckAllRoles:'pass (wire/infra-node-table.json)'},
+  ready:{caller:readyCaller, callee:readyCallee, expectCaller:'accept when from=caller; voiceRelay/videoRelay equal the keyIDs derived from offer.cv/cV relayArmor and match the regex', expectCallee:'accept when from=callee; values equal the keyIDs derived from accept.ev/eV relayArmor'},
   relayRegex:relayCases.map(([value, ok]) => ({value, expect:ok ? 'accept' : 'reject'})),
   negative:[
-   {id:'offer-cv-relay-rejected',mutation:'offer.cv.relay="TESTRELAY1" (and offer.cV.relay)',expect:'reject: offer channel closed set unchanged'},
-   {id:'accept-ev-missing-relay',mutation:'delete accept.ev.relay',expect:'reject before callback verified'},
-   {id:'accept-eV-missing-relay',mutation:'delete accept.eV.relay',expect:'reject before callback verified'},
-   {id:'accept-relay-tamper-signature',mutation:'accept.ev.relay TESTRELAY3 -> TESTRELAY9, digest recomputed, accept.sig kept',recoveredAfterMutation:tamperedAcceptRecovered,expect:'signature fails: recovered != callee'},
-   {id:'accept-relay-regex-lowercase',mutation:'accept.ev.relay="testrelay3"',expect:'reject: regex'},
-   {id:'ready-relay-tamper-signature',mutation:'ready.voiceRelay TESTRELAY1 -> TESTRELAY9 with sig kept',recoveredAfterMutation:tamperedReadyRecovered,expect:'signature fails: recovered != caller'},
-   {id:'ready-missing-voiceRelay',mutation:'delete ready.body.voiceRelay',expect:'reject: closed set'},
-   {id:'ready-missing-videoRelay',mutation:'delete ready.body.videoRelay',expect:'reject: closed set'},
-   {id:'ready-relay-ip-address',mutation:'ready.voiceRelay="203.0.113.7"',expect:'reject: regex; no IP or public key allowed'},
-   {id:'end-with-relay',mutation:'voice_end_v1 body with voiceRelay field',expect:'reject: end closed set has no relay fields'}
+    {id:'offer-cv-missing-relayArmor',mutation:'delete offer.cv.relayArmor',expect:'silent drop (B6 §3): closed set, checked before the signature; not a relay public key check failure: no declined, no F7, no <relay_key_check_failed>'},
+    {id:'offer-cV-missing-relayArmor',mutation:'delete offer.cV.relayArmor',expect:'silent drop (B6 §3): closed set, checked before the signature; not a relay public key check failure: no declined, no F7, no <relay_key_check_failed>'},
+    {id:'accept-ev-missing-relayArmor',mutation:'delete accept.ev.relayArmor',expect:'silent drop (B6 §3): closed set, rejected before the callback is verified; no declined, no F7, no <relay_key_check_failed>'},
+    {id:'accept-eV-missing-relayArmor',mutation:'delete accept.eV.relayArmor',expect:'silent drop (B6 §3): closed set, rejected before the callback is verified; no declined, no F7, no <relay_key_check_failed>'},
+    {id:'offer-legacy-relay-label-field',mutation:'offer.cv.relay="TESTNODE1" added next to relayArmor (extra/legacy key)',expect:'silent drop (B6 §3): closed set, extra key rejected before signature; no declined, no F7, no <relay_key_check_failed>'},
+    {id:'legacy-relay-label-field',mutation:'accept.ev.relay="TESTNODE1" added next to relayArmor (pre-r7 label key)',expect:'silent drop (B6 §3): closed set; the old relay label key is no longer allowed on any channel; no declined, no F7, no <relay_key_check_failed>'},
+    ...formatNegatives,
+    ...acceptFormatNegatives,
+    {id:'relayArmor-tamper-signature',mutation:'offer.cv.relayArmor replaced with relay ev armor, chansDigest recomputed, offer.sig kept',mutatedChansDigest:tamperChansDigest,recoveredAfterMutation:tamperedOfferRecovered,expect:'signature fails: recovered != caller; silent drop (B6 §3), no declined, no F7, no <relay_key_check_failed>'},
+    {id:'accept-relayArmor-tamper-signature',mutation:'accept.ev.relayArmor replaced with relay eV armor, chansDigest recomputed, accept.sig kept',mutatedChansDigest:tamperAcceptChansDigest,recoveredAfterMutation:tamperedAcceptRecovered,expect:'signature fails: recovered != callee; silent drop (B6 §3), no declined, no F7, no <relay_key_check_failed>'},
+    {id:'relayArmor-not-in-node-table',mutation:'one valid public key that is not in the synthetic node table (the eV temp PGP key) replaces the relayArmor; re-signed. Applies on offer.cv (callee side) and accept.ev (caller side)',mutatedRelayArmor:unregisteredArmor,offer:await offerMut('cv', unregisteredArmor),accept:await acceptMut('ev', unregisteredArmor),checkReason:'not_infrastructure',nodeTable:'wire/infra-node-table.json',onMissRefresh:{maxWaitMs:8000,stillMissing:true},expectCallee:'do not ring; send voice_call_reject_v1 reason "declined" once, no push (A1-1)',expectCaller:'F7: connection_lost locally and one plaintext 9-key voice_end_v1 (proto 4) to the callee main mailbox; no ready; SDK verify returns <relay_key_check_failed>'},
+    {id:'ready-relay-mismatch-announced',mutation:'ready.voiceRelay = keyID of relay ev instead of the keyID derived from offer.cv.relayArmor; re-signed by the caller',frame:readyMismatch,expect:'announcement invalid for the call: ready not adopted, setup fails'},
+    {id:'ready-relay-tamper-signature',mutation:'ready.voiceRelay relay cv keyID -> relay ev keyID with sig kept',recoveredAfterMutation:tamperedReadyRecovered,expect:'signature fails: recovered != caller'},
+    {id:'ready-missing-voiceRelay',mutation:'delete ready.body.voiceRelay',expect:'reject: closed set'},
+    {id:'ready-missing-videoRelay',mutation:'delete ready.body.videoRelay',expect:'reject: closed set'},
+    {id:'ready-relay-ip-address',mutation:'ready.voiceRelay="203.0.113.7"',expect:'reject: regex; no IP or public key allowed'},
+    {id:'end-with-relay',mutation:'voice_end_v1 body with voiceRelay field',expect:'reject: end closed set has no relay fields'}
   ]
 };
+// Listen pay (P1', P13): pay appears only inside the listener's own voice_listen command, signed by the listener.
+const LISTEN_MAX_VALID_SEC = 48 * 3600;
+const listenNow = createdAt + 2000, listenSec = listenNow / 1000;
+const payCanon = (temp, notAfter, maxBytes = 0, maxSeconds = 0) => lines('conet.voice.sse.pay.v3',`temp=${temp}`,`notAfter=${notAfter}`,`maxBytes=${maxBytes}`,`maxSeconds=${maxSeconds}`);
+const listenCanon = (sid, wk, relayKey, ts) => ['conet.voice.sse.listen.v3', sid, wk, relayKey.toUpperCase(), String(ts)].join('|');
+const recover = (text, sig) => { try { return verifyMessage(text, sig).toLowerCase(); } catch { return ''; } };
+// Reference node check, same order and error codes as SI voiceForward.ts verifyVoiceListenV3 (temp-reuse table excluded).
+const nodeVerifyListen = (cmd, relayKey, nowMs) => {
+  if (Number(cmd.v) !== 3) return 'voice_listen_v3_required';
+  if (!/^[0-9a-f]{32}$/.test(cmd.sessionId || '') || Buffer.from(cmd.wk || '', 'base64').length !== 32) return 'invalid_voice_session';
+  if (!Number.isSafeInteger(cmd.timestamp) || Math.abs(Math.floor(nowMs / 1000) - cmd.timestamp) > 600) return 'invalid_voice_timestamp';
+  const temp = isAddress(cmd.temp || '') ? cmd.temp.toLowerCase() : '';
+  if (!temp || recover(listenCanon(cmd.sessionId, cmd.wk, relayKey, cmd.timestamp), cmd.tempSig) !== temp) return 'voice_temp_auth';
+  const p = cmd.pay && typeof cmd.pay === 'object' ? cmd.pay : {};
+  const nn = v => Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null;
+  const payer = isAddress(p.payer || '') ? p.payer.toLowerCase() : '';
+  const notAfter = nn(p.notAfter), maxBytes = nn(p.maxBytes), maxSeconds = nn(p.maxSeconds);
+  if (!payer || notAfter === null || maxBytes === null || maxSeconds === null) return 'voice_pay_auth';
+  if (notAfter * 1000 <= nowMs || notAfter * 1000 > nowMs + LISTEN_MAX_VALID_SEC * 1000) return 'voice_pay_expired';
+  if (recover(payCanon(temp, notAfter, maxBytes, maxSeconds), p.sig) !== payer) return 'voice_pay_auth';
+  return null;
+};
+const listener = role => roleWallet[role] === caller ? 'caller' : 'callee';
+const makeListen = async (role, { notAfter, ts, nowMs, payWallet = roleWallet[role], sigText, id, mutation, expectError, expect }) => {
+  const c = channels[role];
+  const canonical = sigText ?? payCanon(c.temp, notAfter);
+  const pay = { role, temp: c.temp, notAfter, maxBytes: 0, maxSeconds: 0, sig: await payWallet.signMessage(canonical), payer: low(roleWallet[role]) };
+  const command = { v: 3, sessionId: c.sid, wk: c.wk, temp: c.temp, timestamp: ts, tempSig: await tempWallet[role].signMessage(listenCanon(c.sid, c.wk, relayKeyId[role], ts)), pay };
+  const got = nodeVerifyListen(command, relayKeyId[role], nowMs);
+  if ((got || null) !== (expectError || null)) throw new Error(`listen vector ${id || role}: expected ${expectError || 'ok'} got ${got}`);
+  return { ...(id ? { id, role, mutation } : { role }), listener: listener(role), nowMs, command, ...(expectError ? { expectError } : {}), expect };
+};
+const origNotAfter = Math.floor(expiresAt / 1000);
+const listenPositive = {}, relistenPositive = {};
+const reconnectMs = createdAt + 20 * 60 * 1000, reconnectSec = reconnectMs / 1000, resignedNotAfter = reconnectSec + 3600;
+for (const role of roles) {
+  const canonical = payCanon(channels[role].temp, origNotAfter);
+  const l = await makeListen(role, { notAfter: origNotAfter, ts: listenSec, nowMs: listenNow, expect: 'accept: payer recovered from the pay signature equals the listener EOA; notAfter in (now, now+48h]' });
+  listenPositive[role] = { ...l, payer: l.command.pay.payer, relayKeyId: relayKeyId[role], payCanonical: canonical, payCanonicalUtf8Hex: Buffer.from(canonical).toString('hex'), payCanonicalSha256: sha(canonical), payRecovered: recover(canonical, l.command.pay.sig), listenCanonical: listenCanon(channels[role].sid, channels[role].wk, relayKeyId[role], listenSec), tempRecovered: recover(listenCanon(channels[role].sid, channels[role].wk, relayKeyId[role], listenSec), l.command.tempSig) };
+  if (listenPositive[role].payRecovered !== listenPositive[role].payer || listenPositive[role].tempRecovered !== channels[role].temp) throw new Error(`listen recovery ${role}`);
+  const r = await makeListen(role, { notAfter: resignedNotAfter, ts: reconnectSec, nowMs: reconnectMs, expect: 'accept: P13 re-sign; same temp and same sessionId listen again, notAfter later than offer.expiresAt and within 48 hours of now' });
+  relistenPositive[role] = { ...r, payer: r.command.pay.payer, notAfterLaterThanOfferExpiry: r.command.pay.notAfter > origNotAfter };
+}
+const nowOf = x => ({ nowMs: x });
+const listenNegative = [
+  await makeListen('cv', { id: 'listen-pay-seconds-ms', mutation: 'pay.notAfter = offer.expiresAt in milliseconds, re-signed by the payer', notAfter: expiresAt, ts: listenSec, ...nowOf(listenNow), expectError: 'voice_pay_expired', expect: 'reject: notAfter is Unix seconds, a millisecond value is beyond now+48h' }),
+  await makeListen('cv', { id: 'listen-pay-notAfter-over-48h', mutation: 'pay.notAfter = now + 48h + 1 s, re-signed by the payer', notAfter: listenSec + LISTEN_MAX_VALID_SEC + 1, ts: listenSec, ...nowOf(listenNow), expectError: 'voice_pay_expired', expect: 'reject: notAfter beyond now+48h' }),
+  await makeListen('cv', { id: 'listen-pay-sig-wrong', mutation: 'pay.sig signed by the callee instead of the caller while payer stays the caller', notAfter: origNotAfter, ts: listenSec, ...nowOf(listenNow), payWallet: callee, expectError: 'voice_pay_auth', expect: 'reject: recovered signer != payer' }),
+  await makeListen('cv', { id: 'listen-pay-temp-mismatch', mutation: 'pay.sig taken from the cV channel pay (same payer, other temp), so the signed text names another temp', notAfter: origNotAfter, ts: listenSec, ...nowOf(listenNow), sigText: payCanon(channels.cV.temp, origNotAfter), expectError: 'voice_pay_auth', expect: 'reject: signature does not cover this command temp' }),
+  await makeListen('cv', { id: 'relisten-without-resign-after-15min', mutation: 'reconnect at offer.createdAt+20 min reusing the original pay (notAfter = floor(offer.expiresAt/1000)); this is the pre-P13 failure', notAfter: origNotAfter, ts: reconnectSec, nowMs: reconnectMs, expectError: 'voice_pay_expired', expect: 'reject: notAfter <= now; the listener must re-sign' }),
+  await makeListen('cv', { id: 'relisten-notAfter-over-48h', mutation: 'P13 re-sign with notAfter = now + 48h + 1 s', notAfter: reconnectSec + LISTEN_MAX_VALID_SEC + 1, ts: reconnectSec, nowMs: reconnectMs, expectError: 'voice_pay_expired', expect: 'reject: more than 48 hours' })
+];
+const boundary48 = await makeListen('cv', { notAfter: reconnectSec + LISTEN_MAX_VALID_SEC, ts: reconnectSec, nowMs: reconnectMs, expect: 'accept: exactly now+48h is inside the limit (notAfter*1000 <= now+48h)' });
+const listenPay = {
+  source:'CONTRACT-V4 r7 §1, §2.4, §3; B6 page §2 P1\' structure and §6 P13; SI voiceForward.ts verifyVoiceListenV3 and Rust si-core voice.rs verify_listen_v3',
+  principle:[
+    'pay is never part of offer or accept; the only place it appears is the listener\'s own voice_listen command',
+    'cv and cV are listened by the caller and signed by the caller; ev and eV are listened by the callee and signed by the callee; payer is the listener EOA',
+    'the node only verifies the payer signature over conet.voice.sse.pay.v3 for the command temp and notAfter in (now, now+48h]; it does not compare payer with either call party and does not meter',
+    'P13: when the listener listens again on the same sessionId and temp (F1: voice_unlisten first), it signs a new pay locally; notAfter moves later than offer.expiresAt and stays within 48 hours; an established listen is not cut off when its pay expires; session_conflict on a not-yet-cleaned old session is handled by the normal F1 retry and is not a pay problem'
+  ],
+  testOnlyAccounts:{caller:low(caller),callee:low(callee)},
+  formats:{payCanonical:'conet.voice.sse.pay.v3\\ntemp=<addr>\\nnotAfter=<unix seconds>\\nmaxBytes=<n>\\nmaxSeconds=<n>',listenCanonical:'conet.voice.sse.listen.v3|<sid>|<wk>|<RELAY_KEY_ID_UPPER>|<unix seconds>',payClosedSet:'{role,temp,notAfter,maxBytes,maxSeconds,sig,payer} (the node reads only payer, notAfter, maxBytes, maxSeconds, sig)',values:'notAfter = floor(offer.expiresAt/1000) at first listen; maxBytes = maxSeconds = 0'},
+  listen:listenPositive,
+  longCallRelisten:{reconnectNowMs:reconnectMs,originalNotAfter:origNotAfter,resignedNotAfter,positive:relistenPositive,boundary48h:{id:'relisten-notAfter-at-48h-boundary',...boundary48}},
+  negative:listenNegative
+};
+const infraTable = {
+  source:'D536 r3-add1 section 2 (B6 page §3 implementation notes); rows are synthetic and shaped like GuardianNodesInfoV6 getAllNodes(uint256,uint256) output; every key is a test-only public fixture',
+  contract:{chainId:224422,address:'0xBC6b53065b5647261396d002bDBA0d3396E0722f',method:'getAllNodes(uint256 start, uint256 length)',selector:'0x4272c81e',rowFields:['id','PGP','PGPKey','ip_addr','region'],pgpEncoding:'PGP is base64 of the armored OpenPGP public key text; PGPKey is the domain'},
+  rowGate:['domain is a valid host label','PGP parses as a single OpenPGP public key with an encryption subkey','uppercase hex keyID of the encryption subkey equals the domain (case-insensitive compare)','ip_addr is well formed (synthetic rows use 203.0.113.0/24)','a failing row is dropped, the other rows are kept'],
+  tableGate:{rule:'empty table is rejected; when the previous table has at least 20 rows and the new one has fewer than half, hold the local table and accept only if a read at least 20 minutes later returns the same row count',trustedOnly:'only an official RPC over TLS with HTTP 2xx and a JSON-RPC result is trusted; failures, 404 and error replies never overwrite the local table',cases:[
+    {id:'table-empty',previousRowCount:6,newRowCount:0,result:tableGate(6,0),expect:'reject the refresh; keep the local table'},
+    {id:'table-shrink-first-read',previousRowCount:20,newRowCount:9,result:tableGate(20,9),expect:'hold: keep the local table, do not adopt yet'},
+    {id:'table-shrink-confirmed-after-20min',previousRowCount:20,newRowCount:9,elapsedMsSinceFirstRead:20*60*1000,sameRowCountAsFirstRead:true,result:'accept',expect:'adopt the shrunken table'},
+    {id:'table-exactly-half-accepted',previousRowCount:20,newRowCount:10,result:tableGate(20,10),expect:'accept: not fewer than half'}
+  ]},
+  rows:nodeRows.map((row, i) => ({ name: nodeNames[i], row, expect: 'accept', derivedKeyID: acceptedNodes[i].keyID, fingerprint: acceptedNodes[i].fingerprint })),
+  negativeRows:negativeNodeRows,
+  checks:[
+    ...roles.map(r => ({ id: `relay-key-is-infrastructure-${r}`, relayArmorFrom: `fixtures/test-only-relay-pgp.json keys[${r}]`, keyID: relayKeyId[r], expect: 'pass: the announced key is a registered infrastructure node key' })),
+    { id: 'relay-key-not-infrastructure', relayArmor: unregisteredArmor, relayArmorNote: 'channel eV temp PGP key: valid public key with an encryption subkey, registered nowhere', keyID: notInTable.keyID, result: notInTable, expect: 'fail: not in the infrastructure node table; on-demand refresh (<= 8000 ms) first, still missing', onFailure: { callee: 'no ring, voice_call_reject_v1 declined', caller: 'F7 connection_lost plus plaintext voice_end_v1 to the peer main mailbox', sdk: '<relay_key_check_failed>' } },
+    { id: 'relay-key-is-user-key', relayArmor: userKeyArmor, relayArmorNote: 'channel cv temp PGP key standing for a registered user PGP key (AddressPGP); only the infrastructure node table counts, an entry that misses the node table would route it to the user\'s mailbox', keyID: userKeyCheck.keyID, userRoute: { registry: 'AddressPGP', userPgpKeyID: userKeyCheck.keyID }, result: userKeyCheck, expect: 'fail: a user key is not an infrastructure node key; reflecting media into a third party mailbox and push is the reason this check exists', onFailure: { callee: 'no ring, voice_call_reject_v1 declined', caller: 'F7 connection_lost plus plaintext voice_end_v1 to the peer main mailbox', sdk: '<relay_key_check_failed>' } }
+  ]
+};
+const payOf = r => listenPositive[r].command.pay;
+const oldPayText = lines(...roles.map(r => { const p = payOf(r); return `role:${r} temp:${p.temp} notAfter:${p.notAfter} maxBytes:${p.maxBytes} maxSeconds:${p.maxSeconds} sig:${p.sig}`; }));
+const oldCanonAccept = await buildAccept(offer.sig, undefined, [`payDigest:${sha(oldPayText)}`]);
+const oldCanonRecovered = verifyMessage(acceptText, oldCanonAccept.sig).toLowerCase();
+if (oldCanonRecovered === low(callee)) throw new Error('pre-r7 canonical signature must not verify against the nine-line canonical');
 const output={
  'wire/relay-announce.json':relayAnnounce,
+ 'wire/listen-pay.json':listenPay,
+ 'wire/infra-node-table.json':infraTable,
  'lifecycle/cvc2-bytes.json':makeMediaVectors(channels,createdAt),
  'lifecycle/native-bridge-r4.json':{
   source:'CONTRACT-V4 §7.1–7.3; PWA r4 handoff 66f535b5ee10452946da099f5f0bf0ef50eac156',
@@ -178,16 +423,16 @@ const output={
   nativeReady:{event:'voiceV4NativeReady',payload:{eoa:low(callee),ready:true},expect:'fresh current host instance with actual V4 runtime; SDK hello alone insufficient'},
   outgoing:{command:'startSystemCall',payload:{prepareId:'prepare-test',dialId:'dial-test',displayName:'test only',offerCreatedAt:createdAt,dialerProto:4,callId,sessionId,peerAddress:low(callee),offer},expect:'host independently verifies complete signed offer before system call'},
   incoming:{command:'reportIncomingSystemCall',payload:{proto:4,callId,sessionId,peerAddress:low(caller),to:low(callee),offer},expect:'host verifies complete offer before ringing; never V3 fallback'},
-  acceptReady:{event:'voiceV4AcceptReady',payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),offerSigSha256:sha(offer.sig),accept},expect:'callee host signs and verifies; PWA revalidates original offer and all four pay before one protected callback'},
-  acceptReceived:{command:'voiceV4AcceptReceived',reqId:10,payload:{callId,sessionId,eoa:low(caller),generation:'d4'.repeat(16),offer,accept},ack:{type:'ack',reqId:10,generation:'d4'.repeat(16),ok:true,result:{phase:'verified_accept'}},expect:'caller host rechecks retained original offer and accept/pay before any channel'},
+  acceptReady:{event:'voiceV4AcceptReady',payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),offerSigSha256:sha(offer.sig),accept},expect:'callee host signs and verifies the pay-free accept (offer and accept carry no pay); PWA revalidates original offer and accept, including both relayArmor fields, before one protected callback'},
+  acceptReceived:{command:'voiceV4AcceptReceived',reqId:10,payload:{callId,sessionId,eoa:low(caller),generation:'d4'.repeat(16),offer,accept},ack:{type:'ack',reqId:10,generation:'d4'.repeat(16),ok:true,result:{phase:'verified_accept'}},expect:'caller host rechecks retained original offer and accept (signature, auths, relayArmor format and infrastructure check) before any channel'},
   unlock:{event:'incomingCallUnlockRequest',payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),remainingMs:10000,phase:'load'},shown:{type:'incomingCallUnlockShown',callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16)},reqId:11,ack:{type:'ack',reqId:11,generation:'d4'.repeat(16),ok:true,result:{unlocked:true,eoa:low(callee)}},resume:{command:'voiceV4ResumeAnswer',reqId:12,payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16)},ack:{type:'ack',reqId:12,generation:'d4'.repeat(16),ok:true,result:{phase:'answer_authorized'}},expect:'Shown once; ACK alone never authorizes; resume exact same tuple'}},
   terminal:{event:'voiceV4Terminal',peer:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),cause:'authenticated_peer_end'},local:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),cause:'local_hangup'},loss:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),cause:'connection_lost'},expect:'host sends one terminal after verified peer frame; PWA clears once and never echoes hangup'},
   negative:[
    {id:'outgoing-missing-offer',mutation:'delete outgoing.payload.offer',expect:'reject before chat offer or microphone'},
    {id:'incoming-proto-downgrade',mutation:'incoming.payload.proto=3 while signed offer.proto=4',expect:'reject before ringing'},
    {id:'crossed-offer-account',mutation:'outgoing.payload.peerAddress=offer.from',expect:'reject'},
-   {id:'accept-missing-pay',mutation:'delete acceptReady.payload.accept.eV_pay',expect:'no callback, no listen'},
-   {id:'accept-pay-wrong-signer',mutation:'replace acceptReady.payload.accept.cv_pay.sig with caller signature',expect:'no callback, no listen'},
+   {id:'accept-has-extra-pay',mutation:'add acceptReady.payload.accept.eV_pay (any pay object)',expect:'no callback, no listen: accept closed set has no pay'},
+   {id:'accept-missing-relayArmor',mutation:'delete acceptReady.payload.accept.ev.relayArmor',expect:'no callback, no listen'},
    {id:'accept-other-offer',mutation:'replace acceptReceived.payload.offer.sig with another signed offer',expect:'negative ACK; no verified_accept'},
    {id:'unlock-reload-old-generation',mutation:'after WebView reload send old unlock reqId=11 and generation',expect:'ignore old ACK/Shown; no authorize'},
    {id:'unlock-cross-account',mutation:'unlock ACK result.eoa=caller instead of callee',expect:'ignore; no authorize'},
@@ -202,12 +447,12 @@ const output={
   ]
  },
  'lifecycle/native-bridge-r5.json':{
-  source:'CONTRACT-V4 §7.1–7.3 r5; PWA VOICE-V4-NATIVE-HANDOFF-R6.md; test-only signed wire and encrypted inner fixture',
+  source:'CONTRACT-V4 §7.1–7.3 r5; PWA native-bridge handoff (r6); test-only signed wire and encrypted inner fixture',
   generation:'e5'.repeat(16),
   transports:{android:{global:'BeamioShell',request:'postMessage(JSON.stringify({action,reqId,args}))',ack:'BeamioShell.onmessage',event:'cashtreesandroid',nestedEvent:'chatModuleEvent'},ios:{global:'CashTreesIOS',request:'CashTreesIOS.<action>({...args,reqId})',ack:'cashtreesios type=ack',event:'cashtreesios'},missingMethod:'not_supported; keep V4 closed; do not install partial BeamioShell on iOS'},
   caller:{command:'voiceV4CreateOffer',reqId:21,payload:{to:low(callee),eoa:low(caller)},ack:{type:'ack',reqId:21,generation:'e5'.repeat(16),ok:true,result:{offer}},expect:'host owns cv/cV and complete signed offer; PWA independently verifies and binds before chat send'},
-  decrypt:{outerSigner:low(callee),command:'voiceV4DecryptInner',reqId:22,payload:{callId,sessionId,eoa:low(caller),generation:'e5'.repeat(16),armor:nativeAcceptInner.armor},selectedSid:channels.cv.sid,recipientKeyId:recipientIds[0],ack:{type:'ack',reqId:22,generation:'e5'.repeat(16),ok:true,result:{plaintext:nativePlaintext}},next:{command:'voiceV4AcceptReceived',reqId:23,payload:{callId,sessionId,eoa:low(caller),generation:'e5'.repeat(16),offer,accept},ack:{type:'ack',reqId:23,generation:'e5'.repeat(16),ok:true,result:{phase:'verified_accept'}}},expect:'outer signature first; exact recipient key ID selects cv; PWA then host independently verify accept/pay'},
-  coldAnswer:{source:'host retained verified offer and OS answer intent; replay after current WebView bridge ready',direct:{event:'incomingCallUnlockRequest',payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),remainingMs:10000,phase:'load'}},androidNested:{action:'chatModuleEvent',event:{action:'incomingCallUnlockRequest',callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),remainingMs:10000,phase:'load'}},shown:{command:'incomingCallUnlockShown',reqId:24,payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16)}},unlockAck:{type:'ack',reqId:25,generation:'d4'.repeat(16),ok:true,result:{unlocked:true,eoa:low(callee)}},resume:{command:'voiceV4ResumeAnswer',reqId:26,payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16)},ack:{type:'ack',reqId:26,generation:'d4'.repeat(16),ok:true,result:{phase:'answer_authorized'}}},expect:'Shown only for operable load; resume after unlock; AcceptReady only after authorize and signed accept/pay'},
+  decrypt:{outerSigner:low(callee),command:'voiceV4DecryptInner',reqId:22,payload:{callId,sessionId,eoa:low(caller),generation:'e5'.repeat(16),armor:nativeAcceptInner.armor},selectedSid:channels.cv.sid,recipientKeyId:recipientIds[0],ack:{type:'ack',reqId:22,generation:'e5'.repeat(16),ok:true,result:{plaintext:nativePlaintext}},next:{command:'voiceV4AcceptReceived',reqId:23,payload:{callId,sessionId,eoa:low(caller),generation:'e5'.repeat(16),offer,accept},ack:{type:'ack',reqId:23,generation:'e5'.repeat(16),ok:true,result:{phase:'verified_accept'}}},expect:'outer signature first; exact recipient key ID selects cv; PWA then host independently verify accept'},
+  coldAnswer:{source:'host retained verified offer and OS answer intent; replay after current WebView bridge ready',direct:{event:'incomingCallUnlockRequest',payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),remainingMs:10000,phase:'load'}},androidNested:{action:'chatModuleEvent',event:{action:'incomingCallUnlockRequest',callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16),remainingMs:10000,phase:'load'}},shown:{command:'incomingCallUnlockShown',reqId:24,payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16)}},unlockAck:{type:'ack',reqId:25,generation:'d4'.repeat(16),ok:true,result:{unlocked:true,eoa:low(callee)}},resume:{command:'voiceV4ResumeAnswer',reqId:26,payload:{callId,sessionId,eoa:low(callee),generation:'d4'.repeat(16)},ack:{type:'ack',reqId:26,generation:'d4'.repeat(16),ok:true,result:{phase:'answer_authorized'}}},expect:'Shown only for operable load; resume after unlock; AcceptReady only after authorize and signed accept'},
   negative:[
    {id:'create-no-native-signer',mutation:'host SDK cannot sign complete offer',expect:'error; forget this call sid; no offer sent'},
    {id:'create-ack-no-generation',mutation:'delete caller.ack.generation',expect:'no offer sent'},
@@ -225,10 +470,10 @@ const output={
   ]
  },
  'crypto/at-window.json':{source:'r2 now-60000 <= at <= now+5000 inclusive',cases:[...signedAtCases,{id:'duplicate',at:createdAt+2000,now:createdAt+2001,canonical:frameText,sig:frameSig,deliveries:2,expect:'first accept, second discard'},{id:'invalid-high-seq',at:createdAt+2000,now:createdAt+2001,high:{seq:999999,canonical:highText,sig:badHighSig,recovered:verifyMessage(highText,badHighSig).toLowerCase()},next:{seq:2,canonical:nextText,sig:nextSig,recovered:verifyMessage(nextText,nextSig).toLowerCase()},expect:'discard high, accept valid seq 2'}]},
- 'lifecycle/route-unlock.json':{source:'r3 contract §3 and §5',unlockPhase:['load','input'],cases:[
-  {id:'first-ready-caller',listen:['cv','cV'],sendTo:['ev','eV'],waitForPeerReadyBeforeSend:false,probe:'eligible relays until explicit ok:true',expect:'callee SSE receives ready on ev/eV'},
-  {id:'first-ready-callee',listen:['ev','eV'],sendTo:['cv','cV'],waitForPeerReadyBeforeSend:false,probe:'eligible relays until explicit ok:true',expect:'caller SSE receives ready on cv/cV'},
-  {id:'migration',sameSid:true,steps:['old route fails','receiver relistens same sid on new relay','sender refreshes candidates and probes with new nonce','explicit ok:true replaces route'],expect:'no mailbox fallback'},
+ 'lifecycle/route-unlock.json':{source:'CONTRACT-V4 r7 §3 and §5; B6 §5, §6 (F7), §13 (no blind probing, keep relay handle in memory)',unlockPhase:['load','input'],cases:[
+  {id:'first-ready-caller',listen:['cv','cV'],sendTo:['ev','eV'],waitForPeerReadyBeforeSend:false,target:'the relay announced in accept (ev/eV relayArmor), reached through a random entry that is neither the relay itself nor either mailbox',expect:'callee SSE receives ready on ev/eV; no relay probing'},
+  {id:'first-ready-callee',listen:['ev','eV'],sendTo:['cv','cV'],waitForPeerReadyBeforeSend:true,target:'the relay announced in offer (cv/cV relayArmor), reached through a random entry that is neither the relay itself nor either mailbox',expect:'callee sends its ready only after a verified caller ready (B6 §5.4); caller SSE receives ready on cv/cV; no relay probing'},
+  {id:'reconnect-same-handle',sameSid:true,steps:['no voice_ready or stream on this entry','voice_unlisten the same sid on the same relay','voice_listen the same sid again through a new random entry'],expect:'the relay handle held in memory is kept for the whole call (B6 §6, F7): no node-table lookup, no blind per-node probing, no relay change, no mailbox fallback; three consecutive entries without voice_ready lose the handle (see state.json relay-handle-lost)'},
   {id:'cold-unlock',steps:['verify offer','system answer intent','host wait item and incomingCallBind','incomingCallUnlockRequest','same bound account/call/session/generation input becomes operable','send incomingCallUnlockShown once','PWA unlock','matching ack success','PWA resumes same intent','authorize','Prepare and signed accept','four ready','active'],event:{callId,eoa:low(callee),remainingMs:10000,phase:'load'},shown:{type:'incomingCallUnlockShown',callId},ack:{type:'ack',reqId:7,ok:true,result:{unlocked:true,eoa:low(callee)}},expect:'single shown and single accept; shown alone does not authorize'},
   {id:'input-already-shown',event:{callId,eoa:low(callee),remainingMs:10000,phase:'input'},expect:'no second incomingCallUnlockShown; wait for matching unlock ACK and resumed intent'},
   {id:'load-not-operable',event:{callId,eoa:low(callee),remainingMs:10000,phase:'load'},fault:'input control not operable or bound request changed',expect:'no incomingCallUnlockShown; no authorize'},
@@ -239,7 +484,7 @@ const output={
   {id:'unlock-failure',ack:{type:'ack',reqId:7,ok:false,error:'needs_unlock'},expect:'no signing or uplink'},
   {id:'late-ack',steps:['cancel or account switch','old unlock success ACK'],expect:'no resume; forget own sid'},
   {id:'setup-timeout',deadlineMs:60000,expect:'local end; no active 25s timer'}]},
- 'wire/offer-accept.json':{source:'§108, §128–130, §140–145, §157, §173',offer,accept,negative:[
+ 'wire/offer-accept.json':{source:'§108, §128–130, §140–145, §157, §173; r7 P1\' (no pay in offer or accept)',offer,accept,negative:[
   {id:'offer-missing-proto',mutation:'delete offer.proto',expect:'silent_reject'},
   {id:'offer-proto-3',mutation:'offer.proto=3',expect:'silent_reject'},
   {id:'offer-old-caller-field',mutation:'offer.callerPgp="legacy"',expect:'silent_reject'},
@@ -253,15 +498,14 @@ const output={
   {id:'offer-future',mutation:'now=offer.createdAt-300001',expect:'silent_reject'},
   {id:'offer-replay',mutation:'deliver same signed offer twice',expect:'single_ring'},
   {id:'accept-wrong-offer',mutation:'replace retained offer.sig with another signature',expect:'silent_reject'},
-  {id:'accept-pay-wrong-payer',mutation:'resign accept.cv_pay with caller account',expect:'silent_reject'},
-  {id:'accept-pay-seconds-ms',mutation:'accept.cv_pay.notAfter=expiresAt',expect:'silent_reject'},
-  {id:'accept-unknown-payer',mutation:'accept.cv_pay.payer=accept.from',expect:'silent_reject'},
+  ...['cv','cV','ev','eV'].map(r=>({id:`accept-has-${r}-pay`,mutation:`accept.${r}_pay = the ${r} listen pay object of wire/listen-pay.json (any well-formed pay)`,pay:payOf(r),expect:'silent_reject: accept closed set has no pay key'})),
+  {id:'accept-canonical-with-paydigest-line',mutation:'accept.sig = callee signature over the pre-r7 canonical that has a payDigest line between chansDigest and createdAt',signedCanonical:oldCanonAccept.text,sig:oldCanonAccept.sig,recoveredUnderNewCanonical:oldCanonRecovered,expect:'silent_reject: under the nine-line canonical the recovered signer != callee'},
   {id:'envelope-signer-mismatch',mutation:'outer signed envelope from callee but offer.from is caller',expect:'silent_reject'},
   {id:'control-proto-absent',mutation:'delete ringing.proto',expect:'silent_reject'},
   {id:'control-proto-3',mutation:'reject.proto=3',expect:'silent_reject'},
   {id:'reject-reason-invalid',mutation:'reject.reason="other"',expect:'silent_reject'},
   {id:'oversize',mutation:'serialized UTF-8 bytes=16385',expect:'silent_reject'}]},
- 'crypto/canonical.json':{source:'§79.3, §96.1, §108.3–108.7',testOnlyAccounts:{caller:low(caller),callee:low(callee)},auth:authVectors,pay:payVectors,offer:{canonical:offerText,canonicalUtf8Hex:Buffer.from(offerText).toString('hex'),canonicalSha256:sha(offerText),sig:offer.sig,recovered:verifyMessage(offerText,offer.sig).toLowerCase(),chansText:offerChansText,chansDigest:sha(offerChansText)},accept:{canonical:acceptText,canonicalUtf8Hex:Buffer.from(acceptText).toString('hex'),canonicalSha256:sha(acceptText),sig:accept.sig,recovered:verifyMessage(acceptText,accept.sig).toLowerCase(),offerSigSha256:sha(offer.sig),chansText:acceptChansText,chansDigest:sha(acceptChansText),payText,payDigest:sha(payText)},endFrame:{canonical:frameText,canonicalUtf8Hex:Buffer.from(frameText).toString('hex'),canonicalSha256:sha(frameText),sig:frameSig,recovered:verifyMessage(frameText,frameSig).toLowerCase()}},
+ 'crypto/canonical.json':{source:'§79.3, §96.1, §108.3–108.7; r7: accept canonical has nine lines (no payDigest); pay sign text lives in wire/listen-pay.json',testOnlyAccounts:{caller:low(caller),callee:low(callee)},auth:authVectors,relayArmorSha256:Object.fromEntries(roles.map(r=>[r,sha(relayArmor[r])])),relayKeyIds:relayKeyId,offer:{canonical:offerText,canonicalUtf8Hex:Buffer.from(offerText).toString('hex'),canonicalSha256:sha(offerText),sig:offer.sig,recovered:verifyMessage(offerText,offer.sig).toLowerCase(),chansText:offerChansText,chansDigest:sha(offerChansText)},accept:{canonical:acceptText,canonicalUtf8Hex:Buffer.from(acceptText).toString('hex'),canonicalSha256:sha(acceptText),sig:accept.sig,recovered:verifyMessage(acceptText,accept.sig).toLowerCase(),offerSigSha256:sha(offer.sig),chansText:acceptChansText,chansDigest:sha(acceptChansText)},endFrame:{canonical:frameText,canonicalUtf8Hex:Buffer.from(frameText).toString('hex'),canonicalSha256:sha(frameText),sig:frameSig,recovered:verifyMessage(frameText,frameSig).toLowerCase()}},
  'crypto/negative.json':{source:'§79.3–79.5, §96.1, §108.7',cases:[
   {id:'auth-channel-swap',mutation:'use cv.auth at cV',expect:'reject'},
   {id:'auth-wrong-from',mutation:'set cv.auth.from to callee without resigning',expect:'reject'},
@@ -270,7 +514,7 @@ const output={
   {id:'armor-tamper',mutation:'replace cv.tempPgpArmor with cV.tempPgpArmor',expect:'reject'},
   {id:'offer-key-tamper',mutation:'replace offer.cv.key with offer.cV.key',expect:'reject'},
   {id:'offer-to-tamper',mutation:'replace offer.to with caller address',expect:'reject'},
-  {id:'accept-pay-tamper',mutation:'replace accept.cv_pay.maxBytes with 1',expect:'reject'},
+  {id:'offer-relayArmor-tamper',mutation:'replace offer.cv.relayArmor with offer.cV.relayArmor without re-signing',expect:'reject'},
   {id:'frame-replay',mutation:'deliver same authenticated seq=1 twice',expect:'second_discard'},
   {id:'frame-old-seq',mutation:'after accepted seq=2 deliver seq=1',expect:'discard'},
   {id:'frame-wrong-peer',mutation:'sign frame with callee while from remains caller',expect:'discard'},
@@ -315,19 +559,22 @@ const output={
   {seq:2,headerHex:mediaHeader(2),expect:'duplicate discarded'},
   {seq:1,headerHex:mediaHeader(1),expect:'late nonduplicate accepted within fixed buffer window'},
   {seq:4294967295,headerHex:mediaHeader(4294967295),expect:'reject: sender must end before this seq'}]},
- 'lifecycle/state.json':{source:'§40–43, §79, §103–107, §110, §116, §126, voice rule §7, owner 2026-12-02',cases:[
+ 'lifecycle/state.json':{source:'§40–43, §79, §103–107, §110, §116, §126, voice rule §7, owner 2026-12-02; r7 B6 §3, §6 (F7), §13, protocol §5A (F7, preconnect cancel)',cases:[
   {id:'offer-to-ringing',steps:['verify signed offer','check expiry and replay key','record durable replay key','ring once'],expect:'ringing'},
   {id:'no-offer-lockscreen',steps:['answer tapped','wait at most 10s for verified offer','none arrives'],expect:'local end; no false connected'},
   {id:'answer-locked',steps:['verify offer','answer tapped while uiUnlocked=false','host wait item + incomingCallBind','PWA unlock','success ACK','resume answer intent','authorize','Prepare and sign accept','four ready'],expect:'no premature uplink'},
-  {id:'callback-before-channels',steps:['verified offer','callee signs accept and pay','send callback via chat route','caller verifies','each side listens on own two channels','each side proactively probes peer receive sid and sends first ready','four ready verified'],expect:'connected after channel readiness'},
+  {id:'callback-before-channels',steps:['verified offer (format and relay public-key check pass)','callee opens ev/eV listens with its own pay and waits for both voice_ready','callee signs accept (no pay) and sends callback via chat route','caller verifies accept (format and relay public-key check pass on both relayArmor)','caller opens cv/cV listens, waits for both voice_ready, sends first ready to the relay announced in accept','callee sends its own ready only after a verified caller ready','four ready verified'],expect:'connected after channel readiness; the relay handle is the announced one, no blind probing'},
   {id:'authenticated-hangup',steps:['active','receive CVC2 control voice_end_v1','verify EIP-191 peer, call/session, seq, at','end local and remote system call','forget owned keys'],expect:'immediate peer end'},
-  {id:'preconnect-end-after-active',steps:['active','receive valid old chat route voice_end_v1 for same call'],expect:'ignore as stale preconnect control; remain active'},
+  {id:'f7-peer-end-after-active',steps:['active','receive on the main mailbox a plaintext nine-key voice_end_v1 (type, proto 4, callId, sessionId, from, to, createdAt, expiresAt, timestamp) whose outer signer is the peer of this call, callId and sessionId equal this call, to is the local account and the time window holds'],expect:'accept: end the call and forget own keys (F7, B6 §6; the end reason follows each platform existing mapping, no new reason code); this is not authenticated_peer_end'},
+   {id:'chat-end-after-active-fails-a-condition',steps:['active','receive a chat-route voice_end_v1 that breaks one of the four F7 conditions (signer is not the call peer, or callId/sessionId differ, or to is not local, or outside the time window) or closed-set/proto check'],expect:'silent discard; remain active'},
+   {id:'chat-ringing-reject-timeout-after-active',steps:['active','receive a chat-route ringing, reject or timeout control for the same call'],expect:'reject (not_preconnect); remain active; only voice_end_v1 under the four F7 conditions is accepted after active'},
   {id:'multi-channel-duplicate-end',steps:['active','caller sends to ev and optionally eV','callee receives valid end on ev','receive same intent on eV'],expect:'end and cleanup exactly once'},
   {id:'unauthenticated-hangup',steps:['active','receive bad sig or wrong peer/seq/at control'],expect:'silent discard; remain active'},
-  {id:'connection-loss',steps:['active','8s without peer frames: reconnect same session via new random entry','1/2/4/8s backoff','25s no peer frame and no accepted local uplink'],expect:'end connection_lost and forget'},
+  {id:'connection-loss',steps:['active','8s without peer frames: relisten the same sid on the same relay handle via a new random entry (voice_unlisten first, F1; no node-table lookup, no relay change)','1/2/4/8s backoff','25s no peer frame and no accepted local uplink'],expect:'end connection_lost and forget'},
+   {id:'relay-handle-lost',steps:['active','the same relay handle fails on three consecutive entries without voice_ready, or the handle is missing from memory','end locally as connection_lost and forget own keys','send one plaintext nine-key voice_end_v1 (proto 4) to the peer main mailbox, best effort, once, not blocking the local end'],expect:'F7 sender behaviour (B6 §6); no new type, field, reason code, text or screen; while voice_ready still arrives after active this is not counted as a failure'},
   {id:'late-hangup',steps:['local ended and keys forgotten','old authenticated hangup arrives'],expect:'no resurrection; no duplicate echo'},
   {id:'reject',steps:['ringing','decline','send authenticated preconnect reject if verified temp key','end CallKit/Telecom','forget own keys'],expect:'no live RINGING'},
-  {id:'cancel-before-accept',steps:['offer sent','callee temp PGP unavailable','caller cancels locally','forget own sid'],expect:'no unprotected end sent'},
+  {id:'cancel-before-accept',steps:['offer sent','callee temp PGP unavailable','caller cancels locally','forget own sid'],expect:'no temp-PGP-protected end sent; send one plaintext nine-key voice_end_v1 (proto 4, outer user-PGP envelope, NoPush) to callee per protocol §5A'},
   {id:'setup-timeout',steps:['offer sent','60s elapsed before accept or ready','end locally','late accept arrives'],expect:'no resurrection; active 25s rule not used'},
   {id:'process-restart',steps:['active','process restart'],expect:'no private key recovery; stale call cannot reconnect'}],mediaSeq:[
   {seq:0,expect:'accept first media frame'},
@@ -348,6 +595,7 @@ for (const [name,value] of Object.entries(output)) {
 const entries=Object.keys(output).sort().map(name=>`${sha(fs.readFileSync(path.join(root,'vectors',name)))}  vectors/${name}`);
 entries.push(`${sha(fs.readFileSync(path.join(root,'fixtures/test-only-pgp.json')))}  fixtures/test-only-pgp.json`);
 entries.push(`${sha(fs.readFileSync(path.join(root,'fixtures/native-accept-inner.json')))}  fixtures/native-accept-inner.json`);
+entries.push(`${sha(fs.readFileSync(path.join(root,'fixtures/test-only-relay-pgp.json')))}  fixtures/test-only-relay-pgp.json`);
 entries.push(`${sha(fs.readFileSync(path.join(root,'generate.mjs')))}  generate.mjs`);
 entries.push(`${sha(fs.readFileSync(path.join(root,'media-vectors.mjs')))}  media-vectors.mjs`);
 if (fs.existsSync(path.join(root,'vectors/relay/si-interop-result.json'))) entries.push(`${sha(fs.readFileSync(path.join(root,'vectors/relay/si-interop-result.json')))}  vectors/relay/si-interop-result.json`);
