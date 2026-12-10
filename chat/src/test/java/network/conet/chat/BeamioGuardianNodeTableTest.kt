@@ -44,11 +44,11 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
     private val rootB = "0x" + "b".repeat(64)
     private val block = 254L // head 256 − 2 confirmations
     private val min = 60_000L
+    private lateinit var io: BeamioGuardianNodeWatchIo
 
     @Before
     fun setUp() {
         BeamioGuardianNodeWatch.resetForTests()
-        BeamioGuardianNodeWatch.pause = { }
     }
 
     @After
@@ -112,19 +112,22 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
         Pair(200, JSONObject().put("jsonrpc", "2.0").put("id", 1).put("result", result).toString())
 
     private fun serve(chain: Chain) {
-        BeamioGuardianNodeWatch.transport = { endpoint, body ->
-            val req = JSONObject(body)
-            val params = req.getJSONArray("params")
-            when (req.getString("method")) {
-                "eth_call" -> {
-                    chain.calls += params.getString(1)
-                    val start = params.getJSONObject(0).getString("data").substring(10, 74).toInt(16)
-                    chain.pages[start]?.let { reply(it.hex()) } ?: Pair(500, "")
+        io = BeamioGuardianNodeWatchIo(
+            transport = { endpoint, body ->
+                val req = JSONObject(body)
+                val params = req.getJSONArray("params")
+                when (req.getString("method")) {
+                    "eth_call" -> {
+                        chain.calls += params.getString(1)
+                        val start = params.getJSONObject(0).getString("data").substring(10, 74).toInt(16)
+                        chain.pages[start]?.let { reply(it.hex()) } ?: Pair(500, "")
+                    }
+                    "eth_getProof" -> chain.roots[endpoint]?.let { reply(JSONObject().put("storageHash", it)) } ?: Pair(500, "")
+                    else -> Pair(500, "")
                 }
-                "eth_getProof" -> chain.roots[endpoint]?.let { reply(JSONObject().put("storageHash", it)) } ?: Pair(500, "")
-                else -> Pair(500, "")
-            }
-        }
+            },
+            pause = {},
+        )
     }
 
     private fun good(ip: String) = SiNode(ip, subkeyId, "r1", armor)
@@ -153,7 +156,7 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
         val second = listOf(Row(subkeyId, "198.18.1.1"))
         val chain = Chain(mapOf(0 to page(first), 100 to page(second)), emptyMap())
         serve(chain)
-        val got = BeamioGuardianNodeWatch.readAll(block)
+        val got = BeamioGuardianNodeWatch.readAll(block, io)
         assertNotNull(got)
         assertEquals(101, got!!.size)
         assertEquals(listOf("0xfe", "0xfe"), chain.calls)
@@ -163,7 +166,7 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
     fun aFailedPageRefusesTheWholeTable() {
         val first = (0 until 100).map { Row(subkeyId, "198.18.0.${it + 1}") }
         serve(Chain(mapOf(0 to page(first)), emptyMap()))
-        assertNull(BeamioGuardianNodeWatch.readAll(block))
+        assertNull(BeamioGuardianNodeWatch.readAll(block, io))
     }
 
     @Test
@@ -173,7 +176,7 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
         val second = listOf(Row(subkeyId, "198.18.1.1"))
         val chain = Chain(mapOf(0 to page(first), 100 to page(second)), emptyMap())
         serve(chain)
-        val got = BeamioGuardianNodeWatch.readAll(block)
+        val got = BeamioGuardianNodeWatch.readAll(block, io)
         assertEquals(listOf("198.18.0.1", "198.18.1.1"), got?.map { it.ip })
         assertEquals(armor, got!![0].armoredPublicKey)
         assertEquals(2, chain.calls.size)
@@ -204,11 +207,11 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
     @Test
     fun theStorageRootMustAgreeOnBothOfficialRpcs() {
         serve(Chain(emptyMap(), mapOf(rpc1 to rootA, publicRpc to rootA)))
-        assertTrue(BeamioGuardianNodeWatch.rootsAgree(block, rootA))
+        assertTrue(BeamioGuardianNodeWatch.rootsAgree(block, rootA, io))
         serve(Chain(emptyMap(), mapOf(rpc1 to rootA, publicRpc to rootB)))
-        assertFalse(BeamioGuardianNodeWatch.rootsAgree(block, rootA))
+        assertFalse(BeamioGuardianNodeWatch.rootsAgree(block, rootA, io))
         serve(Chain(emptyMap(), mapOf(rpc1 to rootA)))
-        assertFalse(BeamioGuardianNodeWatch.rootsAgree(block, rootA))
+        assertFalse(BeamioGuardianNodeWatch.rootsAgree(block, rootA, io))
     }
 
     // ---- Relay public-key check: a miss refreshes once on demand, then judges again -----------
@@ -279,8 +282,6 @@ fUPhBsYBAMLtp2VLC94reByOwYIIz7VE0qQZdhO10GqZjkp/6bIJ
 }
 
 internal fun BeamioGuardianNodeWatch.resetForTests() {
-    transport = null
-    pause = { Thread.sleep(it) }
     pendingShrink = null
     lastFullRead = 0L
     lastOnDemand = 0L

@@ -40,6 +40,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * leave [BeamioEntryPool] at once; new ones enter only after a probe.
  * Polls only while the SDK is active (driven by the pool).
  */
+internal class BeamioGuardianNodeWatchIo(
+    val transport: (String, String) -> Pair<Int, String>?,
+    val pause: (Long) -> Unit,
+)
+
 object BeamioGuardianNodeWatch {
     private const val TAG = "BeamioGuardian"
     private const val CONTRACT = "0xBC6b53065b5647261396d002bDBA0d3396E0722f"
@@ -69,6 +74,11 @@ object BeamioGuardianNodeWatch {
     private const val ON_DEMAND_COOLDOWN_MS = 60_000L
     private const val PREFS = "beamio_guardian_watch"
 
+    private val productionIo = BeamioGuardianNodeWatchIo(
+        transport = ::postOverHttp,
+        pause = { Thread.sleep(it) },
+    )
+
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "conet-guardian-watch").apply { isDaemon = true }
     }
@@ -85,12 +95,6 @@ object BeamioGuardianNodeWatch {
     @Volatile @VisibleForTesting internal var notBefore = 0L
     @Volatile @VisibleForTesting internal var proofUnsupported = false
     @VisibleForTesting internal var pendingShrink: Pair<Int, Long>? = null
-
-    /** RPC POST seam for tests: (endpoint, JSON body) to (HTTP status, text), or null for no answer. Null field = the real network. */
-    @Volatile internal var transport: ((String, String) -> Pair<Int, String>?)? = null
-
-    /** Wait between page retries. Tests replace it with a no-op. */
-    internal var pause: (Long) -> Unit = { Thread.sleep(it) }
 
     /** One decoded page: the rows that pass the per-row rules, and the raw row count that drives paging. */
     internal class Page(val nodes: List<SiNode>, val raw: Int)
@@ -367,9 +371,9 @@ object BeamioGuardianNodeWatch {
             ?.removePrefix("0x")?.toLongOrNull(16)
 
     /** The contract's storage hash at [block], from [endpoint] when given, else from the first RPC that answers. */
-    private fun storageRoot(block: Long, endpoint: String? = null): Rpc {
+    private fun storageRoot(block: Long, endpoint: String? = null, io: BeamioGuardianNodeWatchIo = productionIo): Rpc {
         val params = JSONArray().put(CONTRACT).put(JSONArray()).put(hexQ(block))
-        return when (val r = if (endpoint == null) rpc("eth_getProof", params) else rpcVia(endpoint, "eth_getProof", params)) {
+        return when (val r = if (endpoint == null) rpc("eth_getProof", params, io) else rpcVia(endpoint, "eth_getProof", params, io)) {
             is Rpc.Ok -> {
                 val h = (r.value as? JSONObject)?.optString("storageHash").orEmpty()
                 if (h.length == 66 && h.startsWith("0x")) Rpc.Ok(h.lowercase()) else Rpc.Failed
@@ -379,8 +383,8 @@ object BeamioGuardianNodeWatch {
     }
 
     /** B6 §3 ③: the storage root at [block] must come back from every official RPC and equal [expect]. A missing answer fails. */
-    internal fun rootsAgree(block: Long, expect: String): Boolean =
-        expect.isNotEmpty() && RPCS.all { endpoint -> (storageRoot(block, endpoint) as? Rpc.Ok)?.value == expect }
+    internal fun rootsAgree(block: Long, expect: String, io: BeamioGuardianNodeWatchIo = productionIo): Boolean =
+        expect.isNotEmpty() && RPCS.all { endpoint -> (storageRoot(block, endpoint, io) as? Rpc.Ok)?.value == expect }
 
     private fun contractTouched(from: Long, to: Long): Boolean? {
         var a = from + 1
@@ -407,7 +411,7 @@ object BeamioGuardianNodeWatch {
      * Every page at [block], or null. A partial list never reaches the table. Paging advances by the raw row count, so a row
      * that fails the per-row rules does not end the read.
      */
-    internal fun readAll(block: Long): List<SiNode>? {
+    internal fun readAll(block: Long, io: BeamioGuardianNodeWatchIo = productionIo): List<SiNode>? {
         val all = ArrayList<SiNode>()
         val seen = HashSet<String>()
         var start = 0
@@ -416,12 +420,12 @@ object BeamioGuardianNodeWatch {
             for (attempt in 1..3) {
                 val data = "0x$GET_ALL_NODES${start.toString(16).padStart(64, '0')}${PAGE.toString(16).padStart(64, '0')}"
                 val call = JSONObject().put("to", CONTRACT).put("data", data)
-                val hex = (rpc("eth_call", JSONArray().put(call).put(hexQ(block))) as? Rpc.Ok)?.value as? String
+                val hex = (rpc("eth_call", JSONArray().put(call).put(hexQ(block)), io) as? Rpc.Ok)?.value as? String
                 val bytes = hex?.takeIf { it.startsWith("0x") && it.length % 2 == 0 }
                     ?.removePrefix("0x")?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
                 page = bytes?.let { decode(it) }
                 if (page != null) break
-                pause(1_000L * attempt)
+                io.pause(1_000L * attempt)
             }
             val got = page ?: return null
             if (got.raw == 0) return all
@@ -432,18 +436,18 @@ object BeamioGuardianNodeWatch {
         return null
     }
 
-    private fun rpc(method: String, params: JSONArray): Rpc {
+    private fun rpc(method: String, params: JSONArray, io: BeamioGuardianNodeWatchIo = productionIo): Rpc {
         for (endpoint in RPCS) {
-            val r = rpcVia(endpoint, method, params)
+            val r = rpcVia(endpoint, method, params, io)
             if (r != Rpc.Failed) return r
         }
         return Rpc.Failed
     }
 
     /** One call at one endpoint: a value, [Rpc.Unsupported] when the node lacks the method, or [Rpc.Failed]. */
-    private fun rpcVia(endpoint: String, method: String, params: JSONArray): Rpc {
+    private fun rpcVia(endpoint: String, method: String, params: JSONArray, io: BeamioGuardianNodeWatchIo = productionIo): Rpc {
         val payload = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params).toString()
-        val reply = runCatching { post(endpoint, payload) }.getOrNull() ?: return Rpc.Failed
+        val reply = runCatching { io.transport(endpoint, payload) }.getOrNull() ?: return Rpc.Failed
         if (reply.first !in 200..299) return Rpc.Failed
         val obj = try { JSONObject(reply.second) } catch (_: Exception) { return Rpc.Failed }
         val err = obj.optJSONObject("error")
@@ -459,9 +463,8 @@ object BeamioGuardianNodeWatch {
         return if (result != null && result != JSONObject.NULL) Rpc.Ok(result) else Rpc.Failed
     }
 
-    /** The POST itself: the test seam when set, else the real network. Null when no connection can be made. */
-    private fun post(endpoint: String, payload: String): Pair<Int, String>? {
-        transport?.let { return it(endpoint, payload) }
+    /** POST one JSON-RPC request to an official endpoint. Null when no connection can be made. */
+    private fun postOverHttp(endpoint: String, payload: String): Pair<Int, String>? {
         val conn = BeamioSiEndpoint.openRegistryRpc(endpoint) ?: return null
         return try {
             conn.requestMethod = "POST"
