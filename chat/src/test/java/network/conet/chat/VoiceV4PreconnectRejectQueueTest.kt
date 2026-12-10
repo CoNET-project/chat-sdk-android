@@ -51,8 +51,6 @@ import java.util.concurrent.atomic.AtomicReference
  * The incoming judgement and its call identifiers are unique to this case. The reject's offer is the frozen wire vector, as in the reject's own tests.
  */
 class VoiceV4PreconnectRejectQueueTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val day = 86_400_000L
     /** The clock of the frozen offer: the offer is valid at this time and expires after it. */
     private val now = 1796256001000L

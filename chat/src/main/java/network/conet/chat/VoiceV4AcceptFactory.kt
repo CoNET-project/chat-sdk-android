@@ -19,9 +19,15 @@ object VoiceV4AcceptFactory {
     /** Caller admission uses the in-memory original, never the bridge's replacement offer as authority. */
     fun verifyReceived(retainedOffer: JSONObject, bridgeOffer: JSONObject, accept: JSONObject,
                        callerEoa: String, nowMs: Long): String? {
+        return verifyReceived(retainedOffer, bridgeOffer, accept, callerEoa, nowMs, null)
+    }
+
+    internal fun verifyReceived(retainedOffer: JSONObject, bridgeOffer: JSONObject, accept: JSONObject,
+                                callerEoa: String, nowMs: Long, verifier: VoiceV4WireVerifier?): String? {
         if (!VoiceV4JsonSame.check(retainedOffer, bridgeOffer)) return "offer_mismatch"
         if (retainedOffer.opt("from") != callerEoa) return "account"
-        return VoiceV4Wire.verifyAccept(retainedOffer, accept, callerEoa, nowMs)
+        return if (verifier == null) VoiceV4Wire.verifyAccept(retainedOffer, accept, callerEoa, nowMs)
+        else verifier.verifyAccept(retainedOffer, accept, callerEoa, nowMs)
     }
 
     /** [evRelay] and [eVRelay] are the callee's receiving relay OpenPGP public armors for ev and eV; they are signed inside the accept. */
@@ -30,6 +36,13 @@ object VoiceV4AcceptFactory {
         offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject, evRelay: String, eVRelay: String,
         calleeEoa: String, nowMs: Long, notAfter: Long, maxBytes: Long, maxSeconds: Long,
         sign: (String) -> String?,
+    ): JSONObject = create(offer, evPrepared, eVPrepared, evRelay, eVRelay, calleeEoa, nowMs,
+        notAfter, maxBytes, maxSeconds, sign, null)
+
+    internal fun create(
+        offer: JSONObject, evPrepared: JSONObject, eVPrepared: JSONObject, evRelay: String, eVRelay: String,
+        calleeEoa: String, nowMs: Long, notAfter: Long, maxBytes: Long, maxSeconds: Long,
+        sign: (String) -> String?, verifier: VoiceV4WireVerifier?,
     ): JSONObject {
         fun fail(code: String) = JSONObject().put("ok", false).put("error", code)
         try {
@@ -38,7 +51,9 @@ object VoiceV4AcceptFactory {
             if (!CallKeyJudgeFlow.shared.passed(calleeEoa, offer.optString("callId"), offer.optString("sessionId"), nowMs)) {
                 return fail("not_approved")
             }
-            VoiceV4Wire.verifyOffer(offer, calleeEoa, nowMs)?.let { err ->
+            val offerFailure = if (verifier == null) VoiceV4Wire.verifyOffer(offer, calleeEoa, nowMs)
+                else verifier.verifyOffer(offer, calleeEoa, nowMs)
+            offerFailure?.let { err ->
                 return fail(if (err == VoiceV4Wire.RELAY_KEY_CHECK_FAILED) err else "offer:$err")
             }
             val expires = offer.getLong("expiresAt")
@@ -71,7 +86,9 @@ object VoiceV4AcceptFactory {
                 .put("ev", ev).put("eV", eV)
             val canonical = VoiceV4Wire.acceptCanonical(offer, accept)
             accept.put("sig", sign(canonical) ?: return fail("sign_failed"))
-            VoiceV4Wire.verifyAccept(offer, accept, offer.getString("from"), nowMs)?.let { return fail(it) }
+            val acceptFailure = if (verifier == null) VoiceV4Wire.verifyAccept(offer, accept, offer.getString("from"), nowMs)
+                else verifier.verifyAccept(offer, accept, offer.getString("from"), nowMs)
+            acceptFailure?.let { return fail(it) }
             return JSONObject().put("ok", true).put("accept", accept)
                 .put("offerSigSha256", offerSigSha256(offer))
         } catch (_: Exception) {

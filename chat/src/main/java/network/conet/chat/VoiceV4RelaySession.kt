@@ -21,8 +21,20 @@ class VoiceV4RelaySession private constructor(
     companion object {
         /** The retained offer and accept must pass complete signature and payment verification first. */
         fun open(offer: JSONObject, accept: JSONObject, localEoa: String, nowMs: Long): VoiceV4RelaySession? {
+            return open(offer, accept, localEoa, nowMs, null)
+        }
+
+        internal fun open(
+            offer: JSONObject,
+            accept: JSONObject,
+            localEoa: String,
+            nowMs: Long,
+            verifier: VoiceV4WireVerifier?,
+        ): VoiceV4RelaySession? {
             if (localEoa != offer.optString("from") && localEoa != offer.optString("to")) return null
-            if (VoiceV4Wire.verifyAccept(offer, accept, offer.optString("from"), nowMs) != null) return null
+            val failure = if (verifier == null) VoiceV4Wire.verifyAccept(offer, accept, offer.optString("from"), nowMs)
+                else verifier.verifyAccept(offer, accept, offer.optString("from"), nowMs)
+            if (failure != null) return null
             val caller = localEoa == offer.optString("from")
             val source = if (caller) offer else accept
             val roles = if (caller) listOf("cv", "cV") else listOf("ev", "eV")

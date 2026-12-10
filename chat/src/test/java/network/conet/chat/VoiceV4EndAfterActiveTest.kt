@@ -20,8 +20,6 @@ import org.junit.Test
  * the time window holds). Ringing, reject and timeout stay refused after the answer. Each refusal names the rule it pins.
  */
 class VoiceV4EndAfterActiveTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val peer = SENDER
     private val stranger = "0x" + "4".repeat(40)
     private val offerExpiresAt = NOW + 900_000
@@ -184,7 +182,7 @@ class VoiceV4EndAfterActiveTest {
         val callId = offer.getString("callId")
         val sessionId = offer.getString("sessionId")
         val now = offer.getLong("createdAt") + 1000
-        assertNull(VoiceV4OutgoingGuard.check(offer.toString(), me, target, now))
+        assertNull(VoiceV4RelayTestFixtures.checkOutgoing(offer.toString(), me, target, now))
         VoiceV4CallStage.markActive(callId, sessionId)
         assertNull(admit(frame(from = target, to = me, callId = callId, sessionId = sessionId, now = now), outer = target, local = me, now = now))
         assertEquals("not_preconnect", admit(frame(from = stranger, to = me, callId = callId, sessionId = sessionId, now = now), outer = stranger, local = me, now = now))

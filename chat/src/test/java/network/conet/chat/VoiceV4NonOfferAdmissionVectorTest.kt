@@ -15,8 +15,6 @@ import org.junit.Test
  * [VoiceV4Wire.verifyAccept] by `layer` (D91 cont.3 / protocol 5A).
  */
 class VoiceV4NonOfferAdmissionVectorTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val shared: JSONObject by lazy {
         JSONObject(
             javaClass.classLoader!!
@@ -88,7 +86,7 @@ class VoiceV4NonOfferAdmissionVectorTest {
             val err = when (layer) {
                 "host_accept" -> {
                     requireNotNull(offer) { "$id host_accept requires offer" }
-                    VoiceV4Wire.verifyAccept(offer, inner, caseLocalEoa, caseNowMs)
+                    VoiceV4RelayTestFixtures.verifyAccept(offer, inner, caseLocalEoa, caseNowMs)
                 }
                 "sdk_inbound" -> VoiceV4InboundAdmission.admit(inner, outerFrom, caseLocalEoa, caseNowMs)
                 else -> fail("unknown layer $layer in $id") as Nothing

@@ -1,8 +1,8 @@
 package network.conet.chat
 
 import org.json.JSONObject
-import org.junit.rules.ExternalResource
 import java.util.Base64
+import network.conet.chat.nativekey.VoiceOfferDecrypt
 
 /**
  * Installs the voice-v4 conformance export's synthetic infrastructure node table and
@@ -33,22 +33,59 @@ object VoiceV4RelayTestFixtures {
         (0 until mb.length()).map { mb.getJSONObject(it).getString("keyID").uppercase() }.toSet()
     }
 
-    fun install() {
-        VoiceV4Wire.relayNodeLoader = { nodes }
-        VoiceV4Wire.relayRefreshOnce = {}
-        VoiceV4Wire.mailboxKeyLoader = { _, _ -> mailboxKeyIds }
-    }
+    internal fun verifier(
+        nodeRows: List<BeamioChatPgpStore.SiNode> = nodes,
+        excludedMailboxKeyIds: Set<String> = mailboxKeyIds,
+        refresh: () -> Unit = {},
+    ): VoiceV4WireVerifier = VoiceV4WireVerifier(
+        relayNodeLoader = { nodeRows },
+        relayRefreshOnce = refresh,
+        mailboxKeyLoader = { _, _ -> excludedMailboxKeyIds },
+    )
 
-    fun clear() {
-        VoiceV4Wire.relayNodeLoader = null
-        VoiceV4Wire.relayRefreshOnce = null
-        VoiceV4Wire.mailboxKeyLoader = null
-        VoiceV4Wire.clearBoundContext()
-        VoiceV4Wire.clearPeerRoutes()
-    }
+    fun verifyOffer(offer: JSONObject, localEoa: String, nowMs: Long): String? =
+        verifier().verifyOffer(offer, localEoa, nowMs)
 
-    fun rule(): ExternalResource = object : ExternalResource() {
-        override fun before() = install()
-        override fun after() = clear()
-    }
+    fun verifyAccept(offer: JSONObject, accept: JSONObject, localEoa: String, nowMs: Long): String? =
+        verifier().verifyAccept(offer, accept, localEoa, nowMs)
+
+    fun verifyReceivedAccept(
+        retainedOffer: JSONObject,
+        bridgeOffer: JSONObject,
+        accept: JSONObject,
+        callerEoa: String,
+        nowMs: Long,
+    ): String? = VoiceV4AcceptFactory.verifyReceived(retainedOffer, bridgeOffer, accept, callerEoa, nowMs, verifier())
+
+    fun createAccept(
+        offer: JSONObject,
+        evPrepared: JSONObject,
+        eVPrepared: JSONObject,
+        evRelay: String,
+        eVRelay: String,
+        calleeEoa: String,
+        nowMs: Long,
+        notAfter: Long,
+        maxBytes: Long,
+        maxSeconds: Long,
+        sign: (String) -> String?,
+    ): JSONObject = VoiceV4AcceptFactory.create(
+        offer, evPrepared, eVPrepared, evRelay, eVRelay, calleeEoa, nowMs,
+        notAfter, maxBytes, maxSeconds, sign, verifier(),
+    )
+
+    fun openRelaySession(offer: JSONObject, accept: JSONObject, localEoa: String, nowMs: Long): VoiceV4RelaySession? =
+        VoiceV4RelaySession.open(offer, accept, localEoa, nowMs, verifier())
+
+    fun checkOutgoing(payload: String, localEoa: String, targetEoa: String, nowMs: Long): String? =
+        VoiceV4OutgoingGuard.check(payload, localEoa, targetEoa, nowMs, verifier())
+
+    fun verifyOfferDecrypt(result: VoiceOfferDecrypt.Result, localEoa: String, nowMs: Long): VoiceOfferDecrypt.V4Result =
+        VoiceOfferDecrypt.verifyV4(result, localEoa, nowMs, verifier())
+
+    fun matchesOutgoing(payload: JSONObject, retainedOffer: JSONObject, localEoa: String, nowMs: Long): Boolean =
+        VoiceV4NativePayload.matchesOutgoing(payload, retainedOffer, localEoa, nowMs, verifier())
+
+    fun matchesIncoming(payload: JSONObject, retainedOffer: JSONObject, localEoa: String, nowMs: Long): Boolean =
+        VoiceV4NativePayload.matchesIncoming(payload, retainedOffer, localEoa, nowMs, verifier())
 }

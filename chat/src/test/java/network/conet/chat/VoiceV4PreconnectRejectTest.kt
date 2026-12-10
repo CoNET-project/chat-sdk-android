@@ -40,8 +40,6 @@ import java.util.Date
  * (`voiceV4PreparePreconnectReject`) needs a Context and the shared OpenPGP host, so the JVM cases run the seam behind it.
  */
 class VoiceV4PreconnectRejectTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val day = 86_400_000L
     /** The clock of the frozen offer: the offer is valid at this time and expires after it. */
     private val now = 1796256001000L
@@ -319,22 +317,14 @@ class VoiceV4PreconnectRejectTest {
      * reject so I-6 can seal it after the key gate.
      */
     @Test fun relayKeyCheckFailedStillPreparesDeclined() {
-        val prevLoader = VoiceV4Wire.relayNodeLoader
-        val prevRefresh = VoiceV4Wire.relayRefreshOnce
-        try {
-            VoiceV4Wire.relayNodeLoader = { emptyList() }
-            VoiceV4Wire.relayRefreshOnce = {}
-            assertEquals(
-                VoiceV4Wire.RELAY_KEY_CHECK_FAILED,
-                VoiceV4Wire.verifyOffer(offer, local, now),
-            )
-            assertNull(VoiceV4Wire.verifyOfferWireFailureCode(offer, local, now))
-            assertFalse(VoiceV4Wire.offerRelayKeyCheckPasses(offer, local))
-            assertNotNull(prepare(reason = "declined"))
-            assertNotNull(prepare(reason = "busy"))
-        } finally {
-            VoiceV4Wire.relayNodeLoader = prevLoader
-            VoiceV4Wire.relayRefreshOnce = prevRefresh
-        }
+        val verifier = VoiceV4RelayTestFixtures.verifier(nodeRows = emptyList())
+        assertEquals(
+            VoiceV4Wire.RELAY_KEY_CHECK_FAILED,
+            verifier.verifyOffer(offer, local, now),
+        )
+        assertNull(VoiceV4Wire.verifyOfferWireFailureCode(offer, local, now))
+        assertFalse(verifier.offerRelayKeyCheckPasses(offer, local))
+        assertNotNull(prepare(reason = "declined"))
+        assertNotNull(prepare(reason = "busy"))
     }
 }

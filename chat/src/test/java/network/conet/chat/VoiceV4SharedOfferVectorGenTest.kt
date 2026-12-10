@@ -14,8 +14,6 @@ import org.junit.Test
  * as a regression that the recovered address is the other TEST ONLY account.
  */
 class VoiceV4SharedOfferVectorGenTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     @Test
     fun otherKeySigForSharedRejectSigNotFrom() {
         val fixture = JSONObject(
@@ -33,8 +31,8 @@ class VoiceV4SharedOfferVectorGenTest {
         offer.put("sig", sig)
         assertEquals(
             "signature",
-            VoiceV4Wire.verifyOffer(offer, offer.getString("to"), 1796256001000L),
+            VoiceV4RelayTestFixtures.verifyOffer(offer, offer.getString("to"), 1796256001000L),
         )
-        assertNull(VoiceV4Wire.verifyOffer(fixture.getJSONObject("offer"), offer.getString("to"), 1796256001000L))
+        assertNull(VoiceV4RelayTestFixtures.verifyOffer(fixture.getJSONObject("offer"), offer.getString("to"), 1796256001000L))
     }
 }

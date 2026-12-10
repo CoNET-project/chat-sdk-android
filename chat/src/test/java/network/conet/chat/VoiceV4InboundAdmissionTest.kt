@@ -10,8 +10,6 @@ import org.junit.Test
 
 /** Product [VoiceV4InboundAdmission] + retain registry (protocol 5A / D91 cont.3). */
 class VoiceV4InboundAdmissionTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val fixture by lazy {
         JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText())
     }
@@ -43,18 +41,10 @@ class VoiceV4InboundAdmissionTest {
         val offer = fixture.getJSONObject("offer")
         val callee = offer.getString("to")
         val now = offer.getLong("createdAt") + 1000
-        val prevLoader = VoiceV4Wire.relayNodeLoader
-        val prevRefresh = VoiceV4Wire.relayRefreshOnce
-        try {
-            VoiceV4Wire.relayNodeLoader = { emptyList() }
-            VoiceV4Wire.relayRefreshOnce = {}
-            assertEquals(VoiceV4Wire.RELAY_KEY_CHECK_FAILED, VoiceV4Wire.verifyOffer(offer, callee, now))
-            assertNull(VoiceV4InboundAdmission.admit(offer, offer.getString("from"), callee, now))
-            assertTrue(VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), now))
-        } finally {
-            VoiceV4Wire.relayNodeLoader = prevLoader
-            VoiceV4Wire.relayRefreshOnce = prevRefresh
-        }
+        val verifier = VoiceV4RelayTestFixtures.verifier(nodeRows = emptyList())
+        assertEquals(VoiceV4Wire.RELAY_KEY_CHECK_FAILED, verifier.verifyOffer(offer, callee, now))
+        assertNull(VoiceV4InboundAdmission.admit(offer, offer.getString("from"), callee, now))
+        assertTrue(VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), now))
     }
 
     @Test

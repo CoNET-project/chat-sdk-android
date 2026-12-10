@@ -4,6 +4,7 @@ import android.content.Context
 import network.conet.chat.BeamioConetChatCallSignal
 import network.conet.chat.VoiceV4CallStage
 import network.conet.chat.VoiceV4Wire
+import network.conet.chat.VoiceV4WireVerifier
 
 /**
  * The narrow decrypt the shell uses to resolve an incoming call offer (2026-11-20, plan B: a call is recognised while the wallet is locked).
@@ -117,13 +118,19 @@ object VoiceOfferDecrypt {
     }
 
     internal fun verifyV4(result: Result, localEoa: String, nowMs: Long): V4Result {
+        return verifyV4(result, localEoa, nowMs, null)
+    }
+
+    internal fun verifyV4(result: Result, localEoa: String, nowMs: Long, verifier: VoiceV4WireVerifier?): V4Result {
         if (result !is Result.Ok) return V4Result.Fail((result as Result.Fail).code)
         val offer = runCatching { org.json.JSONObject(result.signalJson) }.getOrNull() ?: return V4Result.Fail(INVALID_V4_OFFER)
         val sender = VoiceV4Wire.recover(result.envelopeText, result.envelopeSignMessage)
         if (sender == null || sender != result.envelopeFrom || sender != offer.optString("from")) {
             return V4Result.Fail(INVALID_V4_OFFER)
         }
-        VoiceV4Wire.verifyOffer(offer, localEoa, nowMs)?.let { err ->
+        val offerFailure = if (verifier == null) VoiceV4Wire.verifyOffer(offer, localEoa, nowMs)
+            else verifier.verifyOffer(offer, localEoa, nowMs)
+        offerFailure?.let { err ->
             return V4Result.Fail(if (err == VoiceV4Wire.RELAY_KEY_CHECK_FAILED) VoiceV4Wire.RELAY_KEY_CHECK_FAILED else INVALID_V4_OFFER)
         }
         val callId = offer.getString("callId")

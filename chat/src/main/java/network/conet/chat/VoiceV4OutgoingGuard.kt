@@ -4,7 +4,10 @@ import org.json.JSONObject
 
 /** Keeps plain chat voice signaling on the frozen V4 wire shape before signing or posting. */
 internal object VoiceV4OutgoingGuard {
-    fun check(payload: String, localEoa: String, targetEoa: String, nowMs: Long): String? {
+    fun check(payload: String, localEoa: String, targetEoa: String, nowMs: Long): String? =
+        check(payload, localEoa, targetEoa, nowMs, null)
+
+    internal fun check(payload: String, localEoa: String, targetEoa: String, nowMs: Long, verifier: VoiceV4WireVerifier?): String? {
         val signal = BeamioConetChatCallSignal.classify(payload)
         if (signal == null) {
             val raw = runCatching { JSONObject(payload) }.getOrNull()
@@ -29,7 +32,9 @@ internal object VoiceV4OutgoingGuard {
         }
         val valid = when (signal.kind) {
             "offer" -> {
-                val ok = VoiceV4Wire.verifyOffer(obj, targetEoa, nowMs) == null
+                val failure = if (verifier == null) VoiceV4Wire.verifyOffer(obj, targetEoa, nowMs)
+                    else verifier.verifyOffer(obj, targetEoa, nowMs)
+                val ok = failure == null
                 if (ok) {
                     val expiresAt = when (val v = obj.opt("expiresAt")) {
                         is Number -> v.toLong()

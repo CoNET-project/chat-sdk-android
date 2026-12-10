@@ -18,7 +18,6 @@ import org.junit.Test
  */
 class VoiceV4R7FailureValueTest {
     @get:Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
 
     private val loader = requireNotNull(javaClass.classLoader)
 
@@ -66,8 +65,8 @@ class VoiceV4R7FailureValueTest {
                 getJSONObject("cv").put("relayArmor", neg.getString("mutatedRelayArmor"))
                 put("sig", neg.getString("resignedSig"))
             }
-            assertEquals("$id wire offer", "relay_key_check_failed", VoiceV4Wire.verifyOffer(mutated, callee, now))
-            val vr = VoiceOfferDecrypt.verifyV4(wrapOk(mutated), callee, now)
+            assertEquals("$id wire offer", "relay_key_check_failed", VoiceV4RelayTestFixtures.verifyOffer(mutated, callee, now))
+            val vr = network.conet.chat.VoiceV4RelayTestFixtures.verifyOfferDecrypt(wrapOk(mutated), callee, now)
             assertTrue("$id decrypt result", vr is VoiceOfferDecrypt.V4Result.Fail)
             assertEquals("$id decrypt code", "relay_key_check_failed", (vr as VoiceOfferDecrypt.V4Result.Fail).code)
         }
@@ -77,8 +76,8 @@ class VoiceV4R7FailureValueTest {
             getJSONObject("cv").put("relayArmor", notInfra.getString("mutatedRelayArmor"))
             put("sig", notInfra.getJSONObject("offer").getString("resignedSig"))
         }
-        assertEquals("relay_key_check_failed", VoiceV4Wire.verifyOffer(offerNotInfra, callee, now))
-        val vrNotInfra = VoiceOfferDecrypt.verifyV4(wrapOk(offerNotInfra), callee, now) as VoiceOfferDecrypt.V4Result.Fail
+        assertEquals("relay_key_check_failed", VoiceV4RelayTestFixtures.verifyOffer(offerNotInfra, callee, now))
+        val vrNotInfra = network.conet.chat.VoiceV4RelayTestFixtures.verifyOfferDecrypt(wrapOk(offerNotInfra), callee, now) as VoiceOfferDecrypt.V4Result.Fail
         assertEquals("relay_key_check_failed", vrNotInfra.code)
 
         // Video channel cV symmetry when re-signed with an unregistered key.
@@ -86,15 +85,15 @@ class VoiceV4R7FailureValueTest {
             getJSONObject("cV").put("relayArmor", notInfra.getString("mutatedRelayArmor"))
             put("sig", Eip191Signer.sign(ByteArray(32) { 0x11 }, VoiceV4Wire.offerCanonical(this).toByteArray(Charsets.UTF_8))!!)
         }
-        assertEquals("relay_key_check_failed", VoiceV4Wire.verifyOffer(cVNotInfra, callee, now))
+        assertEquals("relay_key_check_failed", VoiceV4RelayTestFixtures.verifyOffer(cVNotInfra, callee, now))
 
         // Closed-set / signature failures keep INVALID_V4_OFFER on decryptVerifiedV4Offer (never relay_key_check_failed).
         val legacy = JSONObject(offer.toString()).apply { getJSONObject("cv").put("relay", "TESTNODE1") }
-        assertNotEquals("relay_key_check_failed", VoiceV4Wire.verifyOffer(legacy, callee, now))
-        val vrLegacy = VoiceOfferDecrypt.verifyV4(wrapOk(legacy), callee, now) as VoiceOfferDecrypt.V4Result.Fail
+        assertNotEquals("relay_key_check_failed", VoiceV4RelayTestFixtures.verifyOffer(legacy, callee, now))
+        val vrLegacy = network.conet.chat.VoiceV4RelayTestFixtures.verifyOfferDecrypt(wrapOk(legacy), callee, now) as VoiceOfferDecrypt.V4Result.Fail
         assertEquals(VoiceOfferDecrypt.INVALID_V4_OFFER, vrLegacy.code)
 
-        val forgedOuter = VoiceOfferDecrypt.verifyV4(wrapOk(offer, ByteArray(32) { 0x33 }, callee), callee, now) as VoiceOfferDecrypt.V4Result.Fail
+        val forgedOuter = network.conet.chat.VoiceV4RelayTestFixtures.verifyOfferDecrypt(wrapOk(offer, ByteArray(32) { 0x33 }, callee), callee, now) as VoiceOfferDecrypt.V4Result.Fail
         assertEquals(VoiceOfferDecrypt.INVALID_V4_OFFER, forgedOuter.code)
     }
 
@@ -123,7 +122,7 @@ class VoiceV4R7FailureValueTest {
                 getJSONObject(targetRole).put("relayArmor", neg.getString("mutatedRelayArmor"))
                 put("sig", neg.getString("resignedSig"))
             }
-            assertEquals("$id verifyAccept", "relay_key_check_failed", VoiceV4Wire.verifyAccept(offer, mutated, caller, now))
+            assertEquals("$id verifyAccept", "relay_key_check_failed", VoiceV4RelayTestFixtures.verifyAccept(offer, mutated, caller, now))
             assertEquals(
                 "$id verifyReceived",
                 "relay_key_check_failed",
@@ -136,19 +135,19 @@ class VoiceV4R7FailureValueTest {
             getJSONObject("ev").put("relayArmor", notInfra.getString("mutatedRelayArmor"))
             put("sig", notInfra.getJSONObject("accept").getString("resignedSig"))
         }
-        assertEquals("relay_key_check_failed", VoiceV4Wire.verifyAccept(offer, acceptNotInfra, caller, now))
+        assertEquals("relay_key_check_failed", VoiceV4RelayTestFixtures.verifyAccept(offer, acceptNotInfra, caller, now))
         assertEquals("relay_key_check_failed", VoiceV4AcceptFactory.verifyReceived(offer, JSONObject(offer.toString()), acceptNotInfra, caller, now))
 
         // Closed-set / signature / old canonical accept errors remain distinct from relay_key_check_failed.
         val missingEv = JSONObject(accept.toString()).apply { getJSONObject("ev").remove("relayArmor") }
-        val errMissing = VoiceV4Wire.verifyAccept(offer, missingEv, caller, now)
+        val errMissing = VoiceV4RelayTestFixtures.verifyAccept(offer, missingEv, caller, now)
         assertNotNull(errMissing)
         assertNotEquals("relay_key_check_failed", errMissing)
 
         val tamperedSig = JSONObject(accept.toString()).apply {
             getJSONObject("ev").put("relayArmor", accept.getJSONObject("eV").getString("relayArmor"))
         }
-        assertEquals("signature", VoiceV4Wire.verifyAccept(offer, tamperedSig, caller, now))
+        assertEquals("signature", VoiceV4RelayTestFixtures.verifyAccept(offer, tamperedSig, caller, now))
     }
 
     @Test

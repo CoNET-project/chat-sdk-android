@@ -18,8 +18,6 @@ import org.junit.Test
  * local payCanonical retention, and voice_channel_ready_v3 relay keyID consistency.
  */
 class VoiceV4R7ClosedSetCanonicalTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
 
     private val loader = requireNotNull(javaClass.classLoader)
 
@@ -47,9 +45,9 @@ class VoiceV4R7ClosedSetCanonicalTest {
         val caller = offer.getString("from")
         val now = offer.getLong("createdAt") + 1_000L
 
-        assertNull(VoiceV4Wire.verifyOffer(offer, callee, now))
+        assertNull(VoiceV4RelayTestFixtures.verifyOffer(offer, callee, now))
         assertTrue(VoiceV4Wire.acceptShape(accept, caller, now))
-        assertNull(VoiceV4Wire.verifyAccept(offer, accept, caller, now))
+        assertNull(VoiceV4RelayTestFixtures.verifyAccept(offer, accept, caller, now))
 
         assertEquals(canonical.getJSONObject("offer").getString("chansDigest"),
             VoiceV4Wire.channelsDigest(listOf("cv" to offer.getJSONObject("cv"), "cV" to offer.getJSONObject("cV"))))
@@ -66,17 +64,17 @@ class VoiceV4R7ClosedSetCanonicalTest {
         // Missing relayArmor or extra legacy relay key must fail closed-set validation before signature check.
         for (role in listOf("cv", "cV")) {
             val missing = JSONObject(offer.toString()).apply { getJSONObject(role).remove("relayArmor") }
-            assertEquals("channel", VoiceV4Wire.verifyOffer(missing, callee, now))
+            assertEquals("channel", VoiceV4RelayTestFixtures.verifyOffer(missing, callee, now))
             val legacy = JSONObject(offer.toString()).apply { getJSONObject(role).put("relay", "TESTNODE1") }
-            assertEquals("channel", VoiceV4Wire.verifyOffer(legacy, callee, now))
+            assertEquals("channel", VoiceV4RelayTestFixtures.verifyOffer(legacy, callee, now))
         }
         for (role in listOf("ev", "eV")) {
             val missing = JSONObject(accept.toString()).apply { getJSONObject(role).remove("relayArmor") }
             assertFalse(VoiceV4Wire.acceptShape(missing, caller, now))
-            assertNotNull(VoiceV4Wire.verifyAccept(offer, missing, caller, now))
+            assertNotNull(VoiceV4RelayTestFixtures.verifyAccept(offer, missing, caller, now))
             val legacy = JSONObject(accept.toString()).apply { getJSONObject(role).put("relay", "TESTNODE1") }
             assertFalse(VoiceV4Wire.acceptShape(legacy, caller, now))
-            assertNotNull(VoiceV4Wire.verifyAccept(offer, legacy, caller, now))
+            assertNotNull(VoiceV4RelayTestFixtures.verifyAccept(offer, legacy, caller, now))
         }
 
         // Top-level *_pay keys in accept must be refused.
@@ -85,7 +83,7 @@ class VoiceV4R7ClosedSetCanonicalTest {
             val pay = listenPay.getJSONObject(role).getJSONObject("command").getJSONObject("pay")
             val withPay = JSONObject(accept.toString()).put("${role}_pay", pay)
             assertFalse(VoiceV4Wire.acceptShape(withPay, caller, now))
-            assertNotNull(VoiceV4Wire.verifyAccept(offer, withPay, caller, now))
+            assertNotNull(VoiceV4RelayTestFixtures.verifyAccept(offer, withPay, caller, now))
         }
 
         // Pre-r7 ten-line accept canonical signature (with payDigest) must not recover callee under 9-line canonical.
@@ -118,7 +116,7 @@ class VoiceV4R7ClosedSetCanonicalTest {
             CallerKeyJudge.Verdict.PASS_SAME,
         )
 
-        val res = VoiceV4AcceptFactory.create(
+        val res = VoiceV4RelayTestFixtures.createAccept(
             offer,
             prepared(sampleAccept, "ev"),
             prepared(sampleAccept, "eV"),
@@ -142,7 +140,7 @@ class VoiceV4R7ClosedSetCanonicalTest {
             assertEquals(armorByRole.getValue(role), ch.getString("relayArmor"))
         }
         assertTrue(VoiceV4Wire.acceptShape(created, offer.getString("from"), now))
-        assertNull(VoiceV4Wire.verifyAccept(offer, created, offer.getString("from"), now))
+        assertNull(VoiceV4RelayTestFixtures.verifyAccept(offer, created, offer.getString("from"), now))
     }
 
     @Test

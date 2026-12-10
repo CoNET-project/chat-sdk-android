@@ -45,8 +45,6 @@ private val ASCII_WHITESPACE_CASE_IDS = listOf(
  * payload: it derives the checksum-outer case and the depth-rule cases, then rewrites layer annotations and SHA256SUMS.
  */
 class VoiceV4NonOfferAdmissionVectorGenTest {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val layers = mapOf(
         "positive_accept_in_window" to "sdk_inbound",
         "positive_reject_preconnect" to "sdk_inbound",
@@ -165,7 +163,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             val accept = case.getJSONObject("accept")
             assertEquals(
                 "signature",
-                VoiceV4Wire.verifyAccept(
+                VoiceV4RelayTestFixtures.verifyAccept(
                     offer,
                     accept,
                     shared.getString("localEoa"),

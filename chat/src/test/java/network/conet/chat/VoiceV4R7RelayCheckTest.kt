@@ -1,7 +1,6 @@
 package network.conet.chat
 
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -16,6 +15,7 @@ import java.util.Base64
  * verification wired into offer and accept verification.
  */
 class VoiceV4R7RelayCheckTest {
+    private lateinit var verifier: VoiceV4WireVerifier
     private val loader = requireNotNull(javaClass.classLoader)
 
     private fun readJson(relPath: String): JSONObject =
@@ -47,18 +47,7 @@ class VoiceV4R7RelayCheckTest {
 
     @Before
     fun installFixtures() {
-        VoiceV4Wire.relayNodeLoader = { infraNodes() }
-        VoiceV4Wire.relayRefreshOnce = {}
-        VoiceV4Wire.mailboxKeyLoader = { _, _ -> mailboxKeyIds() }
-    }
-
-    @After
-    fun clearFixtures() {
-        VoiceV4Wire.relayNodeLoader = null
-        VoiceV4Wire.relayRefreshOnce = null
-        VoiceV4Wire.mailboxKeyLoader = null
-        VoiceV4Wire.clearBoundContext()
-        VoiceV4Wire.clearPeerRoutes()
+        verifier = VoiceV4RelayTestFixtures.verifier(infraNodes(), mailboxKeyIds())
     }
 
     @Test
@@ -83,13 +72,13 @@ class VoiceV4R7RelayCheckTest {
 
     @Test
     fun failClosedWhenNoContextOrNodesConfigured() {
-        clearFixtures()
+        verifier = VoiceV4WireVerifier()
         val offer = offerAccept.getJSONObject("offer")
         val accept = offerAccept.getJSONObject("accept")
         val now = offer.getLong("createdAt") + 1_000L
-        assertFalse(VoiceV4Wire.verifyRelayArmorForCall(offer.getJSONObject("cv").getString("relayArmor"), offer.getString("to"), offer.getString("from")))
-        assertNotNull(VoiceV4Wire.verifyOffer(offer, offer.getString("to"), now))
-        assertNotNull(VoiceV4Wire.verifyAccept(offer, accept, offer.getString("from"), now))
+        assertFalse(verifier.verifyRelayArmorForCall(offer.getJSONObject("cv").getString("relayArmor"), offer.getString("to"), offer.getString("from")))
+        assertNotNull(verifier.verifyOffer(offer, offer.getString("to"), now))
+        assertNotNull(verifier.verifyAccept(offer, accept, offer.getString("from"), now))
     }
 
     @Test
@@ -97,7 +86,7 @@ class VoiceV4R7RelayCheckTest {
         val offer = offerAccept.getJSONObject("offer")
         val callee = offer.getString("to")
         val now = offer.getLong("createdAt") + 1_000L
-        assertNull(VoiceV4Wire.verifyOffer(offer, callee, now))
+        assertNull(verifier.verifyOffer(offer, callee, now))
 
         val silentErrors = setOf("shape", "channel", "signature")
         val negs = relayAnnounce.getJSONArray("negative")
@@ -117,7 +106,7 @@ class VoiceV4R7RelayCheckTest {
                     getJSONObject("cv").put("relayArmor", neg.getString("mutatedRelayArmor"))
                     put("sig", neg.getString("resignedSig"))
                 }
-                val err = VoiceV4Wire.verifyOffer(mutated, callee, now)
+                val err = verifier.verifyOffer(mutated, callee, now)
                 assertNotNull("$id must fail offer verification", err)
                 assertFalse("$id must not fall into silent drop error ($err)", err in silentErrors)
             } else if (id == "relayArmor-not-in-node-table") {
@@ -126,7 +115,7 @@ class VoiceV4R7RelayCheckTest {
                     getJSONObject("cv").put("relayArmor", neg.getString("mutatedRelayArmor"))
                     put("sig", offerMeta.getString("resignedSig"))
                 }
-                val err = VoiceV4Wire.verifyOffer(mutated, callee, now)
+                val err = verifier.verifyOffer(mutated, callee, now)
                 assertNotNull("$id must fail offer verification", err)
                 assertFalse("$id must not fall into silent drop error ($err)", err in silentErrors)
             }
@@ -134,12 +123,12 @@ class VoiceV4R7RelayCheckTest {
 
         // Infrastructure user-key check (temp PGP key absent from infra table) triggers refresh once on miss and still fails.
         var refreshes = 0
-        VoiceV4Wire.relayRefreshOnce = { refreshes++ }
+        val refreshVerifier = VoiceV4RelayTestFixtures.verifier(infraNodes(), mailboxKeyIds()) { refreshes++ }
         val userKeyNeg = (0 until infraTable.getJSONArray("checks").length())
             .map { infraTable.getJSONArray("checks").getJSONObject(it) }
             .first { it.getString("id") == "relay-key-is-user-key" }
         val userArmor = userKeyNeg.getString("relayArmor")
-        assertFalse(VoiceV4Wire.verifyRelayArmorForCall(userArmor, callee, offer.getString("from")))
+        assertFalse(refreshVerifier.verifyRelayArmorForCall(userArmor, callee, offer.getString("from")))
         assertEquals(1, refreshes)
     }
 
@@ -149,7 +138,7 @@ class VoiceV4R7RelayCheckTest {
         val accept = offerAccept.getJSONObject("accept")
         val caller = offer.getString("from")
         val now = offer.getLong("createdAt") + 1_000L
-        assertNull(VoiceV4Wire.verifyAccept(offer, accept, caller, now))
+        assertNull(verifier.verifyAccept(offer, accept, caller, now))
 
         val silentErrors = setOf("shape", "channel", "signature")
         val negs = relayAnnounce.getJSONArray("negative")
@@ -171,7 +160,7 @@ class VoiceV4R7RelayCheckTest {
                     getJSONObject(targetRole).put("relayArmor", neg.getString("mutatedRelayArmor"))
                     put("sig", neg.getString("resignedSig"))
                 }
-                val err = VoiceV4Wire.verifyAccept(offer, mutated, caller, now)
+                val err = verifier.verifyAccept(offer, mutated, caller, now)
                 assertNotNull("$id must fail accept verification", err)
                 assertFalse("$id must not fall into silent drop error ($err)", err in silentErrors)
             } else if (id == "relayArmor-not-in-node-table") {
@@ -180,7 +169,7 @@ class VoiceV4R7RelayCheckTest {
                     getJSONObject("ev").put("relayArmor", neg.getString("mutatedRelayArmor"))
                     put("sig", acceptMeta.getString("resignedSig"))
                 }
-                val err = VoiceV4Wire.verifyAccept(offer, mutated, caller, now)
+                val err = verifier.verifyAccept(offer, mutated, caller, now)
                 assertNotNull("$id must fail accept verification", err)
                 assertFalse("$id must not fall into silent drop error ($err)", err in silentErrors)
             }

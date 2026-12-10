@@ -9,8 +9,6 @@ import org.junit.Before
 import org.junit.Test
 
 class VoiceV4R4Test {
-    @get:org.junit.Rule
-    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val vector by lazy { JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/native-bridge-r4.json")!!.readText()) }
     private val now = 1796256001000L
     private val calleeKey = ByteArray(32) { 0x22 }
@@ -27,12 +25,12 @@ class VoiceV4R4Test {
     @Test fun calleeCreatesAndAuthenticatesCompleteAccept() {
         val offer = vector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer")
         val sample = vector.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept")
-        val result = VoiceV4AcceptFactory.create(offer, prepared(sample, "ev"), prepared(sample, "eV"),
+        val result = VoiceV4RelayTestFixtures.createAccept(offer, prepared(sample, "ev"), prepared(sample, "eV"),
             sample.getJSONObject("ev").getString("relayArmor"), sample.getJSONObject("eV").getString("relayArmor"),
             offer.getString("to"), now, offer.getLong("expiresAt") / 1000, 0L, 0L, ::sign)
         assertTrue(result.toString(), result.optBoolean("ok"))
         val accept = result.getJSONObject("accept")
-        assertNull(VoiceV4Wire.verifyAccept(offer, accept, offer.getString("from"), now))
+        assertNull(VoiceV4RelayTestFixtures.verifyAccept(offer, accept, offer.getString("from"), now))
         assertEquals(vector.getJSONObject("acceptReady").getJSONObject("payload").getString("offerSigSha256"),
             result.getString("offerSigSha256"))
         assertEquals(emptySet<String>(),
@@ -45,7 +43,7 @@ class VoiceV4R4Test {
         val offer = vector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer")
         val sample = vector.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept")
         fun create(ev: JSONObject = prepared(sample, "ev"), signer: (String) -> String? = ::sign) =
-            VoiceV4AcceptFactory.create(offer, ev, prepared(sample, "eV"),
+            VoiceV4RelayTestFixtures.createAccept(offer, ev, prepared(sample, "eV"),
                 sample.getJSONObject("ev").getString("relayArmor"), sample.getJSONObject("eV").getString("relayArmor"),
                 offer.getString("to"), now, offer.getLong("expiresAt") / 1000, 1000, 60, signer)
         assertEquals("sign_failed", create(signer = { null }).getString("error"))
@@ -57,21 +55,21 @@ class VoiceV4R4Test {
         val outgoing = vector.getJSONObject("outgoing").getJSONObject("payload")
         val offer = outgoing.getJSONObject("offer")
         val accept = vector.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept")
-        assertEquals("offer_mismatch", VoiceV4AcceptFactory.verifyReceived(offer,
+        assertEquals("offer_mismatch", VoiceV4RelayTestFixtures.verifyReceivedAccept(offer,
             JSONObject(offer.toString()).put("sig", "0x" + "0".repeat(130)), accept, offer.getString("from"), now))
-        assertNull(VoiceV4AcceptFactory.verifyReceived(offer, JSONObject(offer.toString()), accept, offer.getString("from"), now))
-        assertEquals("account", VoiceV4AcceptFactory.verifyReceived(offer, offer, accept, offer.getString("to"), now))
-        assertNotNull(VoiceV4Wire.verifyAccept(offer, JSONObject(accept.toString()).apply { put("eV_pay", JSONObject().put("role", "eV")) }, offer.getString("from"), now))
-        assertNotNull(VoiceV4Wire.verifyAccept(offer, JSONObject(accept.toString()).apply {
+        assertNull(VoiceV4RelayTestFixtures.verifyReceivedAccept(offer, JSONObject(offer.toString()), accept, offer.getString("from"), now))
+        assertEquals("account", VoiceV4RelayTestFixtures.verifyReceivedAccept(offer, offer, accept, offer.getString("to"), now))
+        assertNotNull(VoiceV4RelayTestFixtures.verifyAccept(offer, JSONObject(accept.toString()).apply { put("eV_pay", JSONObject().put("role", "eV")) }, offer.getString("from"), now))
+        assertNotNull(VoiceV4RelayTestFixtures.verifyAccept(offer, JSONObject(accept.toString()).apply {
             getJSONObject("ev").put("relayArmor", offer.getJSONObject("cv").getString("relayArmor"))
         }, offer.getString("from"), now))
-        assertFalse(VoiceV4NativePayload.matchesOutgoing(JSONObject(outgoing.toString()).apply { remove("offer") }, offer, offer.getString("from"), now))
-        assertFalse(VoiceV4NativePayload.matchesOutgoing(JSONObject(outgoing.toString()).apply { remove("prepareId") }, offer, offer.getString("from"), now))
-        assertFalse(VoiceV4NativePayload.matchesOutgoing(JSONObject(outgoing.toString()).put("peerAddress", offer.getString("from")), offer, offer.getString("from"), now))
+        assertFalse(VoiceV4RelayTestFixtures.matchesOutgoing(JSONObject(outgoing.toString()).apply { remove("offer") }, offer, offer.getString("from"), now))
+        assertFalse(VoiceV4RelayTestFixtures.matchesOutgoing(JSONObject(outgoing.toString()).apply { remove("prepareId") }, offer, offer.getString("from"), now))
+        assertFalse(VoiceV4RelayTestFixtures.matchesOutgoing(JSONObject(outgoing.toString()).put("peerAddress", offer.getString("from")), offer, offer.getString("from"), now))
         val incoming = vector.getJSONObject("incoming").getJSONObject("payload")
-        assertFalse(VoiceV4NativePayload.matchesIncoming(JSONObject(incoming.toString()).put("proto", 3), offer, offer.getString("to"), now))
-        assertTrue(VoiceV4NativePayload.matchesOutgoing(outgoing, offer, offer.getString("from"), now))
-        assertTrue(VoiceV4NativePayload.matchesIncoming(incoming, offer, offer.getString("to"), now))
+        assertFalse(VoiceV4RelayTestFixtures.matchesIncoming(JSONObject(incoming.toString()).put("proto", 3), offer, offer.getString("to"), now))
+        assertTrue(VoiceV4RelayTestFixtures.matchesOutgoing(outgoing, offer, offer.getString("from"), now))
+        assertTrue(VoiceV4RelayTestFixtures.matchesIncoming(incoming, offer, offer.getString("to"), now))
     }
 
     @Test fun generationGateBindsNativeIdentityCheck() {
