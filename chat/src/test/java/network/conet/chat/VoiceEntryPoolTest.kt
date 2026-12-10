@@ -1,5 +1,7 @@
 package network.conet.chat
 
+import kotlin.math.max
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
