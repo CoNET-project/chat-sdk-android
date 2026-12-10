@@ -38,9 +38,9 @@ object VoiceV4RelayTestFixtures {
         excludedMailboxKeyIds: Set<String> = mailboxKeyIds,
         refresh: () -> Unit = {},
     ): VoiceV4WireVerifier = VoiceV4WireVerifier(
-        relayNodeLoader = { nodeRows },
-        relayRefreshOnce = refresh,
-        mailboxKeyLoader = { _, _ -> excludedMailboxKeyIds },
+        loadInfrastructureNodeRows = { nodeRows },
+        refreshInfrastructureNodeRows = refresh,
+        loadMailboxRouteKeyIds = { _, _ -> excludedMailboxKeyIds },
     )
 
     fun verifyOffer(offer: JSONObject, localEoa: String, nowMs: Long): String? =

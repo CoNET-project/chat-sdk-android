@@ -283,9 +283,9 @@ object VoiceV4Wire {
 
 /** Instance-scoped relay verification state and dependencies for wire validation. */
 internal class VoiceV4WireVerifier(
-    private val relayNodeLoader: (() -> List<BeamioChatPgpStore.SiNode>)? = null,
-    private val relayRefreshOnce: (() -> Unit)? = null,
-    private val mailboxKeyLoader: ((localEoa: String, peerEoa: String) -> Set<String>)? = null,
+    private val loadInfrastructureNodeRows: (() -> List<BeamioChatPgpStore.SiNode>)? = null,
+    private val refreshInfrastructureNodeRows: (() -> Unit)? = null,
+    private val loadMailboxRouteKeyIds: ((localEoa: String, peerEoa: String) -> Set<String>)? = null,
 ) {
     @Volatile private var boundContext: android.content.Context? = null
     private val peerRouteKeyIds = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -323,11 +323,11 @@ internal class VoiceV4WireVerifier(
     ): Boolean {
         val keyId = BeamioGuardianNodeWatch.keyIdOfArmor(armor) ?: return false
         val ctx = context?.applicationContext ?: boundContext
-        val excluded = mailboxKeyLoader?.invoke(localEoa, peerEoa) ?: runtimeMailboxKeyIds(ctx, localEoa, peerEoa)
+        val excluded = loadMailboxRouteKeyIds?.invoke(localEoa, peerEoa) ?: runtimeMailboxKeyIds(ctx, localEoa, peerEoa)
         if (keyId in excluded) return false
-        val loader = relayNodeLoader
+        val loader = loadInfrastructureNodeRows
         if (loader != null) {
-            return BeamioGuardianNodeWatch.relayKeyCheck(armor, loader, relayRefreshOnce ?: {})
+            return BeamioGuardianNodeWatch.relayKeyCheck(armor, loader, refreshInfrastructureNodeRows ?: {})
         }
         return if (ctx != null) BeamioGuardianNodeWatch.relayKeyIsInfrastructure(ctx, armor) else false
     }
