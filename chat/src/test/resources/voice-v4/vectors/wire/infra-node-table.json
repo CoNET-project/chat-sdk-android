@@ -1,5 +1,5 @@
 {
-  "source": "D536 r3-add1 section 2 (B6 page §3 implementation notes); rows are synthetic and shaped like GuardianNodesInfoV6 getAllNodes(uint256,uint256) output; every key is a test-only public fixture",
+  "source": "D536 r3-add1 section 2 (B6 page §3 implementation notes); D564 encodedKeyDecode (B6 §3 rule 15); rows are synthetic and shaped like GuardianNodesInfoV6 getAllNodes(uint256,uint256) output unless noted as live; every synthetic key is a test-only public fixture",
   "contract": {
     "chainId": 224422,
     "address": "0xBC6b53065b5647261396d002bDBA0d3396E0722f",
@@ -12,15 +12,153 @@
       "ip_addr",
       "region"
     ],
-    "pgpEncoding": "PGP is base64 of the armored OpenPGP public key text; PGPKey is the domain"
+    "pgpEncoding": "PGP (encodedKey) is RFC 4648 standard Base64 of the armored OpenPGP public key text, decoded by the shared three-client rule in encodedKeyDecode; PGPKey is the domain"
   },
   "rowGate": [
     "domain is a valid host label",
+    "decode encodedKey with the shared rule (strip whitespace; if length mod 4 equals 1 drop the last character; RFC 4648 standard alphabet strict decode; reject other illegal cases for this row only)",
     "PGP parses as a single OpenPGP public key with an encryption subkey",
     "uppercase hex keyID of the encryption subkey equals the domain (case-insensitive compare)",
     "ip_addr is well formed (synthetic rows use 203.0.113.0/24)",
     "a failing row is dropped, the other rows are kept"
   ],
+  "encodedKeyDecode": {
+    "source": "D564; B6 §3 rule 15 (node-table encodedKey decode, three clients identical); live row from GuardianNodesInfoV6 getAllNodes eth_call",
+    "rule": [
+      "① strip all whitespace (space, tab, CR, LF)",
+      "② if length mod 4 equals 1, drop the last character",
+      "③ decode with RFC 4648 standard alphabet (trailing = padding allowed); reject non-canonical encodings",
+      "④ any other illegal case (illegal mid chars, URL-safe - or _, length errors other than mod4=1) rejects this row",
+      "⑤ rejecting a row drops only that row; never discard the whole table",
+      "⑥ decoded armor must still pass the five format checks (OpenPGP public key, single primary, encryption subkey, no private block, armor ≤ 8192 bytes) and encryption-subkey keyID equals domain"
+    ],
+    "live": {
+      "chainId": 224422,
+      "blockNumber": 2522578,
+      "contract": "0xBC6b53065b5647261396d002bDBA0d3396E0722f",
+      "domain": "BB64E2DB230F4EA3",
+      "id": "118",
+      "region": "PA.US",
+      "encodedLength": 865,
+      "encodedMod4": 1,
+      "lastChar": "C",
+      "encodedKeySha256": "e4336e30136fe8f75ec82654aeb5de50a979ba8a1a7b3cdd64eed97162c3b1c8",
+      "fixture": "fixtures/live-bb64e2db230f4ea3-encoded-key.json"
+    },
+    "cases": [
+      {
+        "id": "encoded-key-live-bb64-drop-last",
+        "ruleRefs": [
+          "①",
+          "②",
+          "③",
+          "⑥"
+        ],
+        "mutation": "none: chain-fetched encodedKey for domain BB64E2DB230F4EA3 as-is (length 865, mod 4 = 1)",
+        "input": {
+          "encodedKeySha256": "e4336e30136fe8f75ec82654aeb5de50a979ba8a1a7b3cdd64eed97162c3b1c8",
+          "length": 865,
+          "mod4": 1
+        },
+        "decode": {
+          "ok": true,
+          "droppedLast": true,
+          "strippedLen": 865,
+          "afterDropLen": 864,
+          "decodedByteLength": 648
+        },
+        "infraRow": {
+          "ok": true,
+          "keyID": "BB64E2DB230F4EA3",
+          "fingerprint": "986969b127d75667b2820e3d58a254dacf056ecf"
+        },
+        "expect": "accept this row: rule ② drops the trailing character, rule ③ decodes, rule ⑥ keyID equals domain BB64E2DB230F4EA3"
+      },
+      {
+        "id": "encoded-key-illegal-mid-char",
+        "ruleRefs": [
+          "①",
+          "④",
+          "⑤"
+        ],
+        "mutation": "insert one illegal ASCII '*' at index 432 of the live encodedKey",
+        "input": {
+          "encodedKeySha256": "490e143964d975bd32133ee924ebf992a5386e6228d3eef08a975f2478c543e9",
+          "length": 866,
+          "illegalChar": "*",
+          "insertIndex": 432
+        },
+        "decode": {
+          "ok": false,
+          "reason": "invalid_alphabet"
+        },
+        "infraRow": {
+          "ok": false,
+          "reason": "encoded_key_invalid_alphabet"
+        },
+        "expect": "reject this row only (invalid alphabet / decode); other rows of the same table are kept"
+      },
+      {
+        "id": "encoded-key-table-keeps-valid-row",
+        "ruleRefs": [
+          "⑤"
+        ],
+        "mutation": "two-row table: live BB64 positive row + illegal-mid-char negative row",
+        "input": {
+          "rowCount": 2,
+          "positiveDomain": "BB64E2DB230F4EA3",
+          "negativeMutation": "encoded-key-illegal-mid-char"
+        },
+        "result": {
+          "acceptedRowCount": 1,
+          "accepted": [
+            {
+              "id": 118,
+              "keyID": "BB64E2DB230F4EA3"
+            }
+          ]
+        },
+        "expect": "accept exactly 1 row (the live BB64 row); drop the illegal row; do not discard the whole table"
+      },
+      {
+        "id": "encoded-key-whitespace-stripped",
+        "ruleRefs": [
+          "①",
+          "③"
+        ],
+        "mutation": "valid RFC 4648 base64 of the same armor with LF every 64 characters",
+        "input": {
+          "encodedKeySha256": "b13c647b39ed20751a53f7f6da3ba8b4cc003f7452f0bbe4118f7ba4cbfee806",
+          "hasWhitespace": true
+        },
+        "decode": {
+          "ok": true,
+          "droppedLast": false,
+          "strippedLen": 864,
+          "afterDropLen": 864,
+          "decodedByteLength": 648
+        },
+        "expect": "accept: rule ① strips whitespace, then rule ③ decodes to the same armor bytes"
+      },
+      {
+        "id": "encoded-key-url-safe-rejected",
+        "ruleRefs": [
+          "④"
+        ],
+        "mutation": "same clean base64 with characters at index 8–9 replaced by URL-safe - and _",
+        "input": {
+          "encodedKeySha256": "61eb71303a6a3b566dc0e29ab842d791248e906946827aea52e224f594d08026",
+          "hasUrlSafe": true,
+          "injectedAt": 8
+        },
+        "decode": {
+          "ok": false,
+          "reason": "invalid_alphabet"
+        },
+        "expect": "reject this row: URL-safe -/_ are illegal under rule ④"
+      }
+    ]
+  },
   "tableGate": {
     "rule": "empty table is rejected; when the previous table has at least 20 rows and the new one has fewer than half, hold the local table and accept only if a read at least 20 minutes later returns the same row count",
     "trustedOnly": "only an official RPC over TLS with HTTP 2xx and a JSON-RPC result is trusted; failures, 404 and error replies never overwrite the local table",

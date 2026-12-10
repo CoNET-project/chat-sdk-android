@@ -4,7 +4,7 @@
     "pay is never part of offer or accept; the only place it appears is the listener's own voice_listen command",
     "cv and cV are listened by the caller and signed by the caller; ev and eV are listened by the callee and signed by the callee; payer is the listener EOA",
     "the node only verifies the payer signature over conet.voice.sse.pay.v3 for the command temp and notAfter in (now, now+48h]; it does not compare payer with either call party and does not meter",
-    "P13: when the listener listens again on the same sessionId and temp (F1: voice_unlisten first), it signs a new pay locally; notAfter moves later than offer.expiresAt and stays within 48 hours; an established listen is not cut off when its pay expires; session_conflict on a not-yet-cleaned old session is handled by the normal F1 retry and is not a pay problem"
+    "P13: when the listener listens again on the same sessionId and temp (F1: voice_unlisten first), it signs a new pay locally; notAfter = floor(reconnectNowMs/1000) + 172500 (48 h minus 300 s clock-skew margin), later than offer.expiresAt and within 48 hours; an established listen is not cut off when its pay expires; session_conflict on a not-yet-cleaned old session is handled by the normal F1 retry and is not a pay problem"
   ],
   "testOnlyAccounts": {
     "caller": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
@@ -14,7 +14,7 @@
     "payCanonical": "conet.voice.sse.pay.v3\\ntemp=<addr>\\nnotAfter=<unix seconds>\\nmaxBytes=<n>\\nmaxSeconds=<n>",
     "listenCanonical": "conet.voice.sse.listen.v3|<sid>|<wk>|<RELAY_KEY_ID_UPPER>|<unix seconds>",
     "payClosedSet": "{role,temp,notAfter,maxBytes,maxSeconds,sig,payer} (the node reads only payer, notAfter, maxBytes, maxSeconds, sig)",
-    "values": "notAfter = floor(offer.expiresAt/1000) at first listen; maxBytes = maxSeconds = 0"
+    "values": "notAfter = floor(offer.expiresAt/1000) at first listen; P13 relisten notAfter = floor(reconnectNowMs/1000) + 172500; maxBytes = maxSeconds = 0"
   },
   "listen": {
     "cv": {
@@ -145,7 +145,8 @@
   "longCallRelisten": {
     "reconnectNowMs": 1796257200000,
     "originalNotAfter": 1796256900,
-    "resignedNotAfter": 1796260800,
+    "resignValidSec": 172500,
+    "resignedNotAfter": 1796429700,
     "positive": {
       "cv": {
         "role": "cv",
@@ -161,10 +162,10 @@
           "pay": {
             "role": "cv",
             "temp": "0x5cbdd86a2fa8dc4bddd8a8f69dba48572eec07fb",
-            "notAfter": 1796260800,
+            "notAfter": 1796429700,
             "maxBytes": 0,
             "maxSeconds": 0,
-            "sig": "0x2de831271c9f268c373bf71eabd8f422dc4ab960ff8fffcdec25a2d8323b7e985eddfe02e71f098e2cba2de2a704bf4193f5ddfdc7b9252463d41fa896dec5ff1c",
+            "sig": "0x707966fcde294b2c12afa162cca15149033364c67bcaba9251d9622127a62b581b615b7aa636671686e7d60838807a50e5c23ab16b62e4352834c73a9ffea23f1c",
             "payer": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a"
           }
         },
@@ -186,10 +187,10 @@
           "pay": {
             "role": "cV",
             "temp": "0x7564105e977516c53be337314c7e53838967bdac",
-            "notAfter": 1796260800,
+            "notAfter": 1796429700,
             "maxBytes": 0,
             "maxSeconds": 0,
-            "sig": "0x83e797282a7287784f8bb86d1898ac740ecf55f5714075e89bbe6cd807bd299c5e364a3886599d46f8993b0d121ddf9ca4551c44bc81417e5db5c4800e88bfa61b",
+            "sig": "0x3510810ba875f22beb9051f2ff09b9c685d294db6d2f77f8a3b4d28f4a3a907e5b36bb678ac694d99d0fc27e294d64b3000f42c8071f8805929ed5c6fb8cfe191b",
             "payer": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a"
           }
         },
@@ -211,10 +212,10 @@
           "pay": {
             "role": "ev",
             "temp": "0xe1fae9b4fab2f5726677ecfa912d96b0b683e6a9",
-            "notAfter": 1796260800,
+            "notAfter": 1796429700,
             "maxBytes": 0,
             "maxSeconds": 0,
-            "sig": "0x86647806f39922a60aa2b9c1483314eb0008aff42d26c291c85fe3e5271330d37225f4c82d83233963937685096f71c47916ee6129a2464ab9f6b762cca874601b",
+            "sig": "0xcd35c4cb8080a77f1d44c315fff0eed966bff5202e2f7867ed44ebbe77a689f73d01c235196f54e4a58ff67c406d83e32707e476b10d2c776379473d1cd071891c",
             "payer": "0x1563915e194d8cfba1943570603f7606a3115508"
           }
         },
@@ -236,10 +237,10 @@
           "pay": {
             "role": "eV",
             "temp": "0xdb2430b4e9ac14be6554d3942822be74811a1af9",
-            "notAfter": 1796260800,
+            "notAfter": 1796429700,
             "maxBytes": 0,
             "maxSeconds": 0,
-            "sig": "0x83f8f18d0cec5c216cd9a21e446a1d7b2f4a5d3c572dafc8ba7229eafe26bf19467bbab17fc9cd280aa78c73d0fa8bf15ab693beae688e9bb60eae1ddedfedee1c",
+            "sig": "0xeae88cad8515cd68d5ad607ed4f417d6ac2b0b1169252fede8609513aa5477ea0b6e823222b971abeff7dabbf6844f472d8d165aff791145ab90f99e103f24da1c",
             "payer": "0x1563915e194d8cfba1943570603f7606a3115508"
           }
         },
@@ -270,7 +271,7 @@
           "payer": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a"
         }
       },
-      "expect": "accept: exactly now+48h is inside the limit (notAfter*1000 <= now+48h)"
+      "expect": "accept: P13 boundary at reconnectNowMs: notAfter = floor(reconnectNowMs/1000) + 172800 (exact 48h limit, notAfter*1000 <= reconnectNowMs+48h)"
     }
   },
   "negative": [
@@ -407,7 +408,7 @@
     {
       "id": "relisten-notAfter-over-48h",
       "role": "cv",
-      "mutation": "P13 re-sign with notAfter = now + 48h + 1 s",
+      "mutation": "P13 boundary at reconnectNowMs: notAfter = floor(reconnectNowMs/1000) + 172801 (48h + 1 s)",
       "listener": "caller",
       "nowMs": 1796257200000,
       "command": {
@@ -428,7 +429,7 @@
         }
       },
       "expectError": "voice_pay_expired",
-      "expect": "reject: more than 48 hours"
+      "expect": "reject voice_pay_expired: notAfter = floor(reconnectNowMs/1000) + 172801 (exceeds 48h)"
     }
   ]
 }

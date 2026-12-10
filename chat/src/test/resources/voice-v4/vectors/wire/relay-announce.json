@@ -1,12 +1,13 @@
 {
   "source": "CONTRACT-V4 r7 §1, §2.2, §2.6, §3; B6 page §1 R3-P1, §2 P1' structure, §3 R3-P2, A1-1, A1-2; D536 r3 sections 2 and 7; relay and mailbox keys are test-only public fixtures (fixtures/test-only-relay-pgp.json)",
   "rules": {
+    "calleeOrder": "callee order (B6 §3 A1-1): verify closed set and signature; busy judgment (busy: reply busy, not declined); key judgment (mismatch: silent as before, not declined); relay public key check (failure: declined once per callId, no ring, no push)",
     "channelClosedSet": "offer.cv/cV and accept.ev/eV all use {sid,key,wk,temp,tempPgpFpr,tempPgpArmor?,auth,relayArmor}; no relay label key; no pay key anywhere in offer or accept",
     "channelLineSuffix": " relayArmorSha256:<sha256 of the relayArmor UTF-8 text, lowercase hex>",
     "relayArmorFormat": "one OpenPGP public key, a single primary key, no PRIVATE KEY block, has an encryption subkey, at most 8192 UTF-8 bytes, not the mailbox route key of either call party",
     "readyRelayValue": "ready.voiceRelay / videoRelay = uppercase hex keyID of the encryption subkey of the announced relayArmor (equals the infrastructure node table domain); the receiver derives the keyID from the announced armor and requires equality",
     "infrastructureCheck": "after the format check the announced public key must be a chain-registered infrastructure node PGP key (wire/infra-node-table.json); a miss triggers one on-demand refresh of at most 8000 ms, then re-judged",
-    "onFailure": "callee (offer, before ringing): no ring, send voice_call_reject_v1 reason \"declined\" (A1-1), once per callId:sessionId, no push; caller (after accept): F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox, no ready is sent; the SDK verify result returns the new failure value written here as the placeholder <relay_key_check_failed> (A1-2; the name is proposed by the SDK implementation order and registered after the PM review)",
+    "onFailure": "callee (offer, before ringing): no ring, send voice_call_reject_v1 reason \"declined\" (A1-1), once per callId, no push; caller (after accept): F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox, no ready is sent; the SDK verify result returns the new failure value written here as the placeholder <relay_key_check_failed> (A1-2; the name is proposed by the SDK implementation order and registered after the PM review)",
     "failureClasses": "relay public key check failure (A1-1 declined on callee / F7 on caller / SDK returns <relay_key_check_failed>) applies only after closed-set and signature pass, and covers a relayArmor that fails the format/mailbox check or is not a chain-registered infrastructure node key; silent drop (B6 §3; no ring, no declined, no F7, no <relay_key_check_failed>) covers missing fields, closed-set violations (extra or unknown keys, legacy relay label, *_pay), and signature failures"
   },
   "sdkFailureValue": {
@@ -196,7 +197,7 @@
       "resignedSig": "0xa37c29301f66ff6f8c24f5bde956aa45b9b97e30663b2a3d12a87bcd003d5c8953b1747e5b133c34346b456c7b47c0ef523bbde5fe046ca65ab88259fdd2e0ed1c",
       "checkReason": "not_pgp",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
       "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
@@ -210,7 +211,7 @@
       "resignedSig": "0x2275306a36946379932162b3ae02078daaaacdfa1dfcda2782816520427cb345763d508ced1cc62d90744848e7cf75b300d3c23698b993f7f518fba8d9bb7da51c",
       "checkReason": "private_key_block",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
       "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
@@ -224,7 +225,7 @@
       "resignedSig": "0x3e01ecf565d6edbe8502b82345905243f5e85fa5c1f5e4aac681a47c47db52b37c8ec87344988da416fa8b1299292f1e29bbb3b49fd5e6834007176876ad61341b",
       "checkReason": "multiple_keys",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
       "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
@@ -238,7 +239,7 @@
       "resignedSig": "0x6cb152860aa6520ba08288700508463201e174d7c8ff0e09f4377ce45eb8756f6dac1224cc72371a806888cdabae5ddf7b3e89edc5cc80592f59e35efb2a5ea71c",
       "checkReason": "no_encryption_subkey",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
       "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
@@ -252,7 +253,7 @@
       "resignedSig": "0xe00f80579c7497c7ce1068ed3e7fbb37a061e9b22d46c008e7d3bea216d978470cb263c26ac03b3a0b9139ece770edd2d35d0901099c595a74ddc3092082c6bf1c",
       "checkReason": "oversize",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
       "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
@@ -266,7 +267,7 @@
       "resignedSig": "0x8b7669a77187195753d2b9f57988cc535b9473328a1fe782110643c2ae98302628e6c843eceb337d9a6862094c1cbe6e0917667367e925f1db41bed04c278cae1c",
       "checkReason": "equals_mailbox",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
       "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
@@ -280,7 +281,21 @@
       "resignedSig": "0x11d794a696ac4053a3ea10450250a0b00fd2cee139c90926707732472188545355ddc673a8aa8bef63d7e35f4faa8fb9679c2cfa4021031f60fdf3d72112ae1a1b",
       "checkReason": "equals_mailbox",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId:sessionId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
+      "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
+    },
+    {
+      "id": "offer-cV-relayArmor-not-pgp",
+      "side": "callee",
+      "mutation": "offer.cV.relayArmor = \"not-a-pgp-key\" (video channel symmetry with accept.eV)",
+      "mutatedRelayArmor": "not-a-pgp-key",
+      "target": "offer.cV.relayArmor",
+      "resignedChansDigest": "0521b5cd86e2c639f2e89656d5f06326973a5a489f3b86f784be3d665f25aacb",
+      "resignedSig": "0x99771cd6b1b7b0cbcaef31cc64459778d31dba293e2252111b4e76a7e75033b025baf16c142e6e42e5831226ee0a18c0de20f8a636c143440bab27ccdae680641b",
+      "checkReason": "not_pgp",
+      "sdkResult": "<relay_key_check_failed>",
+      "expectCallee": "relay public key check failed: do not ring; auto-reply voice_call_reject_v1 reason \"declined\" once per callId, no push (A1-1); SDK verify returns <relay_key_check_failed>",
       "expectCaller": "same defect in accept.ev/eV: F7 = local connection_lost plus one plaintext 9-key voice_end_v1 (proto 4) to the peer main mailbox; no ready; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified offer (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): callee no ring + declined (A1-1), SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
@@ -294,7 +309,7 @@
       "resignedSig": "0xb58828cc696d386c8fcbf73bd3f0059835bf3a18b089375f1de3e299754e9a425f6be25aec610e6eaeb6bf9274f0757dece6f221f21a9838a010a3dd5e2604731b",
       "checkReason": "not_pgp",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
     {
@@ -307,7 +322,7 @@
       "resignedSig": "0xfd275f6fd416282d2fd9e1ab3105fa0cc7cda4e296ab1a6c69bc3bc32468ed3b56f3dc1f8b6a180597ab65d33117fc8f77f33b65c5a34cf68d6b792f9b55a92c1b",
       "checkReason": "private_key_block",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
     {
@@ -320,7 +335,7 @@
       "resignedSig": "0xba29a7fae59f0371e36fc6ad6913c17c2790009414aa0fbd09407ecae9e3ef395c8ce0c684bf0adaf92f1fcac18c8de432a691c7f86991830cc97697d6c7d78f1b",
       "checkReason": "multiple_keys",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
     {
@@ -333,7 +348,7 @@
       "resignedSig": "0x8777186e8aa83dabc7f8dd0a4c42684eec7f394e5f8ecf683dc3b13c0faa2e990b57cd1657289a493dd6bcdeaf152a3a0625679c2ccc0acab464d95c482e32b61b",
       "checkReason": "no_encryption_subkey",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
     {
@@ -346,7 +361,7 @@
       "resignedSig": "0xe1bbfdc9fca2216d2fc7842de6368ecaeefb31e391f70ec195c0de701b1a5add12ae8ee12d2653bd1ca87e5e488316529f20e1b8219ce488256b9e7626b678521b",
       "checkReason": "oversize",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
     {
@@ -359,7 +374,7 @@
       "resignedSig": "0x1f207455b40eb2b0b65915c9e17230112c82003e2e7af89920bc4530e89bf79a5bdbdde78e6e0af33a52ba48fe96f01e1069766cd4d1c5a8579172e0edba750c1c",
       "checkReason": "equals_mailbox",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
     {
@@ -372,7 +387,7 @@
       "resignedSig": "0x01737225c5c63e0eeb38933f623bbc27e0c384e72d4ab4639e6014eef5cbeff163f98d755c98123ef9bff1f71027586b57deac36ae467fe5ac6bbfd62663f2e41b",
       "checkReason": "equals_mailbox",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
     },
     {
@@ -385,8 +400,36 @@
       "resignedSig": "0x0c8a5cd6c3b6147e52517e9e8d77dacf697f6f1c6c770f160d7b51c6b0c1f6bd41a5440a43dcc819e9c49c01e85936d7fae423908594bfb6219ec52d037735661b",
       "checkReason": "not_pgp",
       "sdkResult": "<relay_key_check_failed>",
-      "expectCaller": "relay public key check failed: F7 = local connection_lost, unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
+      "expectCaller": "relay public key check failed: F7 = local connection_lost, 如已建立则 unlisten cv/cV, plus one plaintext 9-key voice_end_v1 (proto 4, NoPush) to the callee main mailbox; no ready is sent; SDK verify returns <relay_key_check_failed>",
       "expect": "relay public key check failed on verified accept (malformed, private-block, multi-key, subkey-missing, or oversize relayArmor cannot be a registered infrastructure node key; a party mailbox key is forbidden as a call relay): caller F7 (connection_lost + plaintext 9-key voice_end_v1), no ready, SDK <relay_key_check_failed> (single-point change; re-signed so the signature is valid)"
+    },
+    {
+      "id": "callee-busy-relay-bad-busy-not-declined",
+      "state": {
+        "busyJudgment": "busy",
+        "keyVerdict": "match"
+      },
+      "mutation": "offer.cv.relayArmor = \"not-a-pgp-key\" (single relay defect, re-signed); callee already in another call (busy judgment true); key verdict match",
+      "target": "offer.cv.relayArmor",
+      "resignedChansDigest": "af63c81fba566d21430ae332fa9846dc17b30f5251e8905b5bda191af20d1eae",
+      "resignedSig": "0xa37c29301f66ff6f8c24f5bde956aa45b9b97e30663b2a3d12a87bcd003d5c8953b1747e5b133c34346b456c7b47c0ef523bbde5fe046ca65ab88259fdd2e0ed1c",
+      "checkReason": "not_pgp",
+      "expectCallee": "verify signature, busy judgment true: reply voice_call_reject_v1 reason \"busy\" as before; not declined; no ring; no <relay_key_check_failed>",
+      "expect": "busy, not declined: the busy judgment answers before the relay public key check can produce declined (B6 §3 A1-1 order)"
+    },
+    {
+      "id": "callee-key-mismatch-relay-bad-silent",
+      "state": {
+        "busyJudgment": "idle",
+        "keyVerdict": "mismatch"
+      },
+      "mutation": "offer.cv.relayArmor = \"not-a-pgp-key\" (single relay defect, re-signed); callee idle; key verdict mismatch (钥匙判定不符)",
+      "target": "offer.cv.relayArmor",
+      "resignedChansDigest": "af63c81fba566d21430ae332fa9846dc17b30f5251e8905b5bda191af20d1eae",
+      "resignedSig": "0xa37c29301f66ff6f8c24f5bde956aa45b9b97e30663b2a3d12a87bcd003d5c8953b1747e5b133c34346b456c7b47c0ef523bbde5fe046ca65ab88259fdd2e0ed1c",
+      "checkReason": "not_pgp",
+      "expectCallee": "verify signature, busy judgment false, key verdict mismatch: silent as before; not declined; no busy; no ring; no push; no <relay_key_check_failed>",
+      "expect": "silent: a key verdict mismatch keeps its silent handling and never produces declined (B6 §3 A1-1 order)"
     },
     {
       "id": "relayArmor-tamper-signature",
@@ -457,22 +500,22 @@
     {
       "id": "ready-missing-voiceRelay",
       "mutation": "delete ready.body.voiceRelay",
-      "expect": "reject: closed set"
+      "expect": "silent drop (B6 §14.3: missing field / closed set): no state change, do not advance seq, do not end call, no declined, no F7"
     },
     {
       "id": "ready-missing-videoRelay",
       "mutation": "delete ready.body.videoRelay",
-      "expect": "reject: closed set"
+      "expect": "silent drop (B6 §14.3: missing field / closed set): no state change, do not advance seq, do not end call, no declined, no F7"
     },
     {
       "id": "ready-relay-ip-address",
       "mutation": "ready.voiceRelay=\"203.0.113.7\"",
-      "expect": "reject: regex; no IP or public key allowed"
+      "expect": "silent drop (B6 §14.3: fails the keyID regex, a format error): no state change, no declined, no F7; not a relay public key check failure; no IP or public key allowed in voiceRelay/videoRelay"
     },
     {
       "id": "end-with-relay",
       "mutation": "voice_end_v1 body with voiceRelay field",
-      "expect": "reject: end closed set has no relay fields"
+      "expect": "silent drop (B6 §14.3: end closed set has no relay fields): no state change, do not advance seq, do not end call, no declined, no F7"
     }
   ]
 }
