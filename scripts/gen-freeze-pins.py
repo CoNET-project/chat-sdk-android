@@ -207,6 +207,8 @@ def public_allowlist(checker, root, origin_root):
             approved[key] = ("D594", "Peter 批准 D594 公开入口池 API", "D594")
         elif ".ENTRY_" in key:
             approved[key] = ("A-1", "Peter 批准 A-1 入口池常量", "A-1 / F-6 / D594")
+        elif key in {"network.conet.chat.VoiceEntryPool." + name for _, name, _, _ in VOICE_ENTRY_POOL_ALLOWED}:
+            continue
         else:
             raise RuntimeError("未登记来源的新增 public API，拒绝生成：" + key)
     for _, name, _, _ in VOICE_ENTRY_POOL_ALLOWED:
