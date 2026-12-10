@@ -19,7 +19,7 @@ class VoiceV4RelayAnnounceTest {
     private val calleeKey = ByteArray(32) { 0x22 }
     private fun sign(text: String): String? = Eip191Signer.sign(calleeKey, text.toByteArray(Charsets.UTF_8))
     private fun prepared(sample: JSONObject, role: String) =
-        JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth"); it.remove("relay") }
+        JSONObject(sample.getJSONObject(role).toString()).also { it.remove("auth"); it.remove("relay"); it.remove("relayArmor") }
 
     private val offer by lazy { bridgeVector.getJSONObject("incoming").getJSONObject("payload").getJSONObject("offer") }
     private val sample by lazy { bridgeVector.getJSONObject("acceptReady").getJSONObject("payload").getJSONObject("accept") }
@@ -29,10 +29,12 @@ class VoiceV4RelayAnnounceTest {
             offer.getString("from"), now + 60_000L, CallerKeyJudge.Verdict.PASS_FIRST_CONTACT)
     }
 
-    private fun createAccept(evRelay: String = "TESTRELAY3", eVRelay: String = "TESTRELAY4"): JSONObject {
+    private fun createAccept(
+        evRelay: String = sample.getJSONObject("ev").getString("relayArmor"),
+        eVRelay: String = sample.getJSONObject("eV").getString("relayArmor"),
+    ): JSONObject {
         val result = VoiceV4AcceptFactory.create(offer, prepared(sample, "ev"), prepared(sample, "eV"), evRelay, eVRelay,
-            offer.getString("to"), now, sample.getJSONObject("cv_pay").getLong("notAfter"),
-            sample.getJSONObject("cv_pay").getLong("maxBytes"), sample.getJSONObject("cv_pay").getLong("maxSeconds"), ::sign)
+            offer.getString("to"), now, offer.getLong("expiresAt") / 1000, 0L, 0L, ::sign)
         assertTrue(result.toString(), result.optBoolean("ok"))
         return result.getJSONObject("accept")
     }
@@ -42,17 +44,19 @@ class VoiceV4RelayAnnounceTest {
         val accept = createAccept()
         assertNull(VoiceV4Wire.verifyAccept(offer, accept, offer.getString("from"), now))
         assertTrue(VoiceV4Wire.acceptShape(accept, offer.getString("from"), now))
-        assertEquals("TESTRELAY3", accept.getJSONObject("ev").getString("relay"))
-        assertEquals("TESTRELAY4", accept.getJSONObject("eV").getString("relay"))
+        assertEquals(sample.getJSONObject("ev").getString("relayArmor"), accept.getJSONObject("ev").getString("relayArmor"))
+        assertEquals(sample.getJSONObject("eV").getString("relayArmor"), accept.getJSONObject("eV").getString("relayArmor"))
+        assertFalse(accept.getJSONObject("ev").has("relay"))
+        assertFalse(accept.getJSONObject("eV").has("relay"))
 
         for (role in listOf("ev", "eV")) {
             val tampered = JSONObject(accept.toString())
-            tampered.getJSONObject(role).put("relay", "TESTRELAY9")
-            assertNotNull("tampered $role.relay must fail", VoiceV4Wire.verifyAccept(offer, tampered, offer.getString("from"), now))
+            tampered.getJSONObject(role).put("relayArmor", sample.getJSONObject(if (role == "ev") "eV" else "ev").getString("relayArmor"))
+            assertNotNull("tampered $role.relayArmor must fail", VoiceV4Wire.verifyAccept(offer, tampered, offer.getString("from"), now))
         }
-        // The factory signs only well-formed node identifiers.
-        val bad = VoiceV4AcceptFactory.create(offer, prepared(sample, "ev"), prepared(sample, "eV"), "testrelay3", "TESTRELAY4",
-            offer.getString("to"), now, sample.getJSONObject("cv_pay").getLong("notAfter"), 1000, 60, ::sign)
+        // The factory requires well-formed OpenPGP relay public armor.
+        val bad = VoiceV4AcceptFactory.create(offer, prepared(sample, "ev"), prepared(sample, "eV"), "TESTRELAY3", sample.getJSONObject("eV").getString("relayArmor"),
+            offer.getString("to"), now, offer.getLong("expiresAt") / 1000, 1000, 60, ::sign)
         assertEquals("relay", bad.getString("error"))
     }
 
@@ -64,13 +68,17 @@ class VoiceV4RelayAnnounceTest {
             withRelay.getJSONObject(role).put("relay", "TESTRELAY1")
             assertNotNull("offer $role.relay must be rejected", VoiceV4Wire.verifyOffer(withRelay, offer.getString("to"), now))
         }
-        // An accept whose ev lacks relay is refused at shape and at verification.
+        // An accept whose ev lacks relayArmor or adds legacy relay is refused at shape and at verification.
         val accept = createAccept()
         for (role in listOf("ev", "eV")) {
             val missing = JSONObject(accept.toString())
-            missing.getJSONObject(role).remove("relay")
+            missing.getJSONObject(role).remove("relayArmor")
             assertFalse(VoiceV4Wire.acceptShape(missing, offer.getString("from"), now))
             assertNotNull(VoiceV4Wire.verifyAccept(offer, missing, offer.getString("from"), now))
+            val legacy = JSONObject(accept.toString())
+            legacy.getJSONObject(role).put("relay", "TESTRELAY3")
+            assertFalse(VoiceV4Wire.acceptShape(legacy, offer.getString("from"), now))
+            assertNotNull(VoiceV4Wire.verifyAccept(offer, legacy, offer.getString("from"), now))
         }
     }
 

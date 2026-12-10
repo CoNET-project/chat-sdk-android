@@ -45,7 +45,7 @@ class VoiceV4WireVectorTest {
         badOffer { it.getJSONObject("cv").put("tempPgpArmor", it.getJSONObject("cV").getString("tempPgpArmor")) }
         badOffer { it.getJSONObject("cv").getJSONObject("auth").put("from", offer.getString("to")) }
         val tampered = JSONObject(accept.toString())
-        tampered.getJSONObject("cv_pay").put("maxBytes", 1)
+        tampered.getJSONObject("ev").put("relayArmor", offer.getJSONObject("cv").getString("relayArmor"))
         assertNotNull(VoiceV4Wire.verifyAccept(offer, tampered, offer.getString("from"), now))
         val malformed = JSONObject(accept.toString()).put("payer", offer.getString("to"))
         assertFalse(VoiceV4Wire.acceptShape(malformed, offer.getString("from"), now))

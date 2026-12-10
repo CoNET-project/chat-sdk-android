@@ -23,14 +23,10 @@ object VoiceV4Wire {
     private const val FUTURE_OFFER_MS = 300_000L
     private const val MAX_SIGNAL_BYTES = 16_384
     private val offerKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "codec", "createdAt", "expiresAt", "timestamp", "cv", "cV", "sig")
-    private val acceptKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "createdAt", "expiresAt", "ev", "eV", "cv_pay", "cV_pay", "ev_pay", "eV_pay", "sig")
-    private val channelRequired = setOf("sid", "key", "wk", "temp", "tempPgpFpr", "auth")
+    private val acceptKeys = setOf("type", "proto", "callId", "sessionId", "from", "to", "createdAt", "expiresAt", "ev", "eV", "sig")
+    private val channelRequired = setOf("sid", "key", "wk", "temp", "tempPgpFpr", "auth", "relayArmor")
     private val authKeys = setOf("from", "validUntil", "sig")
-    private val payKeys = setOf("role", "temp", "notAfter", "maxBytes", "maxSeconds", "sig")
-    // The accept ev/eV channels carry a required `relay`; the offer cv/cV channels must not.
-    private const val RELAY_KEY = "relay"
     private val relayId = Regex("^[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?$")
-    private val acceptChannelRoles = setOf("ev", "eV")
 
     private fun keys(o: JSONObject): Set<String> = o.keys().asSequence().toSet()
     private fun string(o: JSONObject, key: String): String? = o.opt(key) as? String
@@ -52,10 +48,10 @@ object VoiceV4Wire {
     fun channelsDigest(channels: List<Pair<String, JSONObject>>): String = sha(
         channels.joinToString("\n") { (role, c) ->
             val armor = string(c, "tempPgpArmor")
-            // The accept's ev/eV rows end with " relay:<标识>"; the offer's cv/cV rows are unchanged.
-            val relay = if (role == "ev" || role == "eV") " relay:${string(c, "relay") ?: ""}" else ""
+            val relayArmor = string(c, "relayArmor")
             "role:$role sid:${string(c, "sid")} key:${string(c, "key")} wk:${string(c, "wk")} " +
-                "temp:${string(c, "temp")} tempPgpFpr:${string(c, "tempPgpFpr")} armorSha256:${armor?.let(::sha) ?: ""}$relay"
+                "temp:${string(c, "temp")} tempPgpFpr:${string(c, "tempPgpFpr")} armorSha256:${armor?.let(::sha) ?: ""} " +
+                "relayArmorSha256:${relayArmor?.let(::sha) ?: ""}"
         }
     )
 
@@ -82,21 +78,13 @@ object VoiceV4Wire {
         "maxBytes=${pay.getLong("maxBytes")}", "maxSeconds=${pay.getLong("maxSeconds")}",
     ).joinToString("\n")
 
-    fun acceptCanonical(offer: JSONObject, accept: JSONObject): String {
-        val payText = listOf("cv", "cV", "ev", "eV").joinToString("\n") { role ->
-            val p = accept.getJSONObject("${role}_pay")
-            "role:$role temp:${p.getString("temp")} notAfter:${p.getLong("notAfter")} " +
-                "maxBytes:${p.getLong("maxBytes")} maxSeconds:${p.getLong("maxSeconds")} sig:${p.getString("sig")}"
-        }
-        return listOf(
-            "CoNET voice_call_accept_v4", "callId:${accept.getString("callId")}",
-            "sessionId:${accept.getString("sessionId")}", "from:${accept.getString("from")}", "to:${accept.getString("to")}",
-            "offerSigSha256:${sha(offer.getString("sig"))}",
-            "chansDigest:${channelsDigest(listOf("ev" to accept.getJSONObject("ev"), "eV" to accept.getJSONObject("eV")))}",
-            "payDigest:${sha(payText)}", "createdAt:${accept.getLong("createdAt")}",
-            "expiresAt:${accept.getLong("expiresAt")}",
-        ).joinToString("\n")
-    }
+    fun acceptCanonical(offer: JSONObject, accept: JSONObject): String = listOf(
+        "CoNET voice_call_accept_v4", "callId:${accept.getString("callId")}",
+        "sessionId:${accept.getString("sessionId")}", "from:${accept.getString("from")}", "to:${accept.getString("to")}",
+        "offerSigSha256:${sha(offer.getString("sig"))}",
+        "chansDigest:${channelsDigest(listOf("ev" to accept.getJSONObject("ev"), "eV" to accept.getJSONObject("eV")))}",
+        "createdAt:${accept.getLong("createdAt")}", "expiresAt:${accept.getLong("expiresAt")}",
+    ).joinToString("\n")
 
     /** EIP-191 recovery returns a lower-case EOA; malformed signatures return null. */
     fun recover(text: String, sig: String): String? {
@@ -120,10 +108,8 @@ object VoiceV4Wire {
 
     private fun channelOk(c: JSONObject, role: String, callId: String, sessionId: String, owner: String, expires: Long, now: Long): Boolean {
         val k = keys(c)
-        val accept = role in acceptChannelRoles
-        val required = if (accept) channelRequired + RELAY_KEY else channelRequired
-        if (!k.containsAll(required) || !k.all { it in required || it == "tempPgpArmor" }) return false
-        if (accept && !relayIdOk(string(c, RELAY_KEY))) return false
+        if (!k.containsAll(channelRequired) || !k.all { it in channelRequired || it == "tempPgpArmor" }) return false
+        if (string(c, "relayArmor") == null) return false
         if (!sid.matches(string(c, "sid") ?: "") || !eoa.matches(string(c, "temp") ?: "")) return false
         if (!canonicalBase64(string(c, "key") ?: "") || !canonicalBase64(string(c, "wk") ?: "")) return false
         val fpr = string(c, "tempPgpFpr") ?: return false
@@ -152,18 +138,11 @@ object VoiceV4Wire {
         for (role in listOf("ev", "eV")) {
             val c = accept.optJSONObject(role) ?: return false
             val k = keys(c)
-            val required = channelRequired + RELAY_KEY
-            if (!k.containsAll(required) || !k.all { it in required || it == "tempPgpArmor" } ||
-                !relayIdOk(string(c, RELAY_KEY)) ||
+            if (!k.containsAll(channelRequired) || !k.all { it in channelRequired || it == "tempPgpArmor" } ||
+                string(c, "relayArmor") == null ||
                 !sid.matches(string(c, "sid") ?: "") || !eoa.matches(string(c, "temp") ?: "") ||
                 !canonicalBase64(string(c, "key") ?: "") || !canonicalBase64(string(c, "wk") ?: "")) return false
             if (keys(c.optJSONObject("auth") ?: return false) != authKeys) return false
-        }
-        for (role in listOf("cv", "cV", "ev", "eV")) {
-            val pay = accept.optJSONObject("${role}_pay") ?: return false
-            if (keys(pay) != payKeys || string(pay, "role") != role || !eoa.matches(string(pay, "temp") ?: "") ||
-                number(pay, "notAfter") == null || number(pay, "maxBytes") == null ||
-                number(pay, "maxSeconds") == null || !signature.matches(string(pay, "sig") ?: "")) return false
         }
         signature.matches(string(accept, "sig") ?: "")
         } catch (_: Exception) { false }
@@ -197,7 +176,7 @@ object VoiceV4Wire {
     } catch (_: Exception) { "malformed" }
     }
 
-    /** Revalidates the retained offer before accepting the four payments and the accept signature. */
+    /** Revalidates the retained offer before accepting the accept signature. */
     fun verifyAccept(offer: JSONObject, accept: JSONObject, localEoa: String, nowMs: Long): String? {
         return try {
         verifyOffer(offer, string(offer, "to") ?: "", nowMs)?.let { return "offer:$it" }
@@ -217,16 +196,23 @@ object VoiceV4Wire {
         for ((role, c) in listOf("ev" to ev, "eV" to eV)) {
             if (!channelOk(c, role, offer.getString("callId"), offer.getString("sessionId"), from, expires, nowMs)) return "channel"
         }
-        for ((index, role) in listOf("cv", "cV", "ev", "eV").withIndex()) {
-            val pay = accept.optJSONObject("${role}_pay") ?: return "pay"
-            if (keys(pay) != payKeys || string(pay, "role") != role || string(pay, "temp") != all[index].getString("temp")) return "pay"
-            if (!eoa.matches(pay.getString("temp"))) return "pay"
-            val notAfter = number(pay, "notAfter") ?: return "pay"
-            if (notAfter < nowMs / 1000 || number(pay, "maxBytes") == null || number(pay, "maxSeconds") == null) return "pay"
-            if (recover(payCanonical(pay), string(pay, "sig") ?: "") != from) return "pay_signature"
-        }
         if (recover(acceptCanonical(offer, accept), string(accept, "sig") ?: "") != from) return "signature"
         null
     } catch (_: Exception) { "malformed" }
+    }
+
+    /**
+     * Checks that a voice_channel_ready_v3 frame's voiceRelay and videoRelay match the
+     * uppercase hex encryption subkey keyIDs derived from the announced relayArmor fields.
+     */
+    internal fun readyRelaysMatch(ready: JSONObject, source: JSONObject, voiceRole: String, videoRole: String): Boolean {
+        val voiceRelay = string(ready, "voiceRelay") ?: return false
+        val videoRelay = string(ready, "videoRelay") ?: return false
+        if (!relayIdOk(voiceRelay) || !relayIdOk(videoRelay)) return false
+        val voiceArmor = source.optJSONObject(voiceRole)?.let { string(it, "relayArmor") } ?: return false
+        val videoArmor = source.optJSONObject(videoRole)?.let { string(it, "relayArmor") } ?: return false
+        val expectedVoice = BeamioGuardianNodeWatch.keyIdOfArmor(voiceArmor) ?: return false
+        val expectedVideo = BeamioGuardianNodeWatch.keyIdOfArmor(videoArmor) ?: return false
+        return voiceRelay == expectedVoice && videoRelay == expectedVideo
     }
 }
