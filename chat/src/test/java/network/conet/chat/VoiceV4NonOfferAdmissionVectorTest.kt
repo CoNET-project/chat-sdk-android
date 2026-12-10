@@ -15,6 +15,8 @@ import org.junit.Test
  * [VoiceV4Wire.verifyAccept] by `layer` (D91 cont.3 / protocol 5A).
  */
 class VoiceV4NonOfferAdmissionVectorTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val shared: JSONObject by lazy {
         JSONObject(
             javaClass.classLoader!!
@@ -33,7 +35,7 @@ class VoiceV4NonOfferAdmissionVectorTest {
         val cases: JSONArray = shared.getJSONArray("cases")
         val localEoa = shared.getString("localEoa")
         val nowMs = shared.getLong("nowMs")
-        assertEquals(32, cases.length())
+        assertEquals(44, cases.length())
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)
             val id = case.getString("id")
@@ -59,25 +61,36 @@ class VoiceV4NonOfferAdmissionVectorTest {
             } else {
                 inner.optString("from")
             }
+            val caseLocalEoa = case.optString("localEoa", localEoa)
+            val caseNowMs = case.optLong("nowMs", nowMs)
             VoiceV4CallStage.clear()
             if (offer != null && layer == "sdk_inbound" && !inner.optString("type").startsWith("voice_call_accept")) {
-                // Control frames require the retained call; accept shape does not.
+                // Retain with the real call peer so active post-answer admission tests real F7 rules.
+                val peer = if (caseLocalEoa.equals(offer.getString("to"), ignoreCase = true)) {
+                    offer.getString("from")
+                } else {
+                    offer.getString("to")
+                }.lowercase()
                 VoiceV4CallStage.retain(
                     offer.getString("callId"),
                     offer.getString("sessionId"),
                     offer.getLong("expiresAt"),
-                    localEoa,
+                    caseLocalEoa,
+                    peer = peer,
                 )
             }
             if (case.optBoolean("callStageActive", false) && offer != null) {
                 VoiceV4CallStage.markActive(offer.getString("callId"), offer.getString("sessionId"))
             }
+            if (case.optBoolean("callStageEnded", false) && offer != null) {
+                VoiceV4CallStage.markEnded(offer.getString("callId"), offer.getString("sessionId"))
+            }
             val err = when (layer) {
                 "host_accept" -> {
                     requireNotNull(offer) { "$id host_accept requires offer" }
-                    VoiceV4Wire.verifyAccept(offer, inner, localEoa, nowMs)
+                    VoiceV4Wire.verifyAccept(offer, inner, caseLocalEoa, caseNowMs)
                 }
-                "sdk_inbound" -> VoiceV4InboundAdmission.admit(inner, outerFrom, localEoa, nowMs)
+                "sdk_inbound" -> VoiceV4InboundAdmission.admit(inner, outerFrom, caseLocalEoa, caseNowMs)
                 else -> fail("unknown layer $layer in $id") as Nothing
             }
             when (case.getString("expect")) {

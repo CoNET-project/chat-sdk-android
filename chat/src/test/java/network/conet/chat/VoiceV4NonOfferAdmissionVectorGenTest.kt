@@ -45,6 +45,8 @@ private val ASCII_WHITESPACE_CASE_IDS = listOf(
  * payload: it derives the checksum-outer case and the depth-rule cases, then rewrites layer annotations and SHA256SUMS.
  */
 class VoiceV4NonOfferAdmissionVectorGenTest {
+    @get:org.junit.Rule
+    val relayFixtures = VoiceV4RelayTestFixtures.rule()
     private val layers = mapOf(
         "positive_accept_in_window" to "sdk_inbound",
         "positive_reject_preconnect" to "sdk_inbound",
@@ -60,7 +62,19 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         "reject_control_never_retained" to "sdk_inbound",
         "reject_control_to_not_local" to "sdk_inbound",
         "reject_control_expired" to "sdk_inbound",
-        "reject_chat_end_after_active" to "sdk_inbound",
+        "accept_chat_end_after_active" to "sdk_inbound",
+        "accept_chat_end_after_active_long_call_15min" to "sdk_inbound",
+        "end_after_active_signer_not_peer" to "sdk_inbound",
+        "end_after_active_ids_mismatch" to "sdk_inbound",
+        "end_after_active_to_not_local" to "sdk_inbound",
+        "end_after_active_expired" to "sdk_inbound",
+        "end_after_ended" to "sdk_inbound",
+        "reject_ringing_after_active" to "sdk_inbound",
+        "reject_reject_after_active" to "sdk_inbound",
+        "reject_timeout_after_active" to "sdk_inbound",
+        "control_missing_proto" to "sdk_inbound",
+        "end_extra_reason_key" to "sdk_inbound",
+        "end_missing_expiresAt" to "sdk_inbound",
         "reject_inner_from_mismatch" to "sdk_inbound",
         "reject_unknown_voice_nested_depth_9" to "sdk_inbound_discard",
         "accept_nested_text_within_depth_8" to "sdk_inbound_discard",
@@ -90,7 +104,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
             .readBytes()
         val shared = JSONObject(String(bytes, Charsets.UTF_8))
         val cases = shared.getJSONArray("cases")
-        assertEquals(32, cases.length())
+        assertEquals(44, cases.length())
         assertEquals(32, BeamioVoiceInboundGuard.HARD_CAP)
         val ids = HashSet<String>()
         for (i in 0 until cases.length()) {
@@ -387,26 +401,263 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
     }
 
     /**
-     * Relay announcement (protocol §2, CONTRACT-V4): an accept's ev and eV channels carry a `relay`, and the accept signature covers it.
-     * Every accept case gets the test relay labels (the same values as the authority relay-announce vector) and its accept
-     * signature is recomputed over the new canonical text with the test-only key of the signer the case names: the callee
-     * key for every accept, except reject_accept_signer_not_callee, which keeps a non-callee signer. Channel auth signatures
-     * do not cover relay and are left as they are. Test-only keys (testOnlyKeys of the shared file); idempotent.
+     * Replaces every embedded offer and accept with the r7 relayArmor / pay-free canonical
+     * structure from offer-accept.json, preserving each negative case's single mutation, and
+     * replaces legacy reject_chat_end_after_active with the split active/F7/control-shape cases.
      */
-    private fun addRelayToAcceptCases(cases: JSONArray) {
+    private fun upgradeToR7AndSplitActiveCases(cases: JSONArray, root: File) {
+        val wire = JSONObject(File(root, "vectors/wire/offer-accept.json").readText())
+        val r7Offer = wire.getJSONObject("offer")
+        val r7Accept = wire.getJSONObject("accept")
         val calleeKey = ByteArray(32) { 0x22 }
         val callerKey = ByteArray(32) { 0x11 }
+        val caller = r7Offer.getString("from")
+        val callee = r7Offer.getString("to")
+        val callId = r7Offer.getString("callId")
+        val sessionId = r7Offer.getString("sessionId")
+        val baseCreatedAt = r7Offer.getLong("createdAt") + 1_000L
+        val baseExpiresAt = r7Offer.getLong("expiresAt")
+        val stranger = "0x" + "3".repeat(40)
+
+        fun signalJson(
+            type: String,
+            from: String = callee,
+            to: String = caller,
+            cid: String = callId,
+            sid: String = sessionId,
+            createdAt: Long = baseCreatedAt,
+            expiresAt: Long = baseExpiresAt,
+            reason: String? = null,
+            includeProto: Boolean = true,
+            includeExpiresAt: Boolean = true,
+        ): JSONObject = JSONObject().apply {
+            put("type", type)
+            if (includeProto) put("proto", 4)
+            put("callId", cid)
+            put("sessionId", sid)
+            put("from", from)
+            put("to", to)
+            put("createdAt", createdAt)
+            if (includeExpiresAt) put("expiresAt", expiresAt)
+            put("timestamp", createdAt)
+            if (reason != null) put("reason", reason)
+        }
+
+        fun splitCase(
+            id: String,
+            expect: String,
+            failureCode: String?,
+            signal: JSONObject,
+            outerFrom: String = callee,
+            active: Boolean = false,
+            ended: Boolean = false,
+            nowOverride: Long? = null,
+            note: String,
+        ): JSONObject = JSONObject().apply {
+            put("id", id)
+            put("layer", "sdk_inbound")
+            put("expect", expect)
+            put("failureCode", failureCode ?: JSONObject.NULL)
+            put("outerFrom", outerFrom)
+            put("offer", JSONObject(r7Offer.toString()))
+            if (active) put("callStageActive", true)
+            if (ended) put("callStageEnded", true)
+            if (nowOverride != null) put("nowMs", nowOverride)
+            put("signal", signal)
+            put("note", note)
+        }
+
+        val splitReplacementIds = setOf(
+            "reject_chat_end_after_active",
+            "accept_chat_end_after_active",
+            "accept_chat_end_after_active_long_call_15min",
+            "end_after_active_signer_not_peer",
+            "end_after_active_ids_mismatch",
+            "end_after_active_to_not_local",
+            "end_after_active_expired",
+            "end_after_ended",
+            "reject_ringing_after_active",
+            "reject_reject_after_active",
+            "reject_timeout_after_active",
+            "control_missing_proto",
+            "end_extra_reason_key",
+            "end_missing_expiresAt",
+        )
+        val longCreated = r7Offer.getLong("createdAt") + 20 * 60_000L - 1_000L
+        val longNow = r7Offer.getLong("createdAt") + 20 * 60_000L
+        val replacementList = listOf(
+            splitCase(
+                id = "accept_chat_end_after_active",
+                expect = "accept",
+                failureCode = null,
+                signal = signalJson("voice_end_v1"),
+                active = true,
+                note = "Peer voice_end_v1 meeting all four post-answer conditions is admitted after active.",
+            ),
+            splitCase(
+                id = "accept_chat_end_after_active_long_call_15min",
+                expect = "accept",
+                failureCode = null,
+                signal = signalJson("voice_end_v1", createdAt = longCreated, expiresAt = longCreated + 900_000L),
+                active = true,
+                nowOverride = longNow,
+                note = "Post-answer voice_end_v1 beyond 15 min call (expiresAt = createdAt + 15 min) is admitted past offer expiry.",
+            ),
+            splitCase(
+                id = "end_after_active_signer_not_peer",
+                expect = "reject",
+                failureCode = "not_preconnect",
+                signal = signalJson("voice_end_v1", from = stranger),
+                outerFrom = stranger,
+                active = true,
+                note = "Post-answer voice_end_v1 from non-peer signer is refused.",
+            ),
+            splitCase(
+                id = "end_after_active_ids_mismatch",
+                expect = "reject",
+                failureCode = "session",
+                signal = signalJson("voice_end_v1", cid = "c1".repeat(16)),
+                active = true,
+                note = "Post-answer voice_end_v1 with mismatched callId is refused as session.",
+            ),
+            splitCase(
+                id = "end_after_active_to_not_local",
+                expect = "reject",
+                failureCode = "recipient",
+                signal = signalJson("voice_end_v1", to = stranger),
+                active = true,
+                note = "Post-answer voice_end_v1 addressed to another account is refused.",
+            ),
+            splitCase(
+                id = "end_after_active_expired",
+                expect = "reject",
+                failureCode = "time",
+                signal = signalJson("voice_end_v1", expiresAt = baseCreatedAt + 60_000L),
+                active = true,
+                nowOverride = baseCreatedAt + 60_001L,
+                note = "Post-answer voice_end_v1 outside its time window is refused.",
+            ),
+            splitCase(
+                id = "end_after_ended",
+                expect = "reject",
+                failureCode = "session",
+                signal = signalJson("voice_end_v1"),
+                active = true,
+                ended = true,
+                note = "voice_end_v1 arriving after the call stage is already ended is refused as session.",
+            ),
+            splitCase(
+                id = "reject_ringing_after_active",
+                expect = "reject",
+                failureCode = "not_preconnect",
+                signal = signalJson("voice_call_ringing_v1"),
+                active = true,
+                note = "voice_call_ringing_v1 stays refused after active.",
+            ),
+            splitCase(
+                id = "reject_reject_after_active",
+                expect = "reject",
+                failureCode = "not_preconnect",
+                signal = signalJson("voice_call_reject_v1", reason = "declined"),
+                active = true,
+                note = "voice_call_reject_v1 stays refused after active.",
+            ),
+            splitCase(
+                id = "reject_timeout_after_active",
+                expect = "reject",
+                failureCode = "not_preconnect",
+                signal = signalJson("voice_call_timeout_v1", reason = "timeout"),
+                active = true,
+                note = "voice_call_timeout_v1 stays refused after active.",
+            ),
+            splitCase(
+                id = "control_missing_proto",
+                expect = "reject",
+                failureCode = "shape",
+                signal = signalJson("voice_call_ringing_v1", includeProto = false),
+                note = "Control signal missing proto fails closed-set shape validation.",
+            ),
+            splitCase(
+                id = "end_extra_reason_key",
+                expect = "reject",
+                failureCode = "shape",
+                signal = signalJson("voice_end_v1", reason = "hangup"),
+                note = "voice_end_v1 carrying an extra reason key fails nine-key closed-set shape validation.",
+            ),
+            splitCase(
+                id = "end_missing_expiresAt",
+                expect = "reject",
+                failureCode = "shape",
+                signal = signalJson("voice_end_v1", includeExpiresAt = false),
+                note = "voice_end_v1 missing expiresAt fails closed-set shape validation.",
+            ),
+        )
+
+        val rebuilt = ArrayList<JSONObject>()
+        var insertedSplit = false
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
-            if (!c.has("accept")) continue
-            val accept = c.getJSONObject("accept")
-            val offer = c.getJSONObject("offer")
-            accept.getJSONObject("ev").put("relay", "TESTRELAY3")
-            accept.getJSONObject("eV").put("relay", "TESTRELAY4")
-            val key = if (c.getString("id") == "reject_accept_signer_not_callee") callerKey else calleeKey
-            val text = VoiceV4Wire.acceptCanonical(offer, accept)
-            accept.put("sig", Eip191Signer.sign(key, text.toByteArray(Charsets.UTF_8)))
+            val id = c.getString("id")
+            if (id in splitReplacementIds) {
+                if (!insertedSplit) {
+                    rebuilt.addAll(replacementList)
+                    insertedSplit = true
+                }
+                continue
+            }
+            if (c.has("offer") && !c.isNull("offer")) {
+                c.put("offer", JSONObject(r7Offer.toString()))
+            }
+            if (c.has("accept") && !c.isNull("accept")) {
+                val oldAccept = c.getJSONObject("accept")
+                val accept = JSONObject(r7Accept.toString())
+                if (oldAccept.has("to")) accept.put("to", oldAccept.getString("to"))
+                if (oldAccept.has("createdAt")) accept.put("createdAt", oldAccept.getLong("createdAt"))
+                if (oldAccept.has("expiresAt")) accept.put("expiresAt", oldAccept.getLong("expiresAt"))
+                val key = if (id == "reject_accept_signer_not_callee") callerKey else calleeKey
+                val text = VoiceV4Wire.acceptCanonical(r7Offer, accept)
+                accept.put("sig", Eip191Signer.sign(key, text.toByteArray(Charsets.UTF_8))!!)
+                c.put("accept", accept)
+            }
+            rebuilt.add(c)
         }
+        if (!insertedSplit) rebuilt.addAll(replacementList)
+        while (cases.length() > 0) cases.remove(cases.length() - 1)
+        for (item in rebuilt) cases.put(item)
+    }
+
+    private fun updateOfferAdmissionShared(root: File): Pair<String, String> {
+        val resourceRel = "vectors/wire/offer-admission-shared.json"
+        val jsonFile = File(root, resourceRel)
+        assertTrue("missing $jsonFile", jsonFile.isFile)
+        val doc = JSONObject(jsonFile.readText())
+        val wire = JSONObject(File(root, "vectors/wire/offer-accept.json").readText())
+        val r7Offer = wire.getJSONObject("offer")
+        val otherSig = Eip191Signer.sign(ByteArray(32) { 0x22 }, VoiceV4Wire.offerCanonical(r7Offer).toByteArray(Charsets.UTF_8))!!
+        val cases = doc.getJSONArray("cases")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val id = c.getString("id")
+            val nextOffer = JSONObject(r7Offer.toString())
+            when (id) {
+                "positive_v4_offer" -> Unit
+                "reject_callId_eq_sessionId" -> nextOffer.put("callId", r7Offer.getString("sessionId"))
+                "reject_codec_lf" -> nextOffer.put("codec", "opus\n")
+                "reject_codec_cr" -> nextOffer.put("codec", "opus\r")
+                "reject_sig_not_from" -> nextOffer.put("sig", otherSig)
+                "reject_proto3_callerSignature" -> {
+                    nextOffer.put("proto", 3)
+                    nextOffer.put("callerSignature", r7Offer.getString("sig"))
+                    nextOffer.remove("sig")
+                }
+                else -> error("unexpected offer-admission-shared case: $id")
+            }
+            c.put("offer", nextOffer)
+        }
+        val text = escapeNonAscii(doc.toString(2)) + "\n"
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        jsonFile.writeBytes(bytes)
+        return resourceRel to sha256Hex(bytes)
     }
 
     /** EIP-55 checksum form of a lower-case 0x address, using the SDK keccak256 (tests compare against ethers literals). */
@@ -433,7 +684,7 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         addBomCases(cases)
         addBase64Cases(cases)
         addAsciiWhitespaceCases(cases)
-        addRelayToAcceptCases(cases)
+        upgradeToR7AndSplitActiveCases(cases, root)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
@@ -441,25 +692,33 @@ class VoiceV4NonOfferAdmissionVectorGenTest {
         }
         shared.put(
             "source",
-            "Protocol 5A shared inbound admission and layer; frozen accept from voice-v4/vectors/wire/offer-accept.json; " +
+            "Protocol 5A shared inbound admission and layer; frozen offer/accept from voice-v4/vectors/wire/offer-accept.json; " +
                 "sdk_inbound_discard vectors under the depth rule (depth is not a refusal reason; hard cap 32)",
         )
         val text = escapeNonAscii(shared.toString(2)) + "\n"
         val bytes = text.toByteArray(Charsets.UTF_8)
         jsonFile.writeBytes(bytes)
         val digest = sha256Hex(bytes)
+        val (offerRel, offerDigest) = updateOfferAdmissionShared(root)
         val sums = File(root, "SHA256SUMS.package")
         val out = ArrayList<String>()
-        var found = false
+        var foundNonOffer = false
+        var foundOffer = false
         for (line in sums.readLines()) {
-            if (line.contains("non-offer-admission-shared.json")) {
-                out.add("$digest  $resourceRel")
-                found = true
-            } else {
-                out.add(line)
+            when {
+                line.contains("non-offer-admission-shared.json") -> {
+                    out.add("$digest  $resourceRel")
+                    foundNonOffer = true
+                }
+                line.contains("offer-admission-shared.json") -> {
+                    out.add("$offerDigest  $offerRel")
+                    foundOffer = true
+                }
+                else -> out.add(line)
             }
         }
-        if (!found) out.add("$digest  $resourceRel")
+        if (!foundNonOffer) out.add("$digest  $resourceRel")
+        if (!foundOffer) out.add("$offerDigest  $offerRel")
         sums.writeText(out.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
     }
 
