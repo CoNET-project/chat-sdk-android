@@ -1,14 +1,18 @@
 package network.conet.chat
 
 /**
- * Per-call entry pool for media frames (same rules as PWA `voice-entry-pool.ts`
- * / shells' `BeamioEntryLatencyBand` when present).
+ * Per-call entry pool for media frames (A-1 + B6 §4 C1 / C1a / C1b).
  *
  * Every frame still goes through a random entry, but only among a few entries
  * picked at random for this call whose post times are close to the fastest.
  * Mixing a 300 ms entry with a 700 ms one put a third of the frames out of
  * order at the peer. A new call picks a new set; the set is thrown away when
  * the call ends.
+ *
+ * Failure handling (C1a) no longer drops an entry on the first transport
+ * failure: business JSON errors only rotate; transport failures cool for
+ * [ENTRY_TRANSPORT_COOLDOWN_MS] and count only when another entry in the same
+ * frame succeeded; three counted failures drop the entry for the call.
  *
  * Distinct from [BeamioEntryPool] (warm GET pool for one-shot POSTs).
  * Media uplink remains host-owned; hosts may adopt this pool without changing
@@ -34,6 +38,21 @@ const val ENTRY_POOL_TARGET = 6
 /** Candidates tried per call at most while looking for close entries. */
 const val ENTRY_POOL_MAX_TRIED = 12
 
+/**
+ * Transport-layer cooldown after a connection/RST/timeout/5xx (C1a).
+ * During the window [next] will not pick that entry.
+ */
+const val ENTRY_TRANSPORT_COOLDOWN_MS = 3000L
+/** Counted transport failures in one call before the entry is dropped (C1a). */
+const val ENTRY_TRANSPORT_FAIL_LIMIT = 3
+/** Soft client rate limit per entry per second (C1b; node accept cap is 20). */
+const val ENTRY_MAX_POSTS_PER_SEC = 15
+/**
+ * When available pool entries fall below this and the try budget is spent,
+ * the rest of the call falls back to full-table random among eligible entries (C1).
+ */
+const val ENTRY_FALLBACK_MIN_AVAILABLE = 2
+
 private const val ENTRY_POOL_MIN = 3
 private const val EWMA_KEEP = 0.7
 
@@ -41,6 +60,43 @@ private const val EWMA_KEEP = 0.7
 fun interface VoiceEntryNode {
     fun domain(): String
 }
+
+/**
+ * How one media-frame attempt against an entry finished (B6 §4 C1a).
+ *
+ * Hosts report a whole frame with [VoiceEntryPool.recordFrame]; the pool then
+ * applies cooldown / counted failures / immediate removal per kind.
+ */
+enum class VoiceEntryAttemptKind {
+    /** HTTP 2xx with accepted body; latency [VoiceEntryAttempt.ms] updates EWMA. */
+    Success,
+    /**
+     * HTTP 200 with a JSON error the relay/node understands
+     * (`target_voice_session_closed`, `session_conflict`, `pool_full`,
+     * `no_route`, `target_voice_session_not_found`, unknown codes, …).
+     * Rotate only — no drop, no cooldown, no counted failure.
+     */
+    Business,
+    /**
+     * Connection closed/RST, empty response, network/timeout, or HTTP 5xx.
+     * Cool [ENTRY_TRANSPORT_COOLDOWN_MS]; count a failure only when another
+     * attempt in the same frame was [Success]; three counted failures drop.
+     */
+    Transport,
+    /**
+     * Entry is no longer eligible (left the node table, became a mailbox or
+     * the target relay). Remove immediately without counting a failure.
+     */
+    Disqualified,
+}
+
+/** One attempt inside a media frame for [VoiceEntryPool.recordFrame]. */
+data class VoiceEntryAttempt(
+    val domain: String,
+    val kind: VoiceEntryAttemptKind,
+    /** Wall post time in ms; used only when [kind] is [VoiceEntryAttemptKind.Success]. */
+    val ms: Double = 0.0,
+)
 
 /**
  * Entries allowed to carry the next frame. [pickIndex] counts picks in this call.
@@ -120,54 +176,95 @@ internal fun pickFromBand(
  * [pickCandidates] returns random candidates, none in [exclude] (the SDK's
  * healthy-entry picker). Synchronous so JVM unit tests need no coroutines;
  * hosts may wrap a network picker on a background thread.
+ *
+ * Hosts should call [recordFrame] once per media frame with every attempt made
+ * for that frame (including the successful one). Prefer that over the
+ * single-shot [record] helper when applying C1a same-frame counting.
  */
 class VoiceEntryPool<N : VoiceEntryNode>(
     private val pickCandidates: (count: Int, exclude: Set<String>) -> List<N>,
     private val random: () -> Double = { Math.random() },
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lock = Any()
     private val nodes = mutableListOf<N>()
     private val ewma = HashMap<String, Double>()
     private val samples = HashMap<String, Int>()
     private val dropped = HashSet<String>()
+    private val transportFailCounts = HashMap<String, Int>()
+    private val coolUntilMs = HashMap<String, Long>()
+    private val postTimesMs = HashMap<String, ArrayDeque<Long>>()
     private var last: String? = null
     private var pickIndex = 0
     private var tried = 0
     private var refilling = false
+    private var fullTableFallback = false
 
     val size: Int get() = synchronized(lock) { nodes.size }
 
+    /** True after C1 quota fallback engages for the rest of this call. */
+    val isFullTableFallback: Boolean get() = synchronized(lock) { fullTableFallback }
+
     /** Entry for the next frame; never one in [exclude] (relay, mailboxes, already tried). */
     fun next(exclude: Set<String>): N? = synchronized(lock) {
-        if (nodes.count { it.domain() !in exclude } < ENTRY_POOL_MIN) {
+        val now = nowMs()
+        expireCooldowns(now)
+        maybeEnterFullTableFallback(exclude)
+        if (fullTableFallback) {
+            return nextFullTable(exclude)
+        }
+        if (nodes.count { selectable(it.domain(), exclude, now) } < ENTRY_POOL_MIN) {
             refill(exclude, closer = false)
         } else if (needsCloserEntries(exclude)) {
             refill(exclude, closer = true)
         }
-        val avail = nodes.filter { it.domain() !in exclude }
+        val avail = nodes.filter { selectable(it.domain(), exclude, now) }
         if (avail.isEmpty()) return null
-        val band = entryLatencyBand(avail.map { it.domain() }, ewma, samples, pickIndex)
+        var band = entryLatencyBand(avail.map { it.domain() }, ewma, samples, pickIndex)
+        band = expandBandForRate(band, avail.map { it.domain() }, now)
+        // Prefer entries still under the soft per-second cap (C1b).
+        val underCap = band.filter { postsInLastSecond(it, now) < ENTRY_MAX_POSTS_PER_SEC }
+        val pickBand = if (underCap.isNotEmpty()) underCap else band
         pickIndex += 1
-        val domain = pickFromBand(band, last, random) ?: return null
+        val domain = pickFromBand(pickBand, last, random) ?: return null
         last = domain
+        notePost(domain, now)
         return avail.firstOrNull { it.domain() == domain }
     }
 
-    /** One post through [domain]: its time, or a failure (the entry leaves this call's pool). */
-    fun record(domain: String, ms: Double, ok: Boolean) = synchronized(lock) {
-        if (!ok) {
-            nodes.removeAll { it.domain() == domain }
-            ewma.remove(domain)
-            samples.remove(domain)
-            dropped.add(domain)
-            return
+    /**
+     * Report every attempt made for one media frame (C1a same-frame rules).
+     * Empty list is a no-op. Order does not matter.
+     */
+    fun recordFrame(attempts: List<VoiceEntryAttempt>) = synchronized(lock) {
+        if (attempts.isEmpty()) return
+        val hadSuccess = attempts.any { it.kind == VoiceEntryAttemptKind.Success }
+        for (a in attempts) {
+            when (a.kind) {
+                VoiceEntryAttemptKind.Success -> applySuccess(a.domain, a.ms)
+                VoiceEntryAttemptKind.Business -> { /* rotate only */ }
+                VoiceEntryAttemptKind.Transport -> applyTransport(a.domain, countFailure = hadSuccess)
+                VoiceEntryAttemptKind.Disqualified -> removeEntry(a.domain, countAsDrop = true)
+            }
         }
-        // Ignore non-finite or negative timings (A-1 locking / poison samples).
-        if (!ms.isFinite() || ms < 0.0) return
-        if (nodes.none { it.domain() == domain }) return
-        val prev = ewma[domain]
-        ewma[domain] = if (prev == null) ms else prev * EWMA_KEEP + ms * (1.0 - EWMA_KEEP)
-        samples[domain] = (samples[domain] ?: 0) + 1
+    }
+
+    /**
+     * Single-shot helper. Success updates EWMA; `ok == false` is treated as a
+     * lone transport failure (no same-frame success → cool, do not count).
+     * Prefer [recordFrame] when the host knows the whole frame.
+     */
+    fun record(domain: String, ms: Double, ok: Boolean) = synchronized(lock) {
+        if (ok) {
+            applySuccess(domain, ms)
+        } else {
+            applyTransport(domain, countFailure = false)
+        }
+    }
+
+    /** Remove [domain] immediately (C1 “no longer eligible”); no failure count. */
+    fun disqualify(domain: String) = synchronized(lock) {
+        removeEntry(domain, countAsDrop = true)
     }
 
     internal data class Snapshot(val domain: String, val ms: Int?, val samples: Int)
@@ -181,6 +278,111 @@ class VoiceEntryPool<N : VoiceEntryNode>(
                 samples = samples[n.domain()] ?: 0,
             )
         }
+    }
+
+    internal fun transportFailCount(domain: String): Int = synchronized(lock) {
+        transportFailCounts[domain] ?: 0
+    }
+
+    internal fun coolRemainingMs(domain: String, atMs: Long = nowMs()): Long = synchronized(lock) {
+        val until = coolUntilMs[domain] ?: return 0L
+        return (until - atMs).coerceAtLeast(0L)
+    }
+
+    private fun selectable(domain: String, exclude: Set<String>, now: Long): Boolean {
+        if (domain in exclude) return false
+        val until = coolUntilMs[domain]
+        if (until != null && until > now) return false
+        return true
+    }
+
+    private fun expireCooldowns(now: Long) {
+        val done = coolUntilMs.filter { it.value <= now }.keys.toList()
+        for (d in done) coolUntilMs.remove(d)
+    }
+
+    private fun maybeEnterFullTableFallback(exclude: Set<String>) {
+        if (fullTableFallback) return
+        val avail = nodes.count { it.domain() !in exclude && (coolUntilMs[it.domain()] ?: 0L) <= nowMs() }
+        if (tried >= ENTRY_POOL_MAX_TRIED && avail < ENTRY_FALLBACK_MIN_AVAILABLE) {
+            fullTableFallback = true
+        }
+    }
+
+    private fun nextFullTable(exclude: Set<String>): N? {
+        val known = HashSet<String>().apply {
+            addAll(exclude)
+            addAll(dropped)
+        }
+        return try {
+            val fresh = pickCandidates(1, known)
+            val n = fresh.firstOrNull() ?: return null
+            last = n.domain()
+            notePost(n.domain(), nowMs())
+            n
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun applySuccess(domain: String, ms: Double) {
+        if (!ms.isFinite() || ms < 0.0) return
+        if (nodes.none { it.domain() == domain }) return
+        val prev = ewma[domain]
+        ewma[domain] = if (prev == null) ms else prev * EWMA_KEEP + ms * (1.0 - EWMA_KEEP)
+        samples[domain] = (samples[domain] ?: 0) + 1
+    }
+
+    private fun applyTransport(domain: String, countFailure: Boolean) {
+        if (nodes.none { it.domain() == domain } && domain !in dropped) {
+            // May still cool a domain we just tried that was never added.
+        }
+        coolUntilMs[domain] = nowMs() + ENTRY_TRANSPORT_COOLDOWN_MS
+        if (!countFailure) return
+        if (nodes.none { it.domain() == domain }) return
+        val n = (transportFailCounts[domain] ?: 0) + 1
+        transportFailCounts[domain] = n
+        if (n >= ENTRY_TRANSPORT_FAIL_LIMIT) {
+            removeEntry(domain, countAsDrop = true)
+        }
+    }
+
+    private fun removeEntry(domain: String, countAsDrop: Boolean) {
+        nodes.removeAll { it.domain() == domain }
+        ewma.remove(domain)
+        samples.remove(domain)
+        transportFailCounts.remove(domain)
+        coolUntilMs.remove(domain)
+        postTimesMs.remove(domain)
+        if (countAsDrop) dropped.add(domain)
+    }
+
+    private fun notePost(domain: String, now: Long) {
+        val q = postTimesMs.getOrPut(domain) { ArrayDeque() }
+        q.addLast(now)
+        while (q.isNotEmpty() && now - q.first() >= 1000L) q.removeFirst()
+    }
+
+    private fun postsInLastSecond(domain: String, now: Long): Int {
+        val q = postTimesMs[domain] ?: return 0
+        while (q.isNotEmpty() && now - q.first() >= 1000L) q.removeFirst()
+        return q.size
+    }
+
+    /**
+     * C1b: enlarge [band] with the next-fastest available candidates until at
+     * least one member is still under [ENTRY_MAX_POSTS_PER_SEC] in the last
+     * second (so [next] can pick without exceeding the soft cap).
+     */
+    private fun expandBandForRate(band: List<String>, avail: List<String>, now: Long): List<String> {
+        if (band.isEmpty()) return band
+        val ordered = sortedByTime(avail, ewma)
+        val expanded = band.toMutableList()
+        while (expanded.none { postsInLastSecond(it, now) < ENTRY_MAX_POSTS_PER_SEC }) {
+            val next = ordered.firstOrNull { it !in expanded } ?: break
+            expanded.add(next)
+        }
+        return expanded
     }
 
     /**
