@@ -38,10 +38,13 @@ def read_json(path):
 
 
 def tokenize_comments(text):
-    """Yield comment text, offset and style while skipping quoted strings."""
+    """Yield comments while lexing Kotlin strings and nested block comments."""
     i, n = 0, len(text)
     while i < n:
-        if text.startswith("//", i):
+        if text.startswith('"""', i):
+            end = text.find('"""', i + 3)
+            i = n if end < 0 else end + 3
+        elif text.startswith("//", i):
             end = text.find("\n", i)
             if end < 0:
                 end = n
@@ -62,14 +65,12 @@ def tokenize_comments(text):
             i = j
         elif text[i] in ('"', "'"):
             q = text[i]
-            triple = q == '"' and text.startswith('"""', i)
-            delim = '"""' if triple else q
-            j = i + len(delim)
+            j = i + 1
             while j < n:
-                if text.startswith(delim, j):
-                    j += len(delim)
+                if text[j] == q:
+                    j += 1
                     break
-                if not triple and text[j] == "\\":
+                if text[j] == "\\":
                     j += 2
                 else:
                     j += 1
@@ -79,19 +80,54 @@ def tokenize_comments(text):
 
 
 def code_only(text):
+    """Blank comments and Kotlin literals without changing offsets or newlines."""
     chars = list(text)
-    for comment, off, style in tokenize_comments(text):
-        end = text.find("\n", off) if style == "line" else text.find("*/", off) + 2
-        if end < 0:
-            end = len(text)
-        for k in range(off, end):
-            if chars[k] != "\n":
-                chars[k] = " "
-    out = "".join(chars)
-    # String literals are blanked to prevent name-like text being treated as a declaration/reference.
-    for m in re.finditer(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', out, re.S):
-        out = out[:m.start()] + re.sub(r"[^\n]", " ", out[m.start():m.end()]) + out[m.end():]
-    return out
+    i, n = 0, len(text)
+
+    def blank(start, end):
+        for pos in range(start, end):
+            if chars[pos] != "\n":
+                chars[pos] = " "
+
+    while i < n:
+        if text.startswith('"""', i):
+            end = text.find('"""', i + 3)
+            end = n if end < 0 else end + 3
+            blank(i, end)
+            i = end
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            blank(i, end)
+            i = end
+        elif text.startswith("/*", i):
+            start, depth = i, 1
+            i += 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif text.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            blank(start, i)
+        elif text[i] in ('"', "'"):
+            quote, start = text[i], i
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                elif text[i] == quote:
+                    i += 1
+                    break
+                else:
+                    i += 1
+            blank(start, min(i, n))
+        else:
+            i += 1
+    return "".join(chars)
 
 
 def normalized_comment(raw):
@@ -150,37 +186,81 @@ def declarations(root, prefix):
         code = code_only(text)
         pkg = re.search(r"\bpackage\s+([\w.]+)", code)
         package = pkg.group(1) if pkg else ""
-        # Record type declarations and their lexical body ranges.
+        # Record types even when Kotlin omits the class body braces.
         types = []
-        for m in re.finditer(r"(?:(?:public|internal|private|protected|open|abstract|data|sealed|enum|annotation|value)\s+)*(class|object|interface)\s+([A-Za-z_]\w*)[^\n{]*\{", code):
-            brace = code.find("{", m.start())
-            depth, end = 1, brace + 1
-            while end < len(code) and depth:
-                if code[end] == "{": depth += 1
-                elif code[end] == "}": depth -= 1
-                end += 1
-            types.append((brace, end, m.group(2), m.group(0)))
-        # Remove type headers to avoid double-counting their class keyword as a function scope.
-        for m in re.finditer(r"(?m)^([^\n;{}]*?)\b(internal|public|private|protected)?\s*(fun|val|var|typealias)\s+([A-Za-z_]\w*)", code):
+        class_headers = []
+        type_modifiers = r"(?:(?:public|internal|private|protected|open|abstract|data|sealed|enum|annotation|value|expect|actual|inner|companion|inline)\s+)*"
+        type_re = re.compile(type_modifiers + r"(class|object|(?:fun\s+)?interface)\s+([A-Za-z_]\w*)")
+        for m in type_re.finditer(code):
+            header_end = m.end()
+            paren = code.find("(", m.end())
+            brace = code.find("{", m.end())
+            newline = code.find("\n", m.end())
+            if paren >= 0 and (brace < 0 or paren < brace) and (newline < 0 or paren < newline):
+                depth, j = 1, paren + 1
+                while j < len(code) and depth:
+                    if code[j] == "(": depth += 1
+                    elif code[j] == ")": depth -= 1
+                    j += 1
+                header_end = j
+                # A body, when present, immediately follows the completed header (apart from whitespace).
+                body = re.match(r"\s*\{", code[header_end:])
+                brace = header_end + body.end() - 1 if body else -1
+            elif brace >= 0 and (newline < 0 or brace < newline):
+                header_end = brace
+            else:
+                brace = -1
+                header_end = newline if newline >= 0 else len(code)
+            header = code[m.start():header_end]
+            line_start = code.rfind("\n", 0, m.start()) + 1
+            line_prefix = code[line_start:m.start()]
+            cleaned_prefix = re.sub(r"@[A-Za-z_]\w*(?:\([^)]*\))?", " ", line_prefix)
+            vis_match = re.search(type_modifiers + r"$", cleaned_prefix)
+            modifiers = (vis_match.group(0) if vis_match else "") + m.group(0)
+            visibility = next((v for v in ("private", "internal", "protected", "public")
+                               if re.search(r"\b" + v + r"\b", modifiers)), "public")
+            class_headers.append((m.start(), header_end, m.group(2), header, visibility))
+            if brace >= 0:
+                depth, end = 1, brace + 1
+                while end < len(code) and depth:
+                    if code[end] == "{": depth += 1
+                    elif code[end] == "}": depth -= 1
+                    end += 1
+            else:
+                end = header_end
+            if brace >= 0:
+                types.append((brace, end, m.group(2), header, visibility))
+        # Remove type headers to avoid treating Kotlin's `fun interface` as a function named `interface`.
+        # Visibility and declaration modifiers may appear together (for example `private const val`).
+        member_re = re.compile(r"(?m)^([^\n;{}]*?)\b(internal|public|private|protected)?\s*(?:const\s+)?(fun|val|var|typealias)\s+(?!interface\b)([A-Za-z_]\w*)")
+        for m in member_re.finditer(code):
             start, name = m.start(), m.group(4)
             line_start = code.rfind("\n", 0, start) + 1
             prefix_text = code[line_start:m.start(4)]
             if re.search(r"\b(fun|class|object|interface)\s+\w+.*\b(fun|val|var)\s*$", prefix_text):
                 continue
-            enclosing = [(b, e, n, h) for b, e, n, h in types if b < start < e]
+            enclosing = [(b, e, n, h, v) for b, e, n, h, v in types if b < start < e]
             # Declarations inside function bodies are excluded by requiring top-level or direct type-body brace depth.
-            segment_start = max([b + 1 for b, e, _, _ in enclosing] + [0])
+            segment_start = max([b + 1 for b, e, _, _, _ in enclosing] + [0])
             segment = code[segment_start:start]
             if segment.count("{") != segment.count("}"):
                 continue
             owner_names = [x[2] for x in sorted(enclosing, key=lambda x: x[0])]
             kind = m.group(3)
             vis = m.group(2) or "public"
+            if m.group(2) is None:
+                for hstart, hend, _, _, class_vis in class_headers:
+                    if hstart <= start < hend and class_vis in ("private", "internal", "protected"):
+                        vis = class_vis
+                        break
             header = code[line_start:code.find("\n", m.end()) if code.find("\n", m.end()) >= 0 else len(code)]
             raw_before = text[:line_start].rstrip()
             previous_line = raw_before.splitlines()[-1] if raw_before else ""
             annotation_prefix = text[line_start:start]
-            if vis == "public" and any(re.search(r"\b(private|internal)\b", h[3]) for h in enclosing):
+            enclosing_vis = {type_vis for _, _, _, _, type_vis in enclosing}
+            if "private" in enclosing_vis:
+                vis = "private"
+            elif vis == "public" and "internal" in enclosing_vis:
                 vis = "internal"
             owner = ".".join([package] + owner_names) if package or owner_names else "<top>"
             params = ""
