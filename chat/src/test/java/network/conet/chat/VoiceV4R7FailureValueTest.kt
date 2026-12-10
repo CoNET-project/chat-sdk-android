@@ -12,7 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Verifies the unified A1-2 failure value ("relay_key_check_failed") across offer and accept
+ * Verifies the unified relay public key failure value ("relay_key_check_failed") across offer and accept
  * public verification results, the silent-drop boundary for closed-set/signature errors,
  * storage-root refusal on empty eth_getProof, and listen-pay re-sign canonical vectors.
  */
