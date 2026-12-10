@@ -54,13 +54,14 @@ class VoiceV4InboundAdmissionTest {
         assertEquals("session", VoiceV4InboundAdmission.admit(reject, callee, dialer, now))
     }
 
+    /** Protocol 5A F7: after the answer, a voice_end_v1 is admitted from the recorded peer only; the stranger's end is refused. */
     @Test
-    fun chatEndAfterActiveIsNotPreconnect() {
+    fun chatEndAfterActiveIsAdmittedOnlyFromThePeer() {
         val offer = fixture.getJSONObject("offer")
         val dialer = offer.getString("from")
         val callee = offer.getString("to")
         val now = 1796256001000L
-        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"), dialer)
+        VoiceV4CallStage.retain(offer.getString("callId"), offer.getString("sessionId"), offer.getLong("expiresAt"), dialer, callee)
         VoiceV4CallStage.markActive(offer.getString("callId"), offer.getString("sessionId"))
         val end = JSONObject()
             .put("type", "voice_end_v1")
@@ -72,7 +73,9 @@ class VoiceV4InboundAdmissionTest {
             .put("createdAt", now)
             .put("expiresAt", now + 60_000)
             .put("timestamp", now)
-        assertEquals("not_preconnect", VoiceV4InboundAdmission.admit(end, callee, dialer, now))
+        assertNull(VoiceV4InboundAdmission.admit(end, callee, dialer, now))
+        val stranger = "0x" + "5".repeat(40)
+        assertEquals("not_preconnect", VoiceV4InboundAdmission.admit(JSONObject(end.toString()).put("from", stranger), stranger, dialer, now))
     }
 
     @Test

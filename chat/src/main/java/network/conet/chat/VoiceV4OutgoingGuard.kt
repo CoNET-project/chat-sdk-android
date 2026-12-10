@@ -29,7 +29,8 @@ internal object VoiceV4OutgoingGuard {
                         else -> null
                     }
                     if (expiresAt != null) {
-                        VoiceV4CallStage.retain(signal.callId, signal.sessionId, expiresAt, localEoa)
+                        // The target is the peer of this outgoing call (protocol 5A F7).
+                        VoiceV4CallStage.retain(signal.callId, signal.sessionId, expiresAt, localEoa, peer = targetEoa.lowercase())
                     }
                 }
                 ok

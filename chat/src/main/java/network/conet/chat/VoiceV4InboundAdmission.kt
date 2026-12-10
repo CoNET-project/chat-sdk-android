@@ -52,7 +52,8 @@ object VoiceV4InboundAdmission {
                 is Number -> v.toLong()
                 else -> null
             }
-            if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt, localEoa)
+            // The caller is the peer of this call: protocol 5A F7 checks an end from it after the answer.
+            if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt, localEoa, peer = offer.optString("from").lowercase())
         }
         return err
     }
@@ -74,7 +75,7 @@ object VoiceV4InboundAdmission {
         val callId = signal.opt("callId") as? String ?: return "shape"
         val sessionId = signal.opt("sessionId") as? String ?: return "shape"
         if (!VoiceV4CallStage.hasRetainedFor(localEoa, callId, sessionId, nowMs)) return "session"
-        if (!VoiceV4CallStage.isPreconnect(callId, sessionId)) return "not_preconnect"
+        if (!VoiceV4CallStage.isPreconnect(callId, sessionId)) return admitAnsweredEnd(signal, outerFrom, localEoa, callId, sessionId, nowMs)
         if (!VoiceV4PreconnectGuard.valid(signal, outerFrom, localEoa, nowMs)) {
             if (signal.opt("to") != localEoa) return "recipient"
             val expires = when (val v = signal.opt("expiresAt")) {
@@ -84,6 +85,27 @@ object VoiceV4InboundAdmission {
             if (expires != null && nowMs > expires) return "time"
             return "shape"
         }
+        return null
+    }
+
+    /**
+     * Protocol 5A F7: once the call is answered (voiceV4MarkActive), exactly one frame is admitted, a voice_end_v1 that meets four conditions
+     * at once: the outer signer is the peer of this call; callId and sessionId are this call (checked by the caller); `to` is this account;
+     * and the time window holds. Its shape is the same closed set as the pre-connection cancel. Ringing, reject and timeout stay refused.
+     */
+    private fun admitAnsweredEnd(
+        signal: JSONObject,
+        outerFrom: String,
+        localEoa: String,
+        callId: String,
+        sessionId: String,
+        nowMs: Long,
+    ): String? {
+        if (signal.opt("type") != "voice_end_v1") return "not_preconnect"
+        if (VoiceV4CallStage.peerFor(localEoa, callId, sessionId, nowMs)?.lowercase() != outerFrom.lowercase()) return "not_preconnect"
+        if (!VoiceV4PreconnectGuard.shapeValid(signal, outerFrom)) return "shape"
+        if (signal.opt("to") != localEoa) return "recipient"
+        if (!VoiceV4PreconnectGuard.windowValid(signal, nowMs)) return "time"
         return null
     }
 }

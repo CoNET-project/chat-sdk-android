@@ -127,7 +127,8 @@ object VoiceOfferDecrypt {
             is Number -> v.toLong()
             else -> null
         }
-        if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt, localEoa)
+        // The verified caller is the peer of this incoming call (protocol 5A F7).
+        if (expiresAt != null) VoiceV4CallStage.retain(callId, sessionId, expiresAt, localEoa, peer = sender.lowercase())
         return V4Result.Verified(offer, callId, sessionId, sender)
     }
 

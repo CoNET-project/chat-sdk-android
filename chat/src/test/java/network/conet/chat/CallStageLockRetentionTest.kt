@@ -154,13 +154,16 @@ class CallStageLockRetentionTest {
         assertEquals("session", VoiceV4InboundAdmission.admit(cancel("voice_end_v1", caller, callee), caller, callee, expiresAt + 1))
     }
 
-    /** a cancel for another call is refused, and an answered call is not preconnect. */
+    /**
+     * a cancel for another call is refused. After the answer, the peer's end is admitted (protocol 5A F7) and a ringing is still refused.
+     */
     @Test
-    fun aCancelForAnotherCallOrAnActiveCallIsRefused() {
-        VoiceV4CallStage.retain(callId, sessionId, expiresAt, callee)
+    fun aCancelForAnotherCallIsRefusedAndAnAnsweredCallTakesOnlyThePeersEnd() {
+        VoiceV4CallStage.retain(callId, sessionId, expiresAt, callee, caller)
         val other = cancel("voice_end_v1", caller, callee).put("callId", "%032x".format(7))
         assertEquals("session", VoiceV4InboundAdmission.admit(other, caller, callee, now))
         VoiceV4CallStage.markActive(callId, sessionId)
-        assertEquals("not_preconnect", VoiceV4InboundAdmission.admit(cancel("voice_end_v1", caller, callee), caller, callee, now))
+        assertNull(VoiceV4InboundAdmission.admit(cancel("voice_end_v1", caller, callee), caller, callee, now))
+        assertEquals("not_preconnect", VoiceV4InboundAdmission.admit(cancel("voice_call_ringing_v1", caller, callee), caller, callee, now))
     }
 }

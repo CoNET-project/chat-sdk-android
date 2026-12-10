@@ -12,8 +12,11 @@ object VoiceV4CallStage {
     private val sid = Regex("^[0-9a-f]{32}$")
     private val active = HashSet<String>()
     private val ended = LinkedHashSet<String>()
-    /** A retained row: the offer expiresAt (ms) and the account (lower-case EOA) it was retained for. */
-    private class Retained(val expiresAt: Long, val owner: String)
+    /**
+     * A retained row: the offer expiresAt (ms), the account (lower-case EOA) it was retained for, and the other party of the call
+     * (lower-case EOA; empty when it was not recorded, and then protocol 5A F7 never matches the row).
+     */
+    private class Retained(val expiresAt: Long, val owner: String, val peer: String)
 
     /** callId:sessionId → retained row. Insertion order for cap eviction. */
     private val retained = LinkedHashMap<String, Retained>()
@@ -24,23 +27,33 @@ object VoiceV4CallStage {
     private fun key(callId: String, sessionId: String): String? =
         if (sid.matches(callId) && sid.matches(sessionId)) "$callId:$sessionId" else null
 
-    /** [owner] is the account the call was retained for; the admission gate matches it with [hasRetainedFor]. */
-    @Synchronized fun retain(callId: String, sessionId: String, expiresAt: Long, owner: String) {
+    /**
+     * [owner] is the account the call was retained for; the admission gate matches it with [hasRetainedFor]. The other party is not
+     * recorded, so protocol 5A F7 does not match the row; callers that have the peer use the overload with [peer].
+     */
+    fun retain(callId: String, sessionId: String, expiresAt: Long, owner: String) =
+        retain(callId, sessionId, expiresAt, owner, peer = "")
+
+    /** As [retain]; [peer] is the other party of the call, which protocol 5A F7 checks against the signer of an end. */
+    @Synchronized internal fun retain(callId: String, sessionId: String, expiresAt: Long, owner: String, peer: String) {
         val k = key(callId, sessionId) ?: return
         if (k in ended) return
         retained.remove(k)
-        retained[k] = Retained(expiresAt, owner.lowercase())
+        retained[k] = Retained(expiresAt, owner.lowercase(), peer.lowercase())
         while (retained.size > MAX_RETAINED) {
             val first = retained.entries.iterator().next()
             retained.remove(first.key)
         }
     }
 
-    /** True when this call/session is retained and its offer expiresAt has not passed. */
+    /**
+     * True when this call/session is retained and its offer expiresAt has not passed. An answered call (active) keeps its row until
+     * [markEnded] (protocol 5A F7), so the offer expiresAt does not end it.
+     */
     @Synchronized fun hasRetained(callId: String, sessionId: String, nowMs: Long): Boolean {
         val k = key(callId, sessionId) ?: return false
         val row = retained[k] ?: return false
-        if (nowMs > row.expiresAt) {
+        if (k !in active && nowMs > row.expiresAt) {
             retained.remove(k)
             return false
         }
@@ -52,6 +65,16 @@ object VoiceV4CallStage {
         if (owner.isEmpty() || !hasRetained(callId, sessionId, nowMs)) return false
         val k = key(callId, sessionId) ?: return false
         return retained[k]?.owner == owner.lowercase()
+    }
+
+    /**
+     * The other party recorded for the retained call of [owner] (lower-case EOA), or null when there is no live row for [owner] or no peer
+     * was recorded. Protocol 5A F7 compares the signer of an end with this value.
+     */
+    @Synchronized fun peerFor(owner: String, callId: String, sessionId: String, nowMs: Long): String? {
+        if (!hasRetainedFor(owner, callId, sessionId, nowMs)) return null
+        val k = key(callId, sessionId) ?: return null
+        return retained[k]?.peer?.takeIf { it.isNotEmpty() }
     }
 
     /**
