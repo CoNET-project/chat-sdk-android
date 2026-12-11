@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.44
+
+- Start the chat listen from the mnemonic set when the wallet vault has no key; locked and unknown vault states still answer not_ready.
+- Bump the Android chat SDK version to 0.2.44.
+
 ## 0.2.43
 
 - Bump the Android chat SDK version to 0.2.43. No Maven artifacts are generated or published in this change.
