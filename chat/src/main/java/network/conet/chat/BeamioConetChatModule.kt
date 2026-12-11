@@ -870,13 +870,15 @@ object BeamioConetChatModule {
                 return
             }
         }
-        // 冷启动唯一变量第 9 条 (2): the session account is the one the native record derives from its phrase. The account field of the request
-        // is never read. Without a readable record the answer is not_ready (no phrase yet), and nothing changes.
-        val idEoa = (vaultNow as? NativeWalletVault.State.Ready)?.eoa?.let { normalizeAddress(it) }
-            ?: run {
+        // 冷启动唯一变量第 9 条 (2): Ready uses its own account; only a confirmed NoKey may resolve from the current mnemonic set.
+        // The request's account field is never read. Locked and unknown states remain not_ready.
+        val idEoa = when (val account = resolveWalletAccount(ctx, vaultNow)) {
+            is NoPageListenPolicy.WalletAccountResult.Available -> normalizeAddress(account.account.eoa)
+            is NoPageListenPolicy.WalletAccountResult.Refused -> {
                 ack(reqId, false, error = NoKeyGate.NOT_READY)
                 return
             }
+        }
         // A listen started without the page (call push) for this wallet: the page
         // takes it over as it is. No reconnect, and the messages it holds unconfirmed
         // are handed to the page below.
@@ -1155,12 +1157,57 @@ object BeamioConetChatModule {
      * the current account's group is read; with no current account the answer is unknown (true).
      */
     private fun pgpStoreUnreadable(ctx: Context): Boolean {
-        val account = activePointerOf(ctx)?.lowercase() ?: return true
+        val vaultState = try { NativeWallet.vault(ctx).snapshotState() } catch (_: Exception) { null }
+        val account = when (val resolved = resolveWalletAccount(ctx, vaultState)) {
+            is NoPageListenPolicy.WalletAccountResult.Available -> resolved.account.eoa
+            is NoPageListenPolicy.WalletAccountResult.Refused -> return true
+        }
         return try {
             BeamioChatPgpStore.loadForAccount(ctx, account) == null
         } catch (_: Exception) {
             true
         }
+    }
+
+    /** Resolve the same current-account gate used by no-page start from the supplied vault snapshot. */
+    private fun resolveWalletAccount(
+        ctx: Context,
+        vaultState: NativeWalletVault.State?,
+    ): NoPageListenPolicy.WalletAccountResult {
+        val storeCurrent = if (vaultState is NativeWalletVault.State.NoKey) {
+            try {
+                MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY)).current()
+            } catch (_: Exception) {
+                MnemonicSetStore.Current.Unknown("store_unreadable")
+            }
+        } else {
+            MnemonicSetStore.Current.Absent
+        }
+        val sessionReadyEoa = NativeSessionState.readyEoa()
+        val sessionKeyVerified = hasVerifiedStoreSessionKey(storeCurrent, sessionReadyEoa)
+        return NoPageListenPolicy.walletAccount(vaultState, storeCurrent, sessionReadyEoa, sessionKeyVerified)
+    }
+
+    private fun hasVerifiedStoreSessionKey(store: MnemonicSetStore.Current, sessionReadyEoa: String?): Boolean {
+        val found = store as? MnemonicSetStore.Current.Found ?: return false
+        if (found.kind != MnemonicSetStore.Kind.V3 || sessionReadyEoa.isNullOrBlank() ||
+            !sessionReadyEoa.equals(found.eoa, ignoreCase = true)
+        ) return false
+        return try {
+            StoreKeyAdapter.sessionKey(store)?.let { it.fill(0); true } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun noPageListenStartDiagnostic(
+        vaultState: NativeWalletVault.State?,
+        store: MnemonicSetStore.Current,
+        sessionReady: Boolean,
+        diag: String,
+    ): String {
+        val detail = NoPageListenPolicy.diagnostic(vaultState, store, sessionReady, diag)
+        return "no-page listen not started: $detail"
     }
 
     private fun finishInit(ctx: Context, reqId: Any, s: Session, attach: Boolean) {
@@ -1306,24 +1353,35 @@ object BeamioConetChatModule {
             return false
         }
         val vault = NativeWallet.vault(ctx)
-        // An unreadable store is unknown: the listen does not start (false), never taken for an absent account (25.52Y.84).
-        // Unknown (unreadable) stored identity is treated as not there: the listen does not start and nothing is written.
-        // add6 (J753 ②): the store is read at the current account's group; with no current account the listen does not start (not_ready).
-        val listenAccount = activePointerOf(ctx)?.lowercase() ?: return false
-        val pgp = try { BeamioChatPgpStore.loadForAccount(ctx, listenAccount) } catch (_: IOException) { null }
         val vaultState: NativeWalletVault.State? = try { vault.state() } catch (_: Exception) { null }
+        val storeCurrent = if (vaultState is NativeWalletVault.State.NoKey) {
+            try {
+                MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY)).current()
+            } catch (_: Exception) {
+                MnemonicSetStore.Current.Unknown("store_unreadable")
+            }
+        } else {
+            MnemonicSetStore.Current.Absent
+        }
+        val sessionReadyEoa = NativeSessionState.readyEoa()
+        val sessionKeyVerified = hasVerifiedStoreSessionKey(storeCurrent, sessionReadyEoa)
+        val wallet = NoPageListenPolicy.walletAccount(vaultState, storeCurrent, sessionReadyEoa, sessionKeyVerified)
+        val listenAccount = when (wallet) {
+            is NoPageListenPolicy.WalletAccountResult.Available -> wallet.account.eoa
+            is NoPageListenPolicy.WalletAccountResult.Refused -> {
+                Log.w(TAG, noPageListenStartDiagnostic(vaultState, storeCurrent, sessionReadyEoa != null, wallet.diag))
+                return false
+            }
+        }
+        // J753 ②: read only this account group, and only after the wallet gate returns an account.
+        val pgp = try { BeamioChatPgpStore.loadForAccount(ctx, listenAccount) } catch (_: IOException) { null }
         val pgpReady = try {
             NativeWallet.pgp(ctx).state() is NativePgpVault.State.Ready
         } catch (_: Exception) {
+            Log.w(TAG, noPageListenStartDiagnostic(vaultState, storeCurrent, sessionReadyEoa != null, "pgp_vault_unreadable"))
             return false
         }
-        // (pgpReady and walletKey): the account and the key come from the vault, or from the plain current set when the vault has no
-        // key; the PGP readiness is the vault's or the published PGP store's (same account only). Each refusal is named by a diagnostic code.
-        val storeCurrent = try {
-            MnemonicSetStore(File(ctx.noBackupFilesDir, MnemonicSetStore.DIRECTORY)).current()
-        } catch (_: Exception) {
-            MnemonicSetStore.Current.Unknown("store_unreadable")
-        }
+        // PGP readiness and wallet source share the same resolved account; v3 additionally requires a verified in-session key.
         val decision = NoPageListenPolicy.decide(
             vault = vaultState,
             store = storeCurrent,
@@ -1332,7 +1390,8 @@ object BeamioConetChatModule {
             pgpStoreEoa = pgp?.eoa,
             pgpStorePresent = pgp != null,
             routePublicPresent = pgp?.hasRoutePublic == true,
-            sessionReadyEoa = NativeSessionState.readyEoa(),
+            sessionReadyEoa = sessionReadyEoa,
+            sessionKeyVerified = sessionKeyVerified,
             // Only a shell start may create a pending session; the wake keeps the complete-start decision (r2 R2-2, R2-11).
             allowPending = trigger != network.conet.chat.nativekey.StartTrigger.WAKE,
         )
@@ -1340,14 +1399,14 @@ object BeamioConetChatModule {
             is NoPageListenPolicy.Decision.Start -> decision.eoa to decision.source
             is NoPageListenPolicy.Decision.Pending -> decision.eoa to decision.source
             is NoPageListenPolicy.Decision.Refuse -> {
-                Log.w(TAG, "no-page listen not started: diag=${decision.diag} ($reason)")
+                Log.w(TAG, noPageListenStartDiagnostic(vaultState, storeCurrent, sessionReadyEoa != null, decision.diag))
                 return false
             }
         }
         val pendingDecision = decision as? NoPageListenPolicy.Decision.Pending
         // A complete start needs the published store (decide() refuses without it); a pending session takes what the store has, if anything.
         if (pendingDecision == null && pgp == null) {
-            Log.w(TAG, "no-page listen not started: diag=pgp_store_missing ($reason)")
+            Log.w(TAG, noPageListenStartDiagnostic(vaultState, storeCurrent, sessionReadyEoa != null, "pgp_store_missing"))
             return false
         }
         // Only stored nodes that carry a PGP key can be entries. A complete start needs them; a pending session waits for them.
@@ -1361,7 +1420,7 @@ object BeamioConetChatModule {
             NoPageListenPolicy.WalletSource.STORE_PLAIN -> StoreKeyAdapter.plainKey(storeCurrent)
             NoPageListenPolicy.WalletSource.STORE_SESSION -> StoreKeyAdapter.sessionKey(storeCurrent)
         } ?: run {
-            Log.w(TAG, "no-page listen not started: diag=wallet_key_unavailable ($reason)")
+            Log.w(TAG, noPageListenStartDiagnostic(vaultState, storeCurrent, sessionReadyEoa != null, "wallet_key_unavailable"))
             return false
         }
         // The unlocked key is copied for the page-ready callback and the local buffer is zeroed at once; the copy is zeroed after it is handed
@@ -1372,6 +1431,7 @@ object BeamioConetChatModule {
             walletEoa, ownerGenerationAtStart,
         ) ?: run {
             heldKey.fill(0)
+            Log.w(TAG, noPageListenStartDiagnostic(vaultState, storeCurrent, sessionReadyEoa != null, "owner_generation_changed"))
             return false
         }
         // The published store's fields: a complete start takes them as before; a pending session takes them only under the r2 M1 rule

@@ -50,8 +50,11 @@ class ModuleStateReadGuardTest {
     /** The no-page listen does not start on an unreadable vault or PGP store. */
     @Test
     fun noPageListenDoesNotStartOnAnUnreadableStore() {
-        assertTrue(module.contains("the listen does not start (false), never taken for an absent account"))
-        assertTrue(module.contains("val pgpReady = try {"))
+        val start = module.substringAfter("private fun startFromStoreInner(").substringBefore("// ---- no-page pending session")
+        assertTrue(start.contains("val vaultState: NativeWalletVault.State? = try { vault.state() } catch (_: Exception) { null }"))
+        assertTrue(start.contains("NoPageListenPolicy.walletAccount(vaultState, storeCurrent, sessionReadyEoa, sessionKeyVerified)"))
+        assertTrue(start.contains("NoPageListenPolicy.WalletAccountResult.Refused -> {") && start.contains("return false"))
+        assertTrue(start.contains("val pgpReady = try {"))
     }
 
     /** The identity-clear holds check is unknown (null) on an unreadable vault, page or keystore, so the accounts are kept. */

@@ -8,7 +8,7 @@ import java.io.File
 /**
  * Source guards for the pending no-page session (r2 B1, B2, B4, R2-12, M3, P3, P5). They read the module source with comments stripped, so a
  * comment cannot satisfy a guard. A guard fails when a later edit adds a listen call outside the reviewed functions, drops a pending guard, or
- * changes the init body (pinned by SHA-256, see theInitBodyIsPinnedBySha256).
+     * changes the init body (pinned by SHA-256, see theInitBodyIsPinnedBySha256).
  */
 class PendingStartGuardTest {
     private val module = stripComments(File("src/main/java/network/conet/chat/BeamioConetChatModule.kt").readText(Charsets.UTF_8))
@@ -73,13 +73,15 @@ class PendingStartGuardTest {
      * Init identity (2026-12-08): the request's public key, passphrase and route are no longer adopted
      * (the session keys come only from the account's stored group), and the no-account answer is not_ready: the pin moved from
      * 3656222d2a541eb9fed5f270dd86a2641ddb0ef16572b03e6636b04e3aa9ed88 to e1fab1743dd7dbec0ba8f7679b995fcafd663ae52e37fffb70da8a303eea60a2.
+     * NoKey store-account resolution (2026-12-11): handleInit now shares the NoPageListenPolicy wallet gate; comment-stripped pin moved from
+     * e1fab1743dd7dbec0ba8f7679b995fcafd663ae52e37fffb70da8a303eea60a2 to 1ea378eac639fd52ec47f83f8ff3b0ce258f7872f0a67a67391a0a4a955cf1ba.
      */
     @Test
     fun theInitBodyIsPinnedBySha256() {
         val hex = java.security.MessageDigest.getInstance("SHA-256")
             .digest(fn("handleInit").toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        assertEquals("e1fab1743dd7dbec0ba8f7679b995fcafd663ae52e37fffb70da8a303eea60a2", hex)
+        assertEquals("1ea378eac639fd52ec47f83f8ff3b0ce258f7872f0a67a67391a0a4a955cf1ba", hex)
     }
 
     @Test

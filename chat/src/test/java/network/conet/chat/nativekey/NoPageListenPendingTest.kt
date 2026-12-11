@@ -28,6 +28,7 @@ class NoPageListenPendingTest {
         val pgpStorePresent: Boolean,
         val routePublicPresent: Boolean,
         val sessionReadyEoa: String?,
+        val sessionKeyVerified: Boolean,
     )
 
     /** The start decision at 89c76652, copied as it stood. Returns `Start:eoa:source` or `Refuse:diag`. */
@@ -40,7 +41,7 @@ class NoPageListenPendingTest {
                 is MnemonicSetStore.Current.Found -> when (store.kind) {
                     MnemonicSetStore.Kind.PLAIN -> store.eoa to WalletSource.STORE_PLAIN
                     MnemonicSetStore.Kind.V3 ->
-                        if (i.sessionReadyEoa != null && i.sessionReadyEoa.equals(store.eoa, ignoreCase = true)) {
+                        if (i.sessionReadyEoa != null && i.sessionReadyEoa.equals(store.eoa, ignoreCase = true) && i.sessionKeyVerified) {
                             store.eoa to WalletSource.STORE_SESSION
                         } else {
                             return "Refuse:v3_waits_passphrase"
@@ -71,6 +72,7 @@ class NoPageListenPendingTest {
         pgpStorePresent = i.pgpStorePresent,
         routePublicPresent = i.routePublicPresent,
         sessionReadyEoa = i.sessionReadyEoa,
+        sessionKeyVerified = i.sessionKeyVerified,
         allowPending = allowPending,
     )
 
@@ -99,8 +101,8 @@ class NoPageListenPendingTest {
         val out = ArrayList<Input>()
         for (vault in vaults) for (store in stores) for (ready in listOf(false, true)) for (priv in listOf(false, true))
             for (storeEoa in listOf(null, "", eoa, eoa.uppercase(), other)) for (present in listOf(false, true))
-                for (route in listOf(false, true)) for (session in listOf(null, eoa, other)) {
-                    out += Input(vault, store, ready, priv, storeEoa, present, route, session)
+                for (route in listOf(false, true)) for (session in listOf(null, eoa, other)) for (verified in listOf(false, true)) {
+                    out += Input(vault, store, ready, priv, storeEoa, present, route, session, verified)
                 }
         return out
     }
@@ -110,7 +112,7 @@ class NoPageListenPendingTest {
     @Test
     fun theCompleteStartIsTheBaselineForEveryInput() {
         val inputs = grid()
-        assertEquals(5 * 6 * 2 * 2 * 5 * 2 * 2 * 3, inputs.size)
+        assertEquals(5 * 6 * 2 * 2 * 5 * 2 * 2 * 3 * 2, inputs.size)
         for (i in inputs) {
             assertEquals(i.toString(), legacyDecide(i), key(decideNow(i, allowPending = false)))
         }
@@ -146,6 +148,19 @@ class NoPageListenPendingTest {
     }
 
     @Test
+    fun noKeyPlainWithNoPgpCanEnterPendingOnlyForColdStart() {
+        val plain = MnemonicSetStore.Current.Found(eoa, MnemonicSetStore.Kind.PLAIN, phrase, 0)
+        val input = Input(
+            NativeWalletVault.State.NoKey, plain, false, false, null, false, false, null, false,
+        )
+        val cold = decideNow(input, allowPending = true) as Decision.Pending
+        assertEquals(eoa, cold.eoa)
+        assertEquals("pgp_not_ready", cold.missing)
+        assertEquals(WalletSource.STORE_PLAIN, cold.source)
+        assertEquals("pgp_not_ready", (decideNow(input, allowPending = false) as Decision.Refuse).diag)
+    }
+
+    @Test
     fun aPendingDecisionAdoptsTheStoreExactlyWhenTheRuleAllows() {
         for (i in grid()) {
             val now = decideNow(i, allowPending = true)
@@ -159,11 +174,11 @@ class NoPageListenPendingTest {
 
     @Test
     fun theVaultAndStoreRefusalsStayRefusalsEvenWithAPendingMandate() {
-        val locked = Input(NativeWalletVault.State.Locked("x"), MnemonicSetStore.Current.Absent, false, false, null, true, true, null)
+        val locked = Input(NativeWalletVault.State.Locked("x"), MnemonicSetStore.Current.Absent, false, false, null, true, true, null, false)
         assertEquals("Refuse:vault_locked", key(decideNow(locked, allowPending = true)))
         val v3 = Input(
             NativeWalletVault.State.NoKey, MnemonicSetStore.Current.Found(eoa, MnemonicSetStore.Kind.V3, "{}", 1),
-            false, false, null, true, true, null,
+            false, false, null, true, true, null, false,
         )
         assertEquals("Refuse:v3_waits_passphrase", key(decideNow(v3, allowPending = true)))
     }

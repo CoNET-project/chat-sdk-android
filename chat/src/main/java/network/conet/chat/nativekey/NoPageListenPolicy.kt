@@ -15,6 +15,13 @@ internal object NoPageListenPolicy {
 
     enum class WalletSource { VAULT, STORE_PLAIN, STORE_SESSION }
 
+    class WalletAccount(val eoa: String, val source: WalletSource)
+
+    sealed class WalletAccountResult {
+        class Available(val account: WalletAccount) : WalletAccountResult()
+        class Refused(val diag: String) : WalletAccountResult()
+    }
+
     sealed class Decision {
         class Start(val eoa: String, val source: WalletSource) : Decision()
 
@@ -33,6 +40,56 @@ internal object NoPageListenPolicy {
     fun storeAdoptable(eoa: String, pgpVaultReady: Boolean, pgpStoreHasPrivate: Boolean, pgpStoreEoa: String?): Boolean =
         (pgpVaultReady || pgpStoreHasPrivate) && !pgpStoreEoa.isNullOrBlank() && pgpStoreEoa.equals(eoa, ignoreCase = true)
 
+    /** Resolve the current account without ever falling through a locked or unreadable vault. Pure over the supplied snapshots. */
+    fun walletAccount(
+        vault: NativeWalletVault.State?,
+        store: MnemonicSetStore.Current,
+        sessionReadyEoa: String?,
+        sessionKeyVerified: Boolean,
+    ): WalletAccountResult {
+        val resolved = when (vault) {
+            null -> return WalletAccountResult.Refused("vault_unknown")
+            is NativeWalletVault.State.Ready -> WalletAccount(vault.eoa.lowercase(), WalletSource.VAULT)
+            is NativeWalletVault.State.Locked -> return WalletAccountResult.Refused("vault_locked")
+            is NativeWalletVault.State.NoKey -> when (store) {
+                is MnemonicSetStore.Current.Found -> when (store.kind) {
+                    MnemonicSetStore.Kind.PLAIN -> WalletAccount(store.eoa.lowercase(), WalletSource.STORE_PLAIN)
+                    MnemonicSetStore.Kind.V3 -> if (
+                        sessionReadyEoa != null && sessionReadyEoa.equals(store.eoa, ignoreCase = true) && sessionKeyVerified
+                    ) {
+                        WalletAccount(store.eoa.lowercase(), WalletSource.STORE_SESSION)
+                    } else {
+                        return WalletAccountResult.Refused("v3_waits_passphrase")
+                    }
+                }
+                is MnemonicSetStore.Current.Absent -> return WalletAccountResult.Refused("no_store_set")
+                is MnemonicSetStore.Current.Unknown -> return WalletAccountResult.Refused("store_unknown")
+            }
+        }
+        return WalletAccountResult.Available(resolved)
+    }
+
+    /** A log-safe status string. It deliberately exposes neither the account nor any credential material. */
+    fun diagnostic(
+        vault: NativeWalletVault.State?,
+        store: MnemonicSetStore.Current,
+        sessionReady: Boolean,
+        diag: String,
+    ): String {
+        val vaultCategory = when (vault) {
+            null -> "unknown"
+            is NativeWalletVault.State.Ready -> "Ready"
+            is NativeWalletVault.State.NoKey -> "NoKey"
+            is NativeWalletVault.State.Locked -> "Locked"
+        }
+        val storeCategory = when (store) {
+            is MnemonicSetStore.Current.Found -> store.kind.name
+            is MnemonicSetStore.Current.Absent -> "Absent"
+            is MnemonicSetStore.Current.Unknown -> "Unknown"
+        }
+        return "vault=$vaultCategory store=$storeCategory session=$sessionReady diag=$diag"
+    }
+
     fun decide(
         vault: NativeWalletVault.State?,
         store: MnemonicSetStore.Current,
@@ -42,26 +99,15 @@ internal object NoPageListenPolicy {
         pgpStorePresent: Boolean = true,
         routePublicPresent: Boolean = true,
         sessionReadyEoa: String? = null,
+        sessionKeyVerified: Boolean = false,
         allowPending: Boolean = false,
     ): Decision {
-        val (eoa, source) = when (vault) {
-            null -> return Decision.Refuse("vault_unknown")
-            is NativeWalletVault.State.Ready -> vault.eoa to WalletSource.VAULT
-            is NativeWalletVault.State.Locked -> return Decision.Refuse("vault_locked")
-            is NativeWalletVault.State.NoKey -> when (store) {
-                is MnemonicSetStore.Current.Found -> when (store.kind) {
-                    MnemonicSetStore.Kind.PLAIN -> store.eoa to WalletSource.STORE_PLAIN
-                    MnemonicSetStore.Kind.V3 ->
-                        if (sessionReadyEoa != null && sessionReadyEoa.equals(store.eoa, ignoreCase = true)) {
-                            store.eoa to WalletSource.STORE_SESSION
-                        } else {
-                            return Decision.Refuse("v3_waits_passphrase")
-                        }
-                }
-                is MnemonicSetStore.Current.Absent -> return Decision.Refuse("no_store_set")
-                is MnemonicSetStore.Current.Unknown -> return Decision.Refuse("store_unknown")
-            }
+        val wallet = when (val result = walletAccount(vault, store, sessionReadyEoa, sessionKeyVerified)) {
+            is WalletAccountResult.Available -> result.account
+            is WalletAccountResult.Refused -> return Decision.Refuse(result.diag)
         }
+        val eoa = wallet.eoa
+        val source = wallet.source
         // The first refusal in this order is the code; the order is the one this policy has always used.
         val missing = when {
             !pgpVaultReady && !pgpStoreHasPrivate -> "pgp_not_ready"

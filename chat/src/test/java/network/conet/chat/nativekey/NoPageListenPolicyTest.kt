@@ -3,6 +3,7 @@ package network.conet.chat.nativekey
 import network.conet.chat.nativekey.NoPageListenPolicy.Decision
 import network.conet.chat.nativekey.NoPageListenPolicy.WalletSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,6 +42,45 @@ class NoPageListenPolicyTest {
     @Test
     fun aNoKeyVaultWithOnlyAV3SetDoesNotStart() {
         assertEquals("v3_waits_passphrase", refuse(NoPageListenPolicy.decide(NativeWalletVault.State.NoKey, v3, true, false, null)))
+    }
+
+    @Test
+    fun aNoKeyVaultWithAV3SetStartsOnlyWithAnVerifiedSessionKey() {
+        assertEquals(
+            "v3_waits_passphrase",
+            refuse(NoPageListenPolicy.decide(
+                NativeWalletVault.State.NoKey, v3, true, false, null, sessionReadyEoa = eoa, sessionKeyVerified = false,
+            )),
+        )
+        val ready = NoPageListenPolicy.decide(
+            NativeWalletVault.State.NoKey, v3, true, false, null, sessionReadyEoa = eoa, sessionKeyVerified = true,
+        ) as Decision.Start
+        assertEquals(WalletSource.STORE_SESSION, ready.source)
+        assertEquals(eoa, ready.eoa)
+    }
+
+    @Test
+    fun lockedVaultAlwaysWinsOverPlainOrUnlockedV3Store() {
+        val reasons = listOf("unreadable", "passcode_not_provided", "rollback_pending", "discard_pending")
+        for (reason in reasons) {
+            assertEquals("vault_locked", refuse(NoPageListenPolicy.decide(
+                NativeWalletVault.State.Locked(reason), plain, true, false, null,
+            )))
+            assertEquals("vault_locked", refuse(NoPageListenPolicy.decide(
+                NativeWalletVault.State.Locked(reason), v3, true, false, null,
+                sessionReadyEoa = eoa, sessionKeyVerified = true,
+            )))
+        }
+    }
+
+    @Test
+    fun theStatusDiagnosticContainsOnlyCategoriesAndNoAddress() {
+        val message = NoPageListenPolicy.diagnostic(
+            NativeWalletVault.State.NoKey, plain, sessionReady = false, diag = "v3_waits_passphrase",
+        )
+        assertEquals("vault=NoKey store=PLAIN session=false diag=v3_waits_passphrase", message)
+        assertFalse(message.contains("0x"))
+        assertFalse(message.contains(eoa))
     }
 
     /** Negative: NoKey with no set, or an unknown store, does not start. */

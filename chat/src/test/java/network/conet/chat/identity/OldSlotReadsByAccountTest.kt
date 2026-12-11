@@ -51,12 +51,26 @@ class OldSlotReadsByAccountTest {
 
     @Test
     fun theListenGateDoesNotStartWithoutACurrentAccount() {
-        assertTrue("no current account: the listen does not start", code(module).contains("activePointerOf(ctx)?.lowercase() ?: return false"))
+        val start = module.indexOf("private fun startFromStoreInner(")
+        assertTrue("startFromStoreInner is found", start >= 0)
+        val end = module.indexOf("// ---- no-page pending session", start)
+        assertTrue("pending boundary is found", end > start)
+        val body = code(module.substring(start, end))
+        assertFalse("the old Ready-only pointer early return is gone", body.contains("activePointerOf(ctx)?.lowercase() ?: return false"))
+        assertTrue("the shared gate refuses missing accounts", body.contains("NoPageListenPolicy.walletAccount(vaultState, storeCurrent, sessionReadyEoa, sessionKeyVerified)"))
+        assertTrue("account-group load occurs only after resolution", body.contains("BeamioChatPgpStore.loadForAccount(ctx, listenAccount)"))
+        assertTrue("refusal returns false", body.contains("WalletAccountResult.Refused ->") && body.contains("return false"))
     }
 
     @Test
     fun theInitUnreadableAnswerIsUnknownWithoutACurrentAccount() {
-        assertTrue("no current account: PGP is unknown (unreadable)", code(module).contains("activePointerOf(ctx)?.lowercase() ?: return true"))
+        val source = code(module)
+        assertFalse("the old Ready-only pointer is not the account resolver", source.contains("activePointerOf(ctx)?.lowercase() ?: return true"))
+        val start = source.indexOf("private fun pgpStoreUnreadable(ctx: Context): Boolean")
+        assertTrue("pgpStoreUnreadable is found", start >= 0)
+        val end = source.indexOf("private fun resolveWalletAccount(", start)
+        assertTrue("a refused or unknown account reports unreadable", end > start && source.substring(start, end).contains("WalletAccountResult.Refused -> return true"))
+        assertTrue("the current account group is queried", source.substring(start, end).contains("BeamioChatPgpStore.loadForAccount(ctx, account)"))
     }
 
     @Test

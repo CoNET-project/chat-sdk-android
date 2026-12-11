@@ -109,7 +109,8 @@ class SessionV3UnlockTest {
         val waits = NoPageListenPolicy.decide(NativeWalletVault.State.NoKey, cur, pgpVaultReady = false, pgpStoreHasPrivate = true, pgpStoreEoa = eoa)
         assertEquals("v3_waits_passphrase", (waits as NoPageListenPolicy.Decision.Refuse).diag)
         val started = NoPageListenPolicy.decide(
-            NativeWalletVault.State.NoKey, cur, pgpVaultReady = false, pgpStoreHasPrivate = true, pgpStoreEoa = eoa, sessionReadyEoa = eoa,
+            NativeWalletVault.State.NoKey, cur, pgpVaultReady = false, pgpStoreHasPrivate = true, pgpStoreEoa = eoa,
+            sessionReadyEoa = eoa, sessionKeyVerified = true,
         ) as NoPageListenPolicy.Decision.Start
         assertEquals(NoPageListenPolicy.WalletSource.STORE_SESSION, started.source)
         val mismatch = NoPageListenPolicy.decide(
