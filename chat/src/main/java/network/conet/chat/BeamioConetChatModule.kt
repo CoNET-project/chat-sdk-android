@@ -339,6 +339,8 @@ object BeamioConetChatModule {
     /** Request ids answered by the command now running (set per [handleCommand]). Null outside a command. */
     @Volatile
     private var answeredInCommand: MutableSet<String>? = null
+    /** The shell mark of the send-family command being entered, with its request id; set only while [handleCommand] runs on the entering thread. */
+    private var entryMark: Pair<String, Long>? = null
     private const val IDLE_CHECK_MS = 10_000L
 
     /**
@@ -373,8 +375,9 @@ object BeamioConetChatModule {
     fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {
         val type = body.optString("type", "")
         val reqId: Any? = body.opt("reqId")
-        ShellInstanceEcho.register(body)
         val saved = answeredInCommand
+        val savedMark = entryMark
+        entryMark = if (type in ShellInstanceEcho.SEND_FAMILY) ShellInstanceEcho.markOf(body)?.let { m -> CommandAnswerGuard.keyOf(reqId)?.let { it to m } } else null
         val answered: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
         answeredInCommand = answered
         try {
@@ -396,6 +399,7 @@ object BeamioConetChatModule {
             }) { handleCommandInner(context, body, emit) }
         } finally {
             answeredInCommand = saved
+            entryMark = savedMark
         }
     }
 
@@ -3575,6 +3579,7 @@ object BeamioConetChatModule {
      */
     private fun handleSend(body: JSONObject, bound: Session? = null, done: (() -> Unit)? = null) {
         val reqId = echoId(body)
+        val inst = ShellInstanceEcho.markOf(body)
         val ctx = appContext
         val s = currentSession()
         val to = body.optJSONObject("to")
@@ -3584,7 +3589,7 @@ object BeamioConetChatModule {
                 Log.i(TAG, "[send] kind=receipt ok=0 error=$code")
                 done?.invoke()
             } else {
-                ack(reqId, false, error = code)
+                ack(reqId, false, error = code, shellInst = inst)
             }
         }
         val ownerGeneration = s?.walletGeneration
@@ -3647,7 +3652,7 @@ object BeamioConetChatModule {
                                 Log.i(TAG, "[send] kind=receipt ok=${if (ok) 1 else 0}")
                                 done?.invoke()
                             } else {
-                                ack(reqId, true, result = JSONObject().put("sent", ok).put("sendId", sendId))
+                                ack(reqId, true, result = JSONObject().put("sent", ok).put("sendId", sendId), shellInst = inst)
                             }
                         }
                     }
@@ -3665,13 +3670,14 @@ object BeamioConetChatModule {
 
     private fun handleGroup(body: JSONObject) {
         val reqId = echoId(body)
+        val inst = ShellInstanceEcho.markOf(body)
         val ctx = appContext
         val s = currentSession()
         val request = body.optJSONObject("request")
         val members = request?.optJSONObject("roster")?.optJSONArray("members")
         if (ctx == null || s == null || request == null || members == null || members.length() == 0) {
             // Roster / tombstone requests without members are acknowledged as a no-op.
-            ack(reqId, true, result = JSONObject().put("ok", true))
+            ack(reqId, true, result = JSONObject().put("ok", true), shellInst = inst)
             return
         }
         val ownerGeneration = s.walletGeneration
@@ -3682,11 +3688,11 @@ object BeamioConetChatModule {
         val host = BeamioOpenPgpHost.shared(ctx)
         BeamioConetChatSignBroker.requestEip191(text) { signResult ->
             if (!sessionOwnsWallet(s) || s.walletGeneration != ownerGeneration || currentSession() !== s) {
-                ack(reqId, false, error = "not_ready")
+                ack(reqId, false, error = "not_ready", shellInst = inst)
                 return@requestEip191
             }
             val signature = signResult.getOrElse {
-                ack(reqId, false, error = "group_sign_failed")
+                ack(reqId, false, error = "group_sign_failed", shellInst = inst)
                 return@requestEip191
             }
             val envelope = JSONObject()
@@ -3729,7 +3735,7 @@ object BeamioConetChatModule {
                     }
                 }
                 latch.await(60, TimeUnit.SECONDS)
-                ack(reqId, true, result = JSONObject().put("delivered", delivered).put("members", members.length()))
+                ack(reqId, true, result = JSONObject().put("delivered", delivered).put("members", members.length()), shellInst = inst)
             }
         }
     }
@@ -4952,7 +4958,10 @@ object BeamioConetChatModule {
 
     private fun emitEvent(payload: JSONObject) {
         CommandAnswerGuard.keyOf(payload.opt("reqId"))?.let { answeredInCommand?.add(it) }
-        ShellInstanceEcho.stamp(payload)
+        // Answers the entry itself gives (readiness gate, escaped exception) for a send-family command carry that command's mark; handler answers pass it themselves.
+        entryMark?.let { (key, m) ->
+            if (payload.optString("type") == "ack" && !payload.has(ShellInstanceEcho.FIELD) && CommandAnswerGuard.keyOf(payload.opt("reqId")) == key) payload.put(ShellInstanceEcho.FIELD, m)
+        }
         val out = JSONObject().put("action", "chatModuleEvent").put("event", payload)
         // Asked here, on the emitting thread: the ack of a page sync command goes to its own channel; everything else to the latest chat command's.
         val replySink = router.replyFor(payload)
@@ -4978,8 +4987,10 @@ object BeamioConetChatModule {
         emitEvent(NativeSyncAck.writeFailedEnvelope(reqId, reason))
     }
 
-    private fun ack(reqId: Any?, ok: Boolean, result: Any? = null, error: String? = null, reason: String? = null) {
+    private fun ack(reqId: Any?, ok: Boolean, result: Any? = null, error: String? = null, reason: String? = null, shellInst: Long? = null) {
         val payload = JSONObject().put("type", "ack").put("reqId", reqId ?: JSONObject.NULL).put("ok", ok)
+        // The shell's mark of the send this answer belongs to (contract row S1): only the send handlers pass it, taken from their own command.
+        if (shellInst != null) payload.put(ShellInstanceEcho.FIELD, shellInst)
         if (ok && result != null) payload.put("result", result)
         // R2 (r2.4.8): a failure answer carries its cause as `result.reason`: a fixed word, never a phrase, a key or a path.
         if (!ok) payload.put("error", error ?: "error")
