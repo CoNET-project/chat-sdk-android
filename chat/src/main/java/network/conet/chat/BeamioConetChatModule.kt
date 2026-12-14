@@ -595,7 +595,7 @@ object BeamioConetChatModule {
                     routeHistoryWait(context, type, body, if (snap == null) HistoryParkRegistry.Wait.SESSION else HistoryParkRegistry.Wait.LOCKED)
                     return
                 }
-                answerStorageUnknown(reqId, answer)
+                answerStorageUnknown(reqId, answer, inst)
                 return
             }
             val state = snap ?: return
@@ -719,7 +719,7 @@ object BeamioConetChatModule {
             val snapOpen = NativeWallet.vault(context).snapshotState()
             if (snapOpen == null) scheduleSnapshotRefresh(context)
             NoKeyGate.storageAnswer(type, snapOpen)?.let { answer ->
-                answerStorageUnknown(echoId(body), answer)
+                answerStorageUnknown(echoId(body), answer, inst)
                 return
             }
         }
@@ -727,9 +727,9 @@ object BeamioConetChatModule {
     }
 
     /** Sends the 25.52Y.88 answer: one ack for the keystore names, or the business result of a walletStatus or historical read. */
-    private fun answerStorageUnknown(reqId: Any, answer: NoKeyGate.StorageAnswer) {
+    private fun answerStorageUnknown(reqId: Any, answer: NoKeyGate.StorageAnswer, shellInst: Long? = null) {
         when (answer) {
-            NoKeyGate.StorageAnswer.ACK_NOT_READY -> ack(reqId, false, error = NoKeyGate.NOT_READY)
+            NoKeyGate.StorageAnswer.ACK_NOT_READY -> ack(reqId, false, error = NoKeyGate.NOT_READY, shellInst = shellInst)
             NoKeyGate.StorageAnswer.WALLET_STATUS_NOT_READY -> ack(reqId, true, result = NoKeyGate.walletStatusUnreadable())
             NoKeyGate.StorageAnswer.PASSCODE_UNKNOWN -> ack(reqId, false, error = BridgeCommandTable.UNKNOWN_COMMAND)
             NoKeyGate.StorageAnswer.HISTORY_SOURCE_NOT_READY -> ack(reqId, true, result = NoKeyGate.historySourceNotReady())
@@ -3678,7 +3678,7 @@ object BeamioConetChatModule {
             return
         }
         val ownerGeneration = s.walletGeneration
-        if (!sessionOwnsWallet(s)) { ack(reqId, false, error = "not_ready"); return }
+        if (!sessionOwnsWallet(s)) { ack(reqId, false, error = "not_ready", shellInst = inst); return }
         val text = request.optString("body", "").ifBlank { request.optString("text", "") }
         val groupId = request.optString("groupId", "")
             .ifBlank { request.optJSONObject("roster")?.optString("groupId", "").orEmpty() }
