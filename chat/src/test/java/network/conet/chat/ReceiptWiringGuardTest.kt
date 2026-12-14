@@ -90,6 +90,6 @@ class ReceiptWiringGuardTest {
         // four stale checks, one per step: at the start, after the sign result, before the mailbox wrap and before the POST
         assertEquals(4, Regex("""\bstale\(\)""").findAll(b.replace("fun stale()", "")).count())
         assertTrue("the slot is freed after the POST too", b.contains("Log.i(TAG, \"[send] kind=receipt ok=\${if (ok) 1 else 0}\")\n                                done?.invoke()"))
-        assertFalse("every failure goes through fail()", Regex("""\n\s+ack\(reqId, false""").containsMatchIn(b.replace("else ack(reqId, false, error = code)", "").replace("ack(reqId, false, error = code)", "")))
+        assertFalse("every failure goes through fail()", Regex("""\n\s+ack\(reqId, false""").containsMatchIn(b.replace("else ack(reqId, false, error = code, shellInst = inst)", "").replace("ack(reqId, false, error = code, shellInst = inst)", "")))
     }
 }

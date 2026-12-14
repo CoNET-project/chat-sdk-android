@@ -193,7 +193,7 @@ class EventRoutingAndReplayTest {
         val frame = module.substringAfter("fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {").substringBefore("private fun handleCommandInner(")
         assertFalse("no catch outside the router's scope", frame.contains("catch (e: Exception)"))
         // F1 (protocol item 4, commit 6): the failure answer is `failCode`, which is not_ready only for the commands that keep it
-        assertTrue(frame.indexOf("router.commandGuarded(") < frame.indexOf("ack(reqId, false, error = failCode)"))
+        assertTrue(frame.indexOf("router.commandGuarded(") < frame.indexOf("ack(reqId, false, error = failCode, shellInst = inst)"))
         // N9 (protocol item 4, commit 9): the failCode `when` maps the history commands to their kind codes and keeps not_ready for every other command.
         assertTrue("the failCode when keeps not_ready for the other commands", frame.contains("else -> NoKeyGate.NOT_READY"))
         assertFalse("no assignment of the emit inside a command", Regex("""\bemitFn = emit\b""").containsMatchIn(module))
