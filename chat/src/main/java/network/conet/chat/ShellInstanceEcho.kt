@@ -23,4 +23,7 @@ internal object ShellInstanceEcho {
         val v = (raw as Number).toLong()
         return if (v >= 0) v else null
     }
+
+    /** The mark of [body] when [type] is a send-family command, else null. Used by the entry to pass the mark straight to the answers it gives itself. */
+    fun markForEntry(type: String, body: JSONObject): Long? = if (type in SEND_FAMILY) markOf(body) else null
 }

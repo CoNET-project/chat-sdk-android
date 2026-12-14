@@ -339,8 +339,6 @@ object BeamioConetChatModule {
     /** Request ids answered by the command now running (set per [handleCommand]). Null outside a command. */
     @Volatile
     private var answeredInCommand: MutableSet<String>? = null
-    /** The shell mark of the send-family command being entered, with its request id; set only while [handleCommand] runs on the entering thread. */
-    private var entryMark: Pair<String, Long>? = null
     private const val IDLE_CHECK_MS = 10_000L
 
     /**
@@ -376,8 +374,7 @@ object BeamioConetChatModule {
         val type = body.optString("type", "")
         val reqId: Any? = body.opt("reqId")
         val saved = answeredInCommand
-        val savedMark = entryMark
-        entryMark = if (type in ShellInstanceEcho.SEND_FAMILY) ShellInstanceEcho.markOf(body)?.let { m -> CommandAnswerGuard.keyOf(reqId)?.let { it to m } } else null
+        val inst = ShellInstanceEcho.markForEntry(type, body)
         val answered: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
         answeredInCommand = answered
         try {
@@ -394,16 +391,16 @@ object BeamioConetChatModule {
                         in HISTORY_WAIT_COMMANDS -> HistoryParkRegistry.Kind.PAGE.failCode
                         else -> NoKeyGate.NOT_READY
                     }
-                    ack(reqId, false, error = failCode)
+                    ack(reqId, false, error = failCode, shellInst = inst)
                 }
             }) { handleCommandInner(context, body, emit) }
         } finally {
             answeredInCommand = saved
-            entryMark = savedMark
         }
     }
 
     private fun handleCommandInner(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {
+        val inst = ShellInstanceEcho.markForEntry(body.optString("type", ""), body)
         val ctxIn = context.applicationContext
         if (appContext == null) {
             // r3rh 第 1 项 (PY.8 第 5 项): the redo is local-only and runs synchronously before the first command. If it fails, the wallet and
@@ -462,14 +459,14 @@ object BeamioConetChatModule {
         // shellRecord* prefix on the chat channel (25.52AZ.1, BO.4): one answer, not_supported, for every name with the prefix. The page records
         // come only through window.BeamioShellRecord (25.52AA.2).
         BridgeCommandTable.chatChannelShellRecordCode(type)?.let { code ->
-            ack(echoId(body), false, error = code)
+            ack(echoId(body), false, error = code, shellInst = inst)
             return
         }
         // 25.52AT.1 step 3, 25.52AS.3, 25.52AT.2: a name outside the bridge command table is `unknown_command` before the gate, in every state
         // (G0 no_key, G1 not_ready, locked, busy). Nothing is read from the payload and no state changes. It is not counted (25.52AW.2).
         if (!BridgeCommandTable.isRegistered(type)) {
             Log.w(TAG, "unknown_command name=${type.take(64)}")
-            ack(echoId(body), false, error = BridgeCommandTable.UNKNOWN_COMMAND)
+            ack(echoId(body), false, error = BridgeCommandTable.UNKNOWN_COMMAND, shellInst = inst)
             return
         }
         // A pre-upgrade wallet key is adopted before the no-key check, so an upgraded install keeps its wallet even
@@ -535,7 +532,7 @@ object BeamioConetChatModule {
                 copy = copyNow,
             )) {
                 ClearPrecheck.INCOMPLETE -> {
-                    ack(echoId(body), false, error = IdentityClearCode.CLEAR_INCOMPLETE)
+                    ack(echoId(body), false, error = IdentityClearCode.CLEAR_INCOMPLETE, shellInst = inst)
                     return
                 }
                 ClearPrecheck.REFUSED_KEY_ONLY -> {
@@ -548,12 +545,12 @@ object BeamioConetChatModule {
         }
         // X-21 is retired (no key crosses the bridge): refused whether or not a key exists (25.24, 25.26.4 table C).
         if (route == NoKeyGate.Route.NOT_SUPPORTED) {
-            ack(echoId(body), false, error = network.conet.chat.x21.X21Retired.ERROR)
+            ack(echoId(body), false, error = network.conet.chat.x21.X21Retired.ERROR, shellInst = inst)
             return
         }
         // W2 to W4 are not bridge names (25.52DP.1): unknown_command before the gate, in every state. The payload is not read.
         if (route == NoKeyGate.Route.UNKNOWN_NAME) {
-            ack(echoId(body), false, error = BridgeCommandTable.UNKNOWN_COMMAND)
+            ack(echoId(body), false, error = BridgeCommandTable.UNKNOWN_COMMAND, shellInst = inst)
             return
         }
         // r2.4.8 48(1): the lifecycle route. pwaWalletSync is not gated by the state of the key; its handler checks trustedOrigin and the
@@ -581,7 +578,7 @@ object BeamioConetChatModule {
                         routeHistoryWait(context, type, body, HistoryParkRegistry.Wait.CLEAR)
                         return
                     }
-                    ack(reqId, false, error = NoKeyGate.NOT_READY)
+                    ack(reqId, false, error = NoKeyGate.NOT_READY, shellInst = inst)
                     return
                 }
             }
@@ -622,7 +619,7 @@ object BeamioConetChatModule {
                         return
                     }
                     ClearGateStep.INCOMPLETE -> {
-                        ack(reqId, false, error = IdentityClearCode.CLEAR_INCOMPLETE)
+                        ack(reqId, false, error = IdentityClearCode.CLEAR_INCOMPLETE, shellInst = inst)
                         return
                     }
                     ClearGateStep.GATE -> Unit
@@ -694,10 +691,10 @@ object BeamioConetChatModule {
                             routeHistoryWait(context, type, body, HistoryParkRegistry.Wait.SESSION)
                             return
                         }
-                        ack(reqId, false, error = NoKeyGate.NOT_READY)
+                        ack(reqId, false, error = NoKeyGate.NOT_READY, shellInst = inst)
                         return
                     }
-                    ack(reqId, false, error = NoKeyGate.NO_KEY)
+                    ack(reqId, false, error = NoKeyGate.NO_KEY, shellInst = inst)
                     return
                 }
                 NoKeyGate.NOT_READY -> {
@@ -708,9 +705,9 @@ object BeamioConetChatModule {
                     }
                     // A v3 account that is not unlocked exists and needs the passcode; a store that cannot be read is unknown. Neither is no_key.
                     when (storeView) {
-                        is StoreAccountView.View.V3 -> notReadyAck(reqId, NoKeyGate.NOT_READY_PASSCODE_REQUIRED)
-                        StoreAccountView.View.Unknown -> notReadyAck(reqId, NoKeyGate.NOT_READY_UNREADABLE)
-                        else -> ack(reqId, false, error = NoKeyGate.NOT_READY)
+                        is StoreAccountView.View.V3 -> notReadyAck(reqId, NoKeyGate.NOT_READY_PASSCODE_REQUIRED, inst)
+                        StoreAccountView.View.Unknown -> notReadyAck(reqId, NoKeyGate.NOT_READY_UNREADABLE, inst)
+                        else -> ack(reqId, false, error = NoKeyGate.NOT_READY, shellInst = inst)
                     }
                     return
                 }
@@ -4958,10 +4955,6 @@ object BeamioConetChatModule {
 
     private fun emitEvent(payload: JSONObject) {
         CommandAnswerGuard.keyOf(payload.opt("reqId"))?.let { answeredInCommand?.add(it) }
-        // Answers the entry itself gives (readiness gate, escaped exception) for a send-family command carry that command's mark; handler answers pass it themselves.
-        entryMark?.let { (key, m) ->
-            if (payload.optString("type") == "ack" && !payload.has(ShellInstanceEcho.FIELD) && CommandAnswerGuard.keyOf(payload.opt("reqId")) == key) payload.put(ShellInstanceEcho.FIELD, m)
-        }
         val out = JSONObject().put("action", "chatModuleEvent").put("event", payload)
         // Asked here, on the emitting thread: the ack of a page sync command goes to its own channel; everything else to the latest chat command's.
         val replySink = router.replyFor(payload)
@@ -4999,11 +4992,11 @@ object BeamioConetChatModule {
     }
 
     /** not_ready with the honest reason: `result.reason` and `result.retryable`. Never "locked", never a missing record. */
-    private fun notReadyAck(reqId: Any?, reason: String) {
-        emitEvent(
-            JSONObject().put("type", "ack").put("reqId", reqId ?: JSONObject.NULL).put("ok", false)
-                .put("error", NoKeyGate.NOT_READY).put("result", NoKeyGate.notReadyResult(reason)),
-        )
+    private fun notReadyAck(reqId: Any?, reason: String, shellInst: Long? = null) {
+        val p = JSONObject().put("type", "ack").put("reqId", reqId ?: JSONObject.NULL).put("ok", false)
+            .put("error", NoKeyGate.NOT_READY).put("result", NoKeyGate.notReadyResult(reason))
+        if (shellInst != null) p.put(ShellInstanceEcho.FIELD, shellInst)
+        emitEvent(p)
     }
 
     private fun statusPayload(status: String, detail: String?): JSONObject =
