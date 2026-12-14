@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.45
+
+- Echo the shell's optional shellInst mark on the acknowledgement of the same request, from the send handlers and the entry only; group wallet refusal and storage not_ready answers carry the send's own mark.
+- Bump the Android chat SDK version to 0.2.45.
+
 ## 0.2.44
 
 - Start the chat listen from the mnemonic set when the wallet vault has no key; locked and unknown vault states still answer not_ready.
