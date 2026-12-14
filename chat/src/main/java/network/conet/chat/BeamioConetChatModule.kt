@@ -373,6 +373,7 @@ object BeamioConetChatModule {
     fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {
         val type = body.optString("type", "")
         val reqId: Any? = body.opt("reqId")
+        ShellInstanceEcho.register(body)
         val saved = answeredInCommand
         val answered: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
         answeredInCommand = answered
@@ -4951,6 +4952,7 @@ object BeamioConetChatModule {
 
     private fun emitEvent(payload: JSONObject) {
         CommandAnswerGuard.keyOf(payload.opt("reqId"))?.let { answeredInCommand?.add(it) }
+        ShellInstanceEcho.stamp(payload)
         val out = JSONObject().put("action", "chatModuleEvent").put("event", payload)
         // Asked here, on the emitting thread: the ack of a page sync command goes to its own channel; everything else to the latest chat command's.
         val replySink = router.replyFor(payload)
