@@ -137,7 +137,8 @@ class NegativeTestsVectorsTest {
             .filter { it.getString("expect") == "locked" }
             .flatMap { c -> c.optJSONArray("commands")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList() }
             .toSet() - "pgpSign"
-        assertEquals(mapped, NoKeyGate.LOCKED_FAMILY_COMMANDS)
+        // r10: the candidate adds the mailbox probe and chat image commands to the locked family; the negative-tests vector does not map them.
+        assertEquals(mapped + setOf(network.conet.chat.MailboxProbe.NAME, network.conet.chat.ChatImageUpload.NAME), NoKeyGate.LOCKED_FAMILY_COMMANDS)
     }
 
     @Test

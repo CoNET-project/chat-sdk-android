@@ -23,15 +23,17 @@ class BridgeCommandTableTest {
     /** The names of the `when (type)` table in `dispatch`, read from the source (one arrow line per name or name group). */
     private fun dispatchNamesInSource(): Set<String> {
         val lines = source.lines()
-        val start = lines.indexOfFirst { "private fun dispatch(context: Context, type: String, body: JSONObject)" in it }
+        val start = lines.indexOfFirst { "private fun dispatch(context: Context, type: String, body: JSONObject, caller: ProbeReply?)" in it }
         require(start >= 0) { "dispatch not found in the source" }
         val whenAt = (start until lines.size).first { "when (type) {" in lines[it] }
         val elseAt = (whenAt until lines.size).first { lines[it].trimStart().startsWith("else ->") }
-        val arrow = Regex("""^\s+((?:"[A-Za-z0-9_]+"\s*,\s*)*"[A-Za-z0-9_]+")\s*->""")
-        val quoted = Regex("\"([A-Za-z0-9_]+)\"")
+        // r10: two arms are written as constants (MailboxProbe.NAME, ChatImageUpload.NAME); they resolve to the constant values.
+        val arrow = Regex("""^\s+((?:(?:"[A-Za-z0-9_]+"|[A-Za-z]+\.NAME)\s*,\s*)*(?:"[A-Za-z0-9_]+"|[A-Za-z]+\.NAME))\s*->""")
+        val token = Regex("\"([A-Za-z0-9_]+)\"|([A-Za-z]+)\\.NAME")
+        val named = mapOf("MailboxProbe" to MailboxProbe.NAME, "ChatImageUpload" to ChatImageUpload.NAME)
         return (whenAt + 1 until elseAt).flatMap { i ->
             val group = arrow.find(lines[i])?.groupValues?.get(1) ?: return@flatMap emptyList<String>()
-            quoted.findAll(group).map { it.groupValues[1] }.toList()
+            token.findAll(group).map { m -> m.groupValues[1].ifEmpty { named.getValue(m.groupValues[2]) } }.toList()
         }.toSet()
     }
 
@@ -145,7 +147,8 @@ class BridgeCommandTableTest {
         // r2.3 41(1): nativeImportOpen was removed from the bridge; r2.4.2 42 adds pwaWalletSync, nativeMnemonicPreread (r2.4.3). 57 names.
         // 58 registered names before the two new commands; 60 with nativeIdentityCheck and uiLockState (both in table-T v3).
         // D91 cont.5: removed passcodeProvision/Unlock/Status/Change/Disable from the registered set (−3 from prior 64 when Status left GATE_STATUS and two were already off DISPATCH in intermediate trees; pin current exact count).
-        assertEquals(61, exact.size)
+        // r10: 63 registered names (mailboxProbeSign and chatImageUpload are in the candidate table; table-T v3 does not list chatImageUpload yet).
+        assertEquals(63, exact.size)
         // r2.5.1: table-T is re-pinned (69 names, pwaWalletSync and nativeMnemonicPreread included); no exception.
         val v4BridgeNames = setOf("voiceEphemeralPrepare", "voiceEphemeralForget")
         val outside = (exact + BridgeCommandTable.CHAT_CHANNEL_SHELL_RECORD).filter { it !in t && it !in v4BridgeNames }

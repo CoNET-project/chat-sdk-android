@@ -200,20 +200,167 @@ class InboundCallControlTest {
     }
 
     /**
-     * A valid offer inside the signed text is admitted and retains its call, and it is not delivered as call control: the gate takes only the
-     * control kinds, and an offer belongs to the offer path. The offer is the frozen test-only offer of the wire vectors, signed with the test-only key.
+     * r10: a valid offer inside the signed text is delivered by the already-signed offer branch (the candidate behaviour) and its call is retained.
      */
     @Test
-    fun aValidOfferInsideTheSignedTextIsRetainedAndNotDelivered() {
-        val offer = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText()).getJSONObject("offer")
+    fun aValidOfferInsideTheSignedTextIsRetainedAndDelivered() {
+        val offer = offerFixture()
         val caller = offer.getString("from")
-        val recipient = offer.getString("to")
-        val nowMs = 1796256001000L
-        val plaintext = envelope(offer.toString(), caller).toString()
-        val o = InboundCallControl.decide(plaintext, caller, "armor-valid-offer", CallControlGate.ReplayGuard(), recipient, nowMs)
-        assertOrdinary(o, "not_control_kind")
-        assertTrue("the offer retains its call", VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), nowMs))
+        val text = offer.toString()
+        val o = offerFrame(text, offerSig(text), caller, offer.getString("to"), armor = "armor-valid-offer")
+        assertTrue("the offer is delivered, got $o", o is InboundCallControl.Outcome.Deliver)
+        o as InboundCallControl.Outcome.Deliver
+        assertEquals("voice_call_offer_v1", o.type)
+        assertEquals(offer.getString("callId"), o.callId)
+        assertEquals(offer.getString("sessionId"), o.sessionId)
+        assertEquals(caller.lowercase(), o.from)
+        assertTrue("the offer retains its call", VoiceV4CallStage.hasRetained(offer.getString("callId"), offer.getString("sessionId"), offerNowMs))
     }
+
+    // ---- already-signed offer branch (r10): each validation failure is refused with its own code ----
+
+    // The offer branch runs after VoiceV4InboundAdmission, which refuses these mutated frames first. The admission code is what each frame
+    // gets; the branch's own code for the same field (offer_id_format, offer_id_mismatch, offer_to_mismatch, offer_from_mismatch,
+    // offer_proto_mismatch, offer_inner_type_mismatch, offer_text_not_signal) is not reachable through decide for these inputs.
+    private val offerNowMs = 1796256001000L
+    private val otherAddress = "0x" + "c".repeat(40)
+    private val otherHex32 = "f".repeat(32)
+
+    private fun offerFixture(): JSONObject =
+        JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/wire/offer-accept.json")!!.readText()).getJSONObject("offer")
+
+    private fun offerSig(
+        json: String,
+        kind: String = "offer",
+        type: String = "voice_call_offer_v1",
+        callId: String = JSONObject(json).optString("callId"),
+        sessionId: String = JSONObject(json).optString("sessionId"),
+    ) = BeamioConetChatCallSignal.Signal(kind, type, callId, sessionId, signalJson = json)
+
+    /**
+     * An offer frame: [signedText] is the text inside the envelope and [sig] what the classifier returns for it; any other text classifies as nothing.
+     */
+    private fun offerFrame(
+        signedText: String,
+        sig: BeamioConetChatCallSignal.Signal,
+        signer: String,
+        recipient: String,
+        armor: String = "armor-offer-${System.nanoTime()}",
+        replays: CallControlGate.ReplayGuard = CallControlGate.ReplayGuard(),
+        envMutate: (JSONObject) -> Unit = {},
+    ): InboundCallControl.Outcome {
+        val env = envelope(signedText, signer)
+        envMutate(env)
+        val classify: (String) -> BeamioConetChatCallSignal.Signal? = { t ->
+            when {
+                t == signedText -> sig
+                else -> null
+            }
+        }
+        return InboundCallControl.decide(env.toString(), signer, armor, replays, recipient, offerNowMs, classify)
+    }
+
+    @Test
+    fun offerRefusedWhenItsKindAndTypeDisagree() {
+        val offer = offerFixture()
+        val text = offer.toString()
+        assertRefused(offerFrame(text, offerSig(text, kind = "accept"), offer.getString("from"), offer.getString("to")), "offer_kind_type_mismatch")
+    }
+
+    @Test
+    fun offerRefusedWhenItsInnerTypeIsNotTheOfferType() {
+        val offer = offerFixture()
+        val text = JSONObject(offer.toString()).put("type", "voice_end_v1").toString()
+        assertRefused(offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")), "session")
+    }
+
+    @Test
+    fun offerRefusedWhenItsProtocolIsNotFour() {
+        val offer = offerFixture()
+        val text = JSONObject(offer.toString()).put("proto", 3).toString()
+        assertRefused(offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")), "shape")
+    }
+
+    @Test
+    fun offerRefusedWhenItsCallIdIsNotHex32() {
+        val offer = offerFixture()
+        val text = JSONObject(offer.toString()).put("callId", "NOT-HEX").toString()
+        assertRefused(offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")), "identity")
+    }
+
+    @Test
+    fun offerRefusedWhenItsCallIdDiffersFromTheClassifiedOne() {
+        val offer = offerFixture()
+        val text = JSONObject(offer.toString()).put("callId", otherHex32).toString()
+        val sig = offerSig(text, callId = offer.getString("callId"))
+        assertRefused(offerFrame(text, sig, offer.getString("from"), offer.getString("to")), "channel")
+    }
+
+    @Test
+    fun offerRefusedWhenItsFromIsNotTheSigner() {
+        val offer = offerFixture()
+        val text = JSONObject(offer.toString()).put("from", otherAddress).toString()
+        assertRefused(offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")), "inner_from_mismatch")
+    }
+
+    @Test
+    fun offerRefusedWhenItsRecipientIsNotThisAccount() {
+        val offer = offerFixture()
+        val text = JSONObject(offer.toString()).put("to", otherAddress).toString()
+        assertRefused(offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")), "recipient")
+    }
+
+    @Test
+    fun offerRefusedWhenItsEnvelopeSignMessageIsBlank() {
+        val offer = offerFixture()
+        val text = offer.toString()
+        val o = offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")) { env -> env.put("signMessage", "") }
+        assertRefused(o, "offer_sign_message_invalid")
+    }
+
+    @Test
+    fun offerRefusedWhenItsEnvelopeFromIsNotTheSigner() {
+        val offer = offerFixture()
+        val text = offer.toString()
+        val o = offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")) { env -> env.put("from", otherAddress) }
+        assertRefused(o, "offer_envelope_from_mismatch")
+    }
+
+    @Test
+    fun offerRefusedWhenAnUnsignedSiblingIsAControlSignal() {
+        val offer = offerFixture()
+        val text = offer.toString()
+        val o = offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to")) { env -> env.put("extra", signal("voice_end_v1", CALL_A, SESSION_A)) }
+        assertRefused(o, "offer_unsigned_sibling_signal")
+    }
+
+    @Test
+    fun offerRefusedWhenTheSignedTextIsNotTheParsedSignal() {
+        val offer = offerFixture()
+        val text = offer.toString()
+        val parsed = JSONObject(text).put("extra", 1).toString()
+        assertRefused(offerFrame(text, offerSig(parsed), offer.getString("from"), offer.getString("to")), "shape")
+    }
+
+    @Test
+    fun offerRefusedWhenItsArmorHashIsBlank() {
+        val offer = offerFixture()
+        val text = offer.toString()
+        assertRefused(offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to"), armor = ""), "offer_armor_hash_invalid")
+    }
+
+    @Test
+    fun aSecondCopyOfTheSameOfferIsRefusedAsAReplay() {
+        val offer = offerFixture()
+        val text = offer.toString()
+        val replays = CallControlGate.ReplayGuard()
+        val first = offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to"), armor = "same-offer-copy", replays = replays)
+        assertTrue("the first copy is delivered, got $first", first is InboundCallControl.Outcome.Deliver)
+        val second = offerFrame(text, offerSig(text), offer.getString("from"), offer.getString("to"), armor = "same-offer-copy", replays = replays)
+        assertRefused(second, "offer_replay")
+    }
+
+    // offer_envelope_unparseable and offer_text_invalid are not reachable: signedSignal has already parsed the same envelope and needs a string text.
 
     // ---- one classification per frame ----
 

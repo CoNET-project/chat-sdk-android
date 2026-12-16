@@ -65,7 +65,7 @@ class KeyPathGuardTest {
     fun noKeyGateRunsBeforeAnyDispatch() {
         // T-155: with no native record, the gate answers before a payload is read or a command runs.
         val gate = module.indexOf("NoKeyGate.route(type)")
-        val dispatch = module.indexOf("dispatch(context, type, body)")
+        val dispatch = module.indexOf("dispatch(context, type, body,")
         assertTrue("gate call missing", gate >= 0)
         assertTrue("gate must come before dispatch", dispatch > gate)
         assertTrue(module.contains("NativeWalletVault.State.NoKey"))

@@ -187,8 +187,8 @@ class EventRoutingAndReplayTest {
 
     @Test
     fun theModuleRoutesThroughTheRouterAndNoCommandReplacesTheEmitByHand() {
-        assertTrue(module.contains("router.commandGuarded(type in REPLY_ONLY_COMMANDS, emit, reqId, onException = { e ->"))
-        assertTrue(module.contains("}) { handleCommandInner(context, body, emit) }"))
+        assertTrue(module.contains("router.commandGuarded(type in REPLY_ONLY_COMMANDS, caller, reqId, onException = { e ->"))
+        assertTrue(module.contains("}) { handleCommandInner(context, body, caller) }"))
         // the failure answer is inside that call, not in a catch around it (the registration would be gone by then)
         val frame = module.substringAfter("fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {").substringBefore("private fun handleCommandInner(")
         assertFalse("no catch outside the router's scope", frame.contains("catch (e: Exception)"))
@@ -348,8 +348,8 @@ class EventRoutingAndReplayTest {
 
     @Test
     fun everyReplyOnlyCommandThatThrowsAnswersNotReadyOnItsOwnEmitAndTheChatEmitGetsNothing() {
-        // D91 cont.5: six passcode reply-only names removed; eight remain.
-        assertEquals("the eight page sync commands", 8, replyOnlyNames.size)
+        // r10: the candidate reply-only list has ten names (two added with the chat image and mailbox probe commands).
+        assertEquals("the ten reply-only commands", 10, replyOnlyNames.size)
         for ((i, name) in replyOnlyNames.withIndex()) {
             val r = EventRouter()
             val chat = Sink(); val own = Sink()

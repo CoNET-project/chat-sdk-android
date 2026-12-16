@@ -14,16 +14,16 @@ class VoiceV4HelloTest {
         assertEquals(expected.length(), names.size)
         for (i in 0 until expected.length()) assertEquals(expected.getString(i), names[i])
         assertEquals(names.size, names.toSet().size)
-        assertEquals(BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY, names[17])
-        assertEquals(BeamioConetChatProtocol.WALLET_CREDENTIAL_CAPABILITY, names[18])
-        assertEquals(19, expected.length())
-        assertEquals(19, names.size)
+        assertEquals(BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY, names[19])
+        assertEquals(BeamioConetChatProtocol.WALLET_CREDENTIAL_CAPABILITY, names[20])
+        assertEquals(21, expected.length())
+        assertEquals(21, names.size)
         assertFalse(names.contains("voiceEphemeral"))
         val host = BeamioConetChatProtocol.nativeAppOf("android", "1.0.165", "184")!!
         val hello = BeamioConetChatProtocol.helloResult(host)
         assertEquals("android", hello.getJSONObject("nativeApp").getString("platform"))
         assertEquals("184", hello.getJSONObject("nativeApp").getString("build"))
-        assertEquals("voiceCallV4", hello.getJSONArray("capabilities").getString(17))
-        assertEquals("wallet.credential.v1", hello.getJSONArray("capabilities").getString(18))
+        assertEquals("voiceCallV4", hello.getJSONArray("capabilities").getString(19))
+        assertEquals("wallet.credential.v1", hello.getJSONArray("capabilities").getString(20))
     }
 }
