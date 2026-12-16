@@ -159,12 +159,17 @@ class Bv01DeviceCodecTest {
         }
     }
 
-    /** Decodes the web-produced stream, pushed to a fixed path before the run. Records counts and failure categories. */
-    @Test fun decodesWebStreamAndRecordsCategories() {
+    /** Decodes the web-produced stream (file pushed to the app external directory by the host). */
+    @Test fun decodesWebStreamAndRecordsCategories() = decodeInputStream("bv01-stream-web.bin", "web-decode.json")
+
+    /** Decodes the iOS-produced stream when the host has pushed it; skipped otherwise. */
+    @Test fun decodesIosStreamAndRecordsCategories() = decodeInputStream("bv01-stream-ios.bin", "ios-decode.json")
+
+    private fun decodeInputStream(inputName: String, outName: String) {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        val src = File(ctx.getExternalFilesDir(null), "bv01-in/bv01-stream-web.bin")
-        assertTrue("web stream present at fixed path", src.isFile)
-        val out = File(File(ctx.getExternalFilesDir(null), "bv01").apply { mkdirs() }, "web-decode.json")
+        val src = File(ctx.getExternalFilesDir(null), "bv01-in/$inputName")
+        org.junit.Assume.assumeTrue("input $inputName pushed", src.isFile)
+        val out = File(File(ctx.getExternalFilesDir(null), "bv01").apply { mkdirs() }, outName)
         val categories = LinkedHashMap<String, Int>()
         fun bump(k: String) { categories[k] = (categories[k] ?: 0) + 1 }
         val decodedImages = AtomicInteger(0)
@@ -196,6 +201,7 @@ class Bv01DeviceCodecTest {
         awaitStable(decodedImages)
         receiver.release()
         val result = JSONObject()
+            .put("input", inputName)
             .put("packets", packets)
             .put("consumed", consumed)
             .put("passthrough", passthrough)
@@ -204,6 +210,6 @@ class Bv01DeviceCodecTest {
             .put("decodedImages", decodedImages.get())
             .put("categories", JSONObject(categories as Map<*, *>))
         out.writeText(result.toString(2))
-        Log.i(tag, "web-decode " + result.toString())
+        Log.i(tag, "decode $inputName " + result.toString())
     }
 }
