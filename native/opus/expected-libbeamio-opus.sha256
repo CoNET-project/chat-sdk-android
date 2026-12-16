@@ -1,0 +1,6 @@
+8bd1d652259ff52cc0cba771d4f8e8cc707a85f2946647034b0a90613cfb4346  chat/src/main/jniLibs/arm64-v8a/libbeamio_opus.so
+ce1f3bfc1f02ae05f4723f2c553c946a9fad7ebc761d841b4eba017a169c3e2a  chat/src/main/jniLibs/arm64-v8a/libbeamio_opus_jni.so
+d4479cf57a0a03b52218b78657e9d7ce64646bff8c770520138240afdec5c647  chat/src/main/jniLibs/armeabi-v7a/libbeamio_opus.so
+81d24c3ea9ca42398289a4ff39bdd46decc2ef6910f6d6f2e7d8a88339cd5293  chat/src/main/jniLibs/armeabi-v7a/libbeamio_opus_jni.so
+47164272ceeb3ff3587aacd89e4fe43211183df0b3a8bef581bce5902724e255  chat/src/main/jniLibs/x86_64/libbeamio_opus.so
+4c3a50a31d4c265a33526aac6e75d650ba5a40e940b662933b4c54dd4862983e  chat/src/main/jniLibs/x86_64/libbeamio_opus_jni.so
