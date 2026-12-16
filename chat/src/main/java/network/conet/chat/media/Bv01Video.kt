@@ -70,7 +70,7 @@ internal class Bv01VideoSender(
     private var frameId: Long = 0L
     private var forceNext: Boolean = true
 
-    /** Current tier size, for tests and the interop meta file. */
+    /** Size of the current tier. */
     val width: Int get() = TIERS[tier].first
     val height: Int get() = TIERS[tier].second
 

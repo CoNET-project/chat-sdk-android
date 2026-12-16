@@ -17,13 +17,13 @@ import java.nio.ByteBuffer
 /** Encoded video unit. [annexB] holds start-code NAL units with SPS and PPS inline on H.264 keyframes. */
 internal class EncodedUnit(val annexB: ByteArray, val keyframe: Boolean, val ptsUs: Long)
 
-/** Encoder seam. Production uses [VideoEncoder]; unit tests inject a fake. */
+/** Frame encoder: [VideoEncoder] is the MediaCodec implementation. */
 internal interface FrameEncoder {
     fun encode(i420: ByteArray, ptsUs: Long, forceKeyframe: Boolean): List<EncodedUnit>
     fun release()
 }
 
-/** Decoder seam. Production uses [VideoDecoder]; unit tests inject a fake. */
+/** Frame decoder: [VideoDecoder] is the MediaCodec implementation. */
 internal interface FrameDecoder {
     fun decode(payload: ByteArray, ptsUs: Long): Boolean
     fun release()

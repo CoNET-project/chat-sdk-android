@@ -88,11 +88,18 @@ class Bv01VectorTest {
                 assertEquals(c.getString("id"), e.getString("reason"), gaps[k].reason)
                 assertEquals(c.getString("id"), e.optString("detail", "").ifEmpty { null }, gaps[k].detail)
             }
+            // Incomplete frames are still held: their second fragment completes each one, in order.
             val expIncomplete = res.getJSONArray("incomplete")
-            assertEquals(c.getString("id"), expIncomplete.length(), r.incompleteFrameIds().size)
+            val revived = ArrayList<Long>()
             for (k in 0 until expIncomplete.length()) {
-                assertEquals(c.getString("id"), expIncomplete.getLong(k), r.incompleteFrameIds()[k])
+                val id = expIncomplete.getLong(k)
+                val own = (0 until inputs.length()).map { inputs.getJSONObject(it) }
+                    .first { okFrame(it.getString("hex")).frameId == id }
+                val hex = own.getString("hex").let { it.substring(0, 12) + "01" + it.substring(14) }
+                val step = r.offer(own.getString("callId"), own.getString("direction"), c.getLong("now") + 1, okFrame(hex))
+                revived += step.completed.map { it.frameId }
             }
+            assertEquals(c.getString("id"), (0 until expIncomplete.length()).map { expIncomplete.getLong(it) }, revived)
         }
     }
 

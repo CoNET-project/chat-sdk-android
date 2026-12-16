@@ -89,9 +89,6 @@ internal class Bv01Reassembler(
         return Step(emptyList(), gaps)
     }
 
-    /** Incomplete frameIds still held, oldest first. */
-    fun incompleteFrameIds(): List<Long> = groups.keys.map { it.frameId }
-
     private fun expire(nowMs: Long, gaps: MutableList<Gap>) {
         val it = groups.entries.iterator()
         while (it.hasNext()) {
