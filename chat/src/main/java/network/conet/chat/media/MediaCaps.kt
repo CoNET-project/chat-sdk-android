@@ -13,11 +13,11 @@ object MediaCaps {
     const val TYPE = "voice_media_caps_v1"
 
     /** Burst offsets from media active, in ms (section 3A.4 rule 1). */
-    val BURST_OFFSETS_MS: LongArray = longArrayOf(0L, 500L, 1500L, 4000L, 8000L)
+    internal val BURST_OFFSETS_MS: LongArray = longArrayOf(0L, 500L, 1500L, 4000L, 8000L)
 
     /** Section 3A.3 window: now - 60000 <= at <= now + 5000. */
-    const val WINDOW_PAST_MS: Long = 60_000L
-    const val WINDOW_FUTURE_MS: Long = 5_000L
+    internal const val WINDOW_PAST_MS: Long = 60_000L
+    internal const val WINDOW_FUTURE_MS: Long = 5_000L
 
     private val CODECS = setOf("opus", "h264", "vp8", "bpcm", "bjp2")
     private val HEX32 = Regex("^[0-9a-f]{32}$")
@@ -25,13 +25,13 @@ object MediaCaps {
 
     /** This SDK's declared capabilities. Video is outside this package, so it stays on BJP2. */
     data class Local(
-        val audio: List<String>,
-        val video: List<String>,
-        val videoVersion: Int,
-        val opusFrameMsMax: Int,
-        val opusBitrateMaxBps: Int,
-        val videoMaxFrag: Int,
-        val videoMaxEdge: Int,
+        internal val audio: List<String>,
+        internal val video: List<String>,
+        internal val videoVersion: Int,
+        internal val opusFrameMsMax: Int,
+        internal val opusBitrateMaxBps: Int,
+        internal val videoMaxFrag: Int,
+        internal val videoMaxEdge: Int,
     ) {
         companion object {
             fun androidDefault(): Local = Local(
@@ -47,11 +47,11 @@ object MediaCaps {
     }
 
     data class Negotiated(
-        val audioSend: String?,
-        val videoSend: String?,
-        val videoMaxFrag: Int,
-        val videoMaxEdge: Int,
-        val transitional: Boolean,
+        internal val audioSend: String?,
+        internal val videoSend: String?,
+        internal val videoMaxFrag: Int,
+        internal val videoMaxEdge: Int,
+        internal val transitional: Boolean,
     )
 
     /** Builds an outgoing caps object. `from` is the local EOA; `at` is the send instant in ms. */
@@ -80,7 +80,7 @@ object MediaCaps {
      * Validates an inbound caps object against this call. Returns null when valid, otherwise the contract reason code.
      * Order follows validateMediaControl: type, ids, peer, time window, then the caps fields.
      */
-    fun validate(obj: JSONObject, callId: String, sessionId: String, peerFrom: String, nowMs: Long): String? {
+    internal fun validate(obj: JSONObject, callId: String, sessionId: String, peerFrom: String, nowMs: Long): String? {
         if (obj.opt("type") != TYPE) return "unknown_type"
         val cid = obj.opt("callId") as? String
         if (cid == null || !HEX32.matches(cid)) return "call_id_not_32_hex"
@@ -158,7 +158,7 @@ object MediaCaps {
      * Port of negotiateCodecsExtended (reference vectors). [remote] must already pass [validate].
      * remote == null gives the transitional pair BPCM / BJP2.
      */
-    fun negotiate(local: Local, remote: JSONObject?): Negotiated? {
+    internal fun negotiate(local: Local, remote: JSONObject?): Negotiated? {
         if (remote == null) {
             return Negotiated("bpcm", "bjp2", local.videoMaxFrag, local.videoMaxEdge, transitional = true)
         }

@@ -16,20 +16,20 @@ package network.conet.chat.opus
  * that rule is checked separately by [isProductionPacketSize] and is not part of the container layer.
  */
 object BopuV1 {
-    const val VERSION: Int = 1
-    const val SAMPLE_RATE_HZ: Int = 48_000
-    const val HEADER_BYTES: Int = 12
-    const val MAX_PACKET_BYTES: Int = 1275
-    const val MAX_CONTAINER_BYTES: Int = 1500
-    const val PRODUCTION_MAX_PACKET_BYTES: Int = 200
-    const val FLAG_FEC: Int = 0x01
+    internal const val VERSION: Int = 1
+    internal const val SAMPLE_RATE_HZ: Int = 48_000
+    internal const val HEADER_BYTES: Int = 12
+    internal const val MAX_PACKET_BYTES: Int = 1275
+    internal const val MAX_CONTAINER_BYTES: Int = 1500
+    internal const val PRODUCTION_MAX_PACKET_BYTES: Int = 200
+    internal const val FLAG_FEC: Int = 0x01
     private const val MAX_SPAN_MS: Int = 60
 
     private val MAGIC: ByteArray = byteArrayOf(0x42, 0x4F, 0x50, 0x55) // "BOPU"
     private val VALID_FRAME_MS: Set<Int> = setOf(20, 40, 60)
 
     /** Build one container. Throws [BopuFormatException] if any field is out of range. */
-    fun build(frameMs: Int, fec: Boolean, packets: List<ByteArray>): ByteArray {
+    internal fun build(frameMs: Int, fec: Boolean, packets: List<ByteArray>): ByteArray {
         if (frameMs !in VALID_FRAME_MS) throw BopuFormatException("frameMs $frameMs")
         if (packets.isEmpty() || packets.size > 3) throw BopuFormatException("frameCount ${packets.size}")
         if (frameMs * packets.size > MAX_SPAN_MS) throw BopuFormatException("span ${frameMs * packets.size}ms")
@@ -58,7 +58,7 @@ object BopuV1 {
     }
 
     /** Strict parse. Any format violation throws [BopuFormatException]; the caller drops the whole container. */
-    fun parse(data: ByteArray): BopuFrame {
+    internal fun parse(data: ByteArray): BopuFrame {
         if (data.size < HEADER_BYTES) throw BopuFormatException("container length ${data.size}")
         if (data.size > MAX_CONTAINER_BYTES) throw BopuFormatException("container length ${data.size}")
         for (i in MAGIC.indices) {
@@ -91,11 +91,11 @@ object BopuV1 {
     }
 
     /** True when every packet satisfies the production (Opus path) limit of 200 bytes. */
-    fun isProductionPacketSize(frame: BopuFrame): Boolean =
+    internal fun isProductionPacketSize(frame: BopuFrame): Boolean =
         frame.packets.all { it.size <= PRODUCTION_MAX_PACKET_BYTES }
 
     /** Media-plain sniff: the container must start with the ASCII magic. Never a bare PCM path. */
-    fun hasBopuMagic(data: ByteArray): Boolean =
+    internal fun hasBopuMagic(data: ByteArray): Boolean =
         data.size >= 4 && data[0] == MAGIC[0] && data[1] == MAGIC[1] && data[2] == MAGIC[2] && data[3] == MAGIC[3]
 
     private fun putU32Le(out: ByteArray, at: Int, v: Long) {
@@ -113,9 +113,9 @@ object BopuV1 {
 }
 
 data class BopuFrame(
-    val frameMs: Int,
-    val fec: Boolean,
-    val packets: List<ByteArray>,
+    internal val frameMs: Int,
+    internal val fec: Boolean,
+    internal val packets: List<ByteArray>,
 )
 
 class BopuFormatException(message: String) : RuntimeException(message)

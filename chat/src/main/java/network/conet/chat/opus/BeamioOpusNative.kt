@@ -29,7 +29,7 @@ object BeamioOpusNative : BeamioOpusNativeApi {
     @Volatile
     private var loaded = false
 
-    fun ensureLoaded() {
+    internal fun ensureLoaded() {
         if (loaded) return
         synchronized(this) {
             if (loaded) return

@@ -292,8 +292,8 @@ class OpusAudioPipe(
  * send voice_media_caps_v1 at these offsets from active, and once more on the first valid remote caps.
  */
 object MediaCapsBurst {
-    val OFFSETS_MS: List<Long> = listOf(0L, 500L, 1500L, 4000L, 8000L)
+    internal val OFFSETS_MS: List<Long> = listOf(0L, 500L, 1500L, 4000L, 8000L)
 
     /** Absolute send instants for one active moment. */
-    fun dueSendTimes(activeAtMs: Long): List<Long> = OFFSETS_MS.map { activeAtMs + it }
+    internal fun dueSendTimes(activeAtMs: Long): List<Long> = OFFSETS_MS.map { activeAtMs + it }
 }
