@@ -7,6 +7,7 @@
     "rule_r_test_reflection": 21
   },
   "baseline_sha256": "99135a9228fdfb5e6420fa45c5e84c5da6cd20824445aac7f55d5c1bf7a4e677",
+  "opus_upstream_manifest_sha256": "5634b262772bd86c212083fcd80b9837bd2743905a84793db2d4250a8974b1f4",
   "public_api_allowlist_count": 742,
   "public_api_allowlist_sha256": "00531db57377936a168de3f4d0a07dab869c637f4aabe5848450a48b5cc20bdc",
   "qa_identifier_list_sha256": "59253545f52a9d37dfa039264d43dc7535a9506d016d2c5d439ce1c631e95fdc",

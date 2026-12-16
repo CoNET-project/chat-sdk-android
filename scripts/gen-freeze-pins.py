@@ -342,10 +342,13 @@ def main(argv):
     allow_path = os.path.join(root, "scripts", "public-api-allowlist.json")
     for p in (list_path, base_path, allow_path):
         if not os.path.isfile(p): raise RuntimeError("repin requires fixed file: " + os.path.basename(p))
+    manifest_path = os.path.join(root, "scripts", "opus-upstream-manifest.json")
+    if not os.path.isfile(manifest_path): raise RuntimeError("repin requires fixed file: opus-upstream-manifest.json")
     base = json.load(open(base_path, encoding="utf-8")); allow = json.load(open(allow_path, encoding="utf-8"))
     pins = {"schema_version": 1, "qa_identifier_list_sha256": digest(open(list_path, "rb").read()),
             "baseline_sha256": digest(open(base_path, "rb").read()),
             "public_api_allowlist_sha256": digest(open(allow_path, "rb").read()),
+            "opus_upstream_manifest_sha256": digest(open(manifest_path, "rb").read()),
             "baseline_counts": {k: len(v) for k, v in base.items() if isinstance(v, list)},
             "public_api_allowlist_count": len(allow.get("entries", []))}
     pins_path = os.path.join(root, "scripts", "qa-freeze-pins.json")

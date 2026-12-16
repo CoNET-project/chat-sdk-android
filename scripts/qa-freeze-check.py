@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECTED_PINS_SHA256 = "9a301f99613b36261d120816dbda099b1bd7337140a2e71705d2377a715f50b3"
+EXPECTED_PINS_SHA256 = "d980f5ae4c6c2a54277bc88d490f20307df2f98bd146616924080076090a9fcf"
 ALLOWED_SOURCESETS = {"main", "test", "androidTest", "sharedAcceptance", "testFixtures"}
 COMMENT_PHRASES = [
     r"used by (?:the )?(?:unit )?tests?(?: only)?", r"for (?:the )?(?:unit )?tests?(?: only)?",
@@ -478,10 +478,15 @@ def check_tree(root):
         return 1
     pin_pairs = [("qa-identifier-list.json", "qa_identifier_list_sha256"),
                  ("qa-freeze-baseline.json", "baseline_sha256"),
-                 ("public-api-allowlist.json", "public_api_allowlist_sha256")]
+                 ("public-api-allowlist.json", "public_api_allowlist_sha256"),
+                 # r10b (coordinator h): the upstream manifest that exempts the bundled libopus sources is pinned like the other policy files.
+                 ("opus-upstream-manifest.json", "opus_upstream_manifest_sha256")]
     for filename, field in pin_pairs:
-        got = sha(open(paths[filename], "rb").read())
-        if got != pins.get(field):
+        try:
+            got = sha(open(os.path.join(root, "scripts", filename), "rb").read())
+        except OSError:
+            got = None
+        if got is None or got != pins.get(field):
             errors.append(("PIN_MISMATCH", filename))
     hits_a = comment_hits(root)
     baseline_a = {x["id"] for x in baseline.get("rule_a_comments", [])}
