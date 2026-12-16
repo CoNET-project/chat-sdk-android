@@ -230,7 +230,7 @@ class OpusAudioPipe(
         const val REORDER_WINDOW_MAX: Int = 12
         const val MAX_OUTGOING_FRAMES: Int = 8
         /** Gaps up to this length are concealed; longer gaps are interruptions (120 ms). */
-        const val MAX_CONCEAL_MS: Int = 120
+        private const val MAX_CONCEAL_MS: Int = 120
         private const val MAX_CONCEAL_FRAMES: Int = MAX_CONCEAL_MS / BeamioOpusCodec.FRAME_MS
 
         private const val SAMPLES_PER_MS: Int = BeamioOpusCodec.SAMPLE_RATE_HZ / 1000
