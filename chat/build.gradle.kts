@@ -66,6 +66,13 @@ android {
             if (regen != null) {
                 it.systemProperty("voice.v4.regen", regen)
             }
+            // Host-only Opus test inputs (never shipped in the AAR). Absent properties leave the tests skipped.
+            project.findProperty("beamio.opus.hostlib")?.toString()?.let { p ->
+                it.systemProperty("java.library.path", p)
+            }
+            for (name in listOf("beamio.opus.pcm", "beamio.opus.out", "beamio.opus.decode")) {
+                project.findProperty(name)?.toString()?.let { p -> it.systemProperty(name, p) }
+            }
         }
     }
 
