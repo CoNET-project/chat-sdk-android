@@ -95,7 +95,7 @@ object BopuV1 {
         frame.packets.all { it.size <= PRODUCTION_MAX_PACKET_BYTES }
 
     /** Media-plain sniff: the container must start with the ASCII magic. Never a bare PCM path. */
-    internal fun hasBopuMagic(data: ByteArray): Boolean =
+    fun hasBopuMagic(data: ByteArray): Boolean =
         data.size >= 4 && data[0] == MAGIC[0] && data[1] == MAGIC[1] && data[2] == MAGIC[2] && data[3] == MAGIC[3]
 
     private fun putU32Le(out: ByteArray, at: Int, v: Long) {

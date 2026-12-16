@@ -295,5 +295,5 @@ object MediaCapsBurst {
     internal val OFFSETS_MS: List<Long> = listOf(0L, 500L, 1500L, 4000L, 8000L)
 
     /** Absolute send instants for one active moment. */
-    internal fun dueSendTimes(activeAtMs: Long): List<Long> = OFFSETS_MS.map { activeAtMs + it }
+    fun dueSendTimes(activeAtMs: Long): List<Long> = OFFSETS_MS.map { activeAtMs + it }
 }

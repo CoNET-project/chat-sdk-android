@@ -24,7 +24,7 @@ class VoiceV4RelaySession private constructor(
     fun receivingSids(): Set<String> = channels.keys.toSet()
 
     /** Shell entry for one received media blob: CVC2 authentication first, then the inner kind. Null when rejected. */
-    internal fun routeMediaBlob(sid: String, blob: ByteArray): MediaRoute? {
+    fun routeMediaBlob(sid: String, blob: ByteArray): MediaRoute? {
         val decoded = decodeRelayBlob(sid, blob) ?: return null
         return MediaRoute(MediaFrameKind.classify(decoded.payload), decoded.payload)
     }

@@ -32,7 +32,7 @@ class MediaCapsSession(
     private var codecSwitches = 0
 
     /** Count of audio codec changes so far (for receipts and tests). */
-    internal val switchCount: Int get() = codecSwitches
+    val switchCount: Int get() = codecSwitches
 
     fun activate(atMs: Long) {
         if (activeAtMs == null) activeAtMs = atMs
