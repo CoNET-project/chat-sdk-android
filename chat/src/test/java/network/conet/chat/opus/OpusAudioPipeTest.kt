@@ -139,6 +139,15 @@ class OpusAudioPipeTest {
     }
 
     @Test
+    fun everyProductionPacketSetsFecFlagBit0() {
+        val s = OpusAudioPipe(BeamioOpusCodec(bitrateBps = 20_000)) { now }
+        s.use { p ->
+            repeat(3) { assertEquals(true, p.offerPcm(tone(it), 48_000, it * 60L)) }
+            for (c in p.drainOutgoing()) assertEquals(true, BopuV1.parse(c).fec)
+        }
+    }
+
+    @Test
     fun bufferConstantsAreTheInitialValues() {
         assertEquals(180L, OpusAudioPipe.HOLD_MS)
         assertEquals(14_400, OpusAudioPipe.START_SAMPLES)

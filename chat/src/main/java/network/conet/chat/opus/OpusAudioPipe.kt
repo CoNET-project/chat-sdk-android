@@ -35,6 +35,8 @@ class OpusAudioPipe(
     private var playing = false
     private var pending: ShortArray? = null
     private var pendingOffset = 0
+    private var fecRecovered = 0
+    private var plcConcealed = 0
 
     private class Pending(val arrivedMs: Long, val frame: BopuFrame)
 
@@ -50,7 +52,7 @@ class OpusAudioPipe(
             if (rate != BeamioOpusCodec.SAMPLE_RATE_HZ) return false
             if (pcm.size != BeamioOpusCodec.FRAME_SAMPLES) return false
             val packet = codec.encode(pcm)
-            val container = BopuV1.build(BeamioOpusCodec.FRAME_MS, fec = false, packets = listOf(packet))
+            val container = BopuV1.build(BeamioOpusCodec.FRAME_MS, fec = BeamioOpusCodec.INBAND_FEC, packets = listOf(packet))
             if (outgoing.size >= MAX_OUTGOING_FRAMES) outgoing.pollFirst()
             outgoing.addLast(container)
             return true
@@ -115,6 +117,9 @@ class OpusAudioPipe(
         }
     }
 
+    /** Gap recoveries so far: (FEC from the next packet, PLC). Read-only counters for receipts. */
+    fun recoveryCounts(): Pair<Int, Int> = synchronized(lock) { Pair(fecRecovered, plcConcealed) }
+
     override fun close() {
         synchronized(lock) {
             if (closed) return
@@ -149,8 +154,10 @@ class OpusAudioPipe(
             val after = reorder[nextSeq + 1]
             if (after != null && after.frame.fec) {
                 emit(codec.decode(after.frame.packets[0], decodeFec = true))
+                fecRecovered++
             } else {
                 emit(codec.decode(null))
+                plcConcealed++
             }
             nextSeq++
         }

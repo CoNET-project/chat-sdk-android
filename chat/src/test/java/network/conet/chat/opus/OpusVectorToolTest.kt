@@ -55,12 +55,41 @@ class OpusVectorToolTest {
             codec.use { c ->
                 for (i in 0 until frames) {
                     val packet = c.encode(pcmFrame(pcm, i))
-                    val container = BopuV1.build(60, fec = false, packets = listOf(packet))
+                    val container = BopuV1.build(60, fec = BeamioOpusCodec.INBAND_FEC, packets = listOf(packet))
                     sb.append("{\"i\":$i,\"tickMs\":${i * 60},\"bopu\":\"${hex(container)}\"}\n")
                 }
             }
             File(outDir!!, "vectors-android-$kbps.jsonl").writeText(sb.toString())
         }
+    }
+
+    /** Parse one vectors file: header line then 1000 container lines. */
+    private fun readVectors(path: String): Triple<String, Int, List<ByteArray>> {
+        val lines = File(path).readLines()
+        val head = lines[0]
+        val kbps = Regex("\"kbps\":(\\d+)").find(head)!!.groupValues[1].toInt()
+        val end = Regex("\"end\":\"([a-z]+)\"").find(head)!!.groupValues[1]
+        val containers = lines.drop(1).map { line ->
+            val hexStr = Regex("\"bopu\":\"([0-9a-f]+)\"").find(line)!!.groupValues[1]
+            ByteArray(hexStr.length / 2) { k -> hexStr.substring(2 * k, 2 * k + 2).toInt(16).toByte() }
+        }
+        return Triple(end, kbps, containers)
+    }
+
+    /** Loss pattern: "none", or "mod10eq9" drops every frame whose seq % 10 == 9 (contract 3A verification item 3). */
+    private fun isLost(seq: Int, loss: String): Boolean = when (loss) {
+        "none" -> false
+        "mod10eq9" -> seq % 10 == 9
+        else -> throw IllegalArgumentException("unknown loss pattern $loss")
+    }
+
+    private fun pcmBytes(samples: List<ShortArray>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        for (f in samples) for (s in f) {
+            out.write(s.toInt() and 0xFF)
+            out.write((s.toInt() shr 8) and 0xFF)
+        }
+        return out.toByteArray()
     }
 
     @Test
@@ -69,40 +98,74 @@ class OpusVectorToolTest {
         val outDir = System.getProperty("beamio.opus.out")
         Assume.assumeTrue(src != null && outDir != null)
         requireNative()
-        val lines = File(src!!).readLines()
-        val head = lines[0]
-        val kbps = Regex("\"kbps\":(\\d+)").find(head)!!.groupValues[1].toInt()
-        val encoder = Regex("\"end\":\"([a-z]+)\"").find(head)!!.groupValues[1]
+        val loss = System.getProperty("beamio.opus.loss") ?: "none"
+        val (end, kbps, containers) = readVectors(src!!)
+        val tag = "$end-$kbps-$loss"
         val errors = ArrayList<String>()
-        val pcmOut = java.io.ByteArrayOutputStream()
+        val received = ArrayList<Pair<Long, ByteArray>>()
+        containers.forEachIndexed { seq, c -> if (!isLost(seq, loss)) received.add(Pair(seq.toLong(), c)) }
+
+        // Path A: receive -> pull (production audio object). Clock = capture tick of the arriving frame.
+        val pipeOut = ArrayList<ShortArray>()
         var clock = 0L
-        var decoded = 0
+        var pipeDecoded = 0
+        var fecA = 0
+        var plcA = 0
         val pipe = OpusAudioPipe(BeamioOpusCodec(bitrateBps = 20_000)) { clock }
-        fun appendPulled() {
-            for (s in pipe.pull(BeamioOpusCodec.FRAME_SAMPLES)) {
-                pcmOut.write(s.toInt() and 0xFF)
-                pcmOut.write((s.toInt() shr 8) and 0xFF)
-            }
-        }
         pipe.use { p ->
-            for (line in lines.drop(1)) {
-                val i = Regex("\"i\":(\\d+)").find(line)!!.groupValues[1].toLong()
-                val tick = Regex("\"tickMs\":(\\d+)").find(line)!!.groupValues[1].toLong()
-                val hexStr = Regex("\"bopu\":\"([0-9a-f]+)\"").find(line)!!.groupValues[1]
-                val container = ByteArray(hexStr.length / 2) { k -> hexStr.substring(2 * k, 2 * k + 2).toInt(16).toByte() }
-                clock = tick
-                when (val r = p.receive(i, container)) {
-                    is ReceiveResult.Accepted -> decoded++
-                    is ReceiveResult.Dropped -> errors.add("frame $i:${r.reason}")
+            for (seq in containers.indices) {
+                if (isLost(seq, loss)) {
+                    clock = (seq * 60L) + 1 // lost frame: its arrival slot passes with no packet
+                } else {
+                    clock = seq * 60L
+                    when (val r = p.receive(seq.toLong(), containers[seq])) {
+                        is ReceiveResult.Accepted -> pipeDecoded++
+                        is ReceiveResult.Dropped -> errors.add("frame $seq:${r.reason}")
+                    }
                 }
-                appendPulled()
+                pipeOut.add(p.pull(BeamioOpusCodec.FRAME_SAMPLES))
             }
             // Drain the start-up buffer so every accepted frame reaches the output once.
-            repeat(OpusAudioPipe.START_SAMPLES / BeamioOpusCodec.FRAME_SAMPLES + 1) { appendPulled() }
+            repeat(OpusAudioPipe.START_SAMPLES / BeamioOpusCodec.FRAME_SAMPLES + 1) {
+                clock += 60L
+                pipeOut.add(p.pull(BeamioOpusCodec.FRAME_SAMPLES))
+            }
+            val (f, pl) = p.recoveryCounts()
+            fecA = f
+            plcA = pl
         }
-        val json = "{\"decoder\":\"android\",\"encoder\":\"$encoder\",\"kbps\":$kbps,\"frames\":$frames," +
-            "\"decodedFrames\":$decoded,\"errors\":[${errors.joinToString(",") { "\"$it\"" }}]," +
-            "\"pcmSha256\":\"${sha256Hex(pcmOut.toByteArray())}\"}"
-        File(outDir!!, "decode-android-from-$encoder-$kbps.json").writeText(json + "\n")
+
+        // Path B: direct decode, same recovery rule (FEC from next packet when it carries the FEC flag, else PLC).
+        val directOut = ArrayList<ShortArray>()
+        val codecB = BeamioOpusCodec(bitrateBps = 20_000)
+        var fecB = 0
+        var plcB = 0
+        codecB.use { c ->
+            for (seq in containers.indices) {
+                if (isLost(seq, loss)) {
+                    val nextOk = seq + 1 < containers.size && !isLost(seq + 1, loss)
+                    val nextFlag = nextOk && BopuV1.parse(containers[seq + 1]).fec
+                    if (nextFlag) {
+                        directOut.add(c.decode(BopuV1.parse(containers[seq + 1]).packets[0], decodeFec = true))
+                        fecB++
+                    } else {
+                        directOut.add(c.decode(null))
+                        plcB++
+                    }
+                } else {
+                    directOut.add(c.decode(BopuV1.parse(containers[seq]).packets[0]))
+                }
+            }
+        }
+
+        File(outDir!!, "pcm-pipe-$tag.bin").writeBytes(pcmBytes(pipeOut))
+        File(outDir, "pcm-direct-$tag.bin").writeBytes(pcmBytes(directOut))
+        val sampleSet = (pipeOut.map { it.size } + directOut.map { it.size }).toSet()
+        val json = "{\"decoder\":\"android\",\"encoder\":\"$end\",\"kbps\":$kbps,\"loss\":\"$loss\"," +
+            "\"frames\":${containers.size},\"receivedFrames\":${received.size},\"pipeDecoded\":$pipeDecoded," +
+            "\"pipePulls\":${pipeOut.size},\"directDecoded\":${directOut.size},\"samplesPerFrame\":${sampleSet.toList()}," +
+            "\"fecPipe\":$fecA,\"plcPipe\":$plcA,\"fecDirect\":$fecB,\"plcDirect\":$plcB," +
+            "\"errors\":[${errors.joinToString(",") { "\"$it\"" }}]}"
+        File(outDir, "decode-android-from-$end-$kbps-$loss.json").writeText(json + "\n")
     }
 }

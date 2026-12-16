@@ -120,7 +120,7 @@ class BeamioOpusCodec(
             native.encoderDestroy(enc)
             throw OpusCodecException("encoderSetBitrate($bitrateBps) failed: $br")
         }
-        val fec = native.encoderSetInbandFec(enc, 1)
+        val fec = native.encoderSetInbandFec(enc, if (INBAND_FEC) 1 else 0)
         if (fec < 0) {
             native.encoderDestroy(enc)
             throw OpusCodecException("encoderSetInbandFec failed: $fec")
@@ -160,6 +160,8 @@ class BeamioOpusCodec(
         const val SAMPLE_RATE_HZ: Int = 48_000
         const val CHANNELS: Int = 1
         const val FRAME_MS: Int = 60
+        /** Production path always enables in-band FEC; BOPU flags bit0 is set on every packet (r3 ruling). */
+        const val INBAND_FEC: Boolean = true
         const val FRAME_SAMPLES: Int = SAMPLE_RATE_HZ * FRAME_MS / 1000 // 2880
         const val MAX_PACKET_BYTES: Int = 200
         const val MIN_BITRATE_BPS: Int = 16_000

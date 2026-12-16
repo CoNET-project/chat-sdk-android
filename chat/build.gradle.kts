@@ -70,7 +70,7 @@ android {
             project.findProperty("beamio.opus.hostlib")?.toString()?.let { p ->
                 it.systemProperty("java.library.path", p)
             }
-            for (name in listOf("beamio.opus.pcm", "beamio.opus.out", "beamio.opus.decode")) {
+            for (name in listOf("beamio.opus.pcm", "beamio.opus.out", "beamio.opus.decode", "beamio.opus.loss")) {
                 project.findProperty(name)?.toString()?.let { p -> it.systemProperty(name, p) }
             }
         }
