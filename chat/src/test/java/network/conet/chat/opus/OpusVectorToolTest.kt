@@ -75,23 +75,30 @@ class OpusVectorToolTest {
         val encoder = Regex("\"end\":\"([a-z]+)\"").find(head)!!.groupValues[1]
         val errors = ArrayList<String>()
         val pcmOut = java.io.ByteArrayOutputStream()
+        var clock = 0L
         var decoded = 0
-        BeamioOpusCodec(bitrateBps = 20_000).use { dec ->
+        val pipe = OpusAudioPipe(BeamioOpusCodec(bitrateBps = 20_000)) { clock }
+        fun appendPulled() {
+            for (s in pipe.pull(BeamioOpusCodec.FRAME_SAMPLES)) {
+                pcmOut.write(s.toInt() and 0xFF)
+                pcmOut.write((s.toInt() shr 8) and 0xFF)
+            }
+        }
+        pipe.use { p ->
             for (line in lines.drop(1)) {
+                val i = Regex("\"i\":(\\d+)").find(line)!!.groupValues[1].toLong()
+                val tick = Regex("\"tickMs\":(\\d+)").find(line)!!.groupValues[1].toLong()
                 val hexStr = Regex("\"bopu\":\"([0-9a-f]+)\"").find(line)!!.groupValues[1]
                 val container = ByteArray(hexStr.length / 2) { k -> hexStr.substring(2 * k, 2 * k + 2).toInt(16).toByte() }
-                try {
-                    val frame = BopuV1.parse(container)
-                    val pcm = dec.decode(frame.packets[0])
-                    for (s in pcm) {
-                        pcmOut.write(s.toInt() and 0xFF)
-                        pcmOut.write((s.toInt() shr 8) and 0xFF)
-                    }
-                    decoded++
-                } catch (e: Exception) {
-                    errors.add("line:${e.javaClass.simpleName}:${e.message}")
+                clock = tick
+                when (val r = p.receive(i, container)) {
+                    is ReceiveResult.Accepted -> decoded++
+                    is ReceiveResult.Dropped -> errors.add("frame $i:${r.reason}")
                 }
+                appendPulled()
             }
+            // Drain the start-up buffer so every accepted frame reaches the output once.
+            repeat(OpusAudioPipe.START_SAMPLES / BeamioOpusCodec.FRAME_SAMPLES + 1) { appendPulled() }
         }
         val json = "{\"decoder\":\"android\",\"encoder\":\"$encoder\",\"kbps\":$kbps,\"frames\":$frames," +
             "\"decodedFrames\":$decoded,\"errors\":[${errors.joinToString(",") { "\"$it\"" }}]," +
