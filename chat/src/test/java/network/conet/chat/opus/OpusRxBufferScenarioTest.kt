@@ -84,6 +84,7 @@ class OpusRxBufferScenarioTest {
         val native: TaggedNative,
         val evictions: Int,
         val interrupts: Int,
+        val maxBufferedMs: Int,
     ) {
         val kinds: List<Kind> = blocks.map { b ->
             when {
@@ -122,7 +123,7 @@ class OpusRxBufferScenarioTest {
 
         fun report(name: String) {
             println(
-                "RXB_METRIC $name accepted=${accepted.size} drops=$drops plc=$plc fec=$fec resets=$resets evictions=$evictions " +
+                "RXB_METRIC $name accepted=${accepted.size} drops=$drops plc=$plc fec=$fec resets=$resets evictions=$evictions maxBufferedMs=$maxBufferedMs " +
                     "silenceInsideSamples=$silenceInsideSamples unplayed=${unplayed.size} " +
                     "delayMin=${delays.values.minOrNull()} delayMax=${delays.values.maxOrNull()} sha=${digest.take(16)}",
             )
@@ -152,7 +153,7 @@ class OpusRxBufferScenarioTest {
         Arrival(at(n), BASE + index(n) + shiftIdx, n)
     }
 
-    private fun run(arrivals: List<Arrival>): Run {
+    private fun run(arrivals: List<Arrival>, pulls: List<Long> = (0 until PULLS).map { 60L * (it + 1) }): Run {
         val native = TaggedNative()
         var now = 0L
         val pipe = OpusAudioPipe(BeamioOpusCodec(bitrateBps = 20_000, native = native)) { now }
@@ -164,23 +165,25 @@ class OpusRxBufferScenarioTest {
         var ai = 0
         var evictions = 0
         var interrupts = 0
+        var maxBuffered = 0
         pipe.use { p ->
-            for (k in 0 until PULLS) {
-                val t = 60L * (k + 1)
+            for (t in pulls) {
                 while (ai < sorted.size && sorted[ai].atMs <= t) {
                     val a = sorted[ai++]
                     now = a.atMs
                     val r = p.receive(a.index, container(a.frameId))
+                    maxBuffered = maxOf(maxBuffered, p.bufferedMsForTest())
                     if (r is ReceiveResult.Dropped) drops[r.reason] = (drops[r.reason] ?: 0) + 1 else accepted.add(a.frameId)
                 }
                 now = t
                 blocks.add(p.pull(BeamioOpusCodec.FRAME_SAMPLES))
+                maxBuffered = maxOf(maxBuffered, p.bufferedMsForTest())
                 pullTimes.add(t)
             }
             evictions = p.capacityEvictionCount()
             interrupts = p.interruptionCount()
         }
-        return Run(arrivals, blocks, pullTimes, accepted, drops, native, evictions, interrupts)
+        return Run(arrivals, blocks, pullTimes, accepted, drops, native, evictions, interrupts, maxBuffered)
     }
 
     // S1: in order, nothing lost.
@@ -284,6 +287,7 @@ class OpusRxBufferScenarioTest {
         assertEquals("every following frame played", 100, r.playedIds.count { it >= 100 })
         val cutPreJump = r.accepted.count { it < 100 && it !in r.playedIds }
         println("RXB_METRIC S6 preJumpFramesCutByInterruption=$cutPreJump")
+        assertEquals("audio decoded before the jump is not dropped", 0, cutPreJump)
         val startDelay = base.delays[0] ?: error("frame 0 not played")
         for ((id, d) in r.delays) if (id >= 100) assertTrue("frame $id delay $d > start delay $startDelay", d <= startDelay)
     }
@@ -309,5 +313,67 @@ class OpusRxBufferScenarioTest {
         assertEquals("S1 output identical for every shift", 1, digestsS1.size)
         assertEquals("S2 output identical for every shift", 1, digestsS2.size)
         assertEquals("S2 silence/content pattern identical", 1, patternsS2.size)
+    }
+
+    // S8: arrivals step 400 ms (and 1000 ms) later from frame 100 on; no drops, all frames played, stable delay <= 360 ms.
+    @Test
+    fun s8DelayStep() {
+        for (step in listOf(400L, 1000L)) {
+            val r = run(stream(400, at = { n -> if (n < 100) 60L * n else 60L * n + step }))
+            r.report("S8-$step")
+            assertTrue("no drops after the step, got ${r.drops}", r.drops.isEmpty())
+            assertEquals("every frame after the step played", 300, (100 until 400).count { it in r.playedIds })
+            val stable = (300 until 400).mapNotNull { r.delays[it] }.maxOrNull() ?: error("no stable frames")
+            assertTrue("stable delay $stable > 360 ms (step $step)", stable <= 360)
+        }
+    }
+
+    // S9: 400 ms without frames, then the 7 frames due in that window arrive together, then the normal rhythm.
+    @Test
+    fun s9JitterSpike() {
+        val r = run(stream(400, at = { n -> if (n < 100) 60L * n else if (n <= 106) 6_400L else 60L * n }))
+        r.report("S9")
+        assertTrue("no drops, got ${r.drops}", r.drops.isEmpty())
+        assertEquals("no frame rejected after the spike", 0, r.drops.values.sum())
+        val stable = (200 until 400).mapNotNull { r.delays[it] }.maxOrNull() ?: error("no stable frames")
+        assertTrue("stable delay $stable > 480 ms", stable <= 480)
+    }
+
+    // S10: 2 s without frames, then 33 frames together, then the normal rhythm. Buffer <= 480 ms, oldest dropped, no concealment.
+    @Test
+    fun s10LongBurst() {
+        val r = run(stream(400, at = { n -> if (n < 100) 60L * n else if (n <= 132) 8_000L else 8_000L + 60L * (n - 132) }))
+        r.report("S10")
+        assertTrue("buffer never above 480 ms, max=${r.maxBufferedMs}", r.maxBufferedMs <= 480)
+        assertTrue("the oldest burst frame is the one dropped", 100 !in r.playedIds && 132 in r.playedIds)
+        assertEquals("no concealment", 0, r.plc)
+        assertTrue("evicted audio longer than 120 ms is an interruption (resets=${r.resets})", r.resets >= 1)
+        assertEquals("no frame rejected after the burst", 0, r.drops.values.sum())
+        val stable = (200 until 400).mapNotNull { r.delays[it] }.maxOrNull() ?: error("no stable frames")
+        assertTrue("stable delay $stable > 480 ms", stable <= 480)
+    }
+
+    // S11: frames every 60 ms, the puller stops for 500 ms and resumes. Buffer <= 480 ms, no rejection, stable delay <= 480.
+    @Test
+    fun s11PullerStall() {
+        val pulls = (0 until 400).map { 60L * (it + 1) }.filter { it !in 6_000L until 6_500L }
+        val r = run(stream(400), pulls)
+        r.report("S11")
+        assertTrue("buffer never above 480 ms, max=${r.maxBufferedMs}", r.maxBufferedMs <= 480)
+        assertEquals("no frame rejected", 0, r.drops.values.sum())
+        val stable = (200 until 400).mapNotNull { r.delays[it] }.maxOrNull() ?: error("no stable frames")
+        assertTrue("stable delay $stable > 480 ms", stable <= 480)
+    }
+
+    // S12: the first two frames arrive swapped; both played, output sample-identical to S1, start not later.
+    @Test
+    fun s12SwapBeforeStart() {
+        val base = run(stream(1000))
+        val r = run(stream(1000, at = { n -> when (n) { 0 -> 61L; 1 -> 60L; else -> 60L * n } }))
+        r.report("S12")
+        assertTrue("no drops (a frame must not be late), got ${r.drops}", r.drops.isEmpty())
+        assertEquals(base.digest, r.digest)
+        // frame 0 arrives 1 ms late in this run: the playout instant (arrival + delay) must still be the start instant
+        assertEquals(base.delays[0], r.delays[0]!! + 61)
     }
 }

@@ -100,7 +100,8 @@ class OpusAudioPipeTest {
         val rx = receiver()
         rx.use { p ->
             assertEquals(ReceiveResult.Accepted, p.receive(0L, c[0]))
-            assertEquals(ReceiveResult.Dropped("late"), p.receive(0L, c[0]))
+            // Before playout starts the frame is still held (not yet decoded), so a second copy is a duplicate.
+            assertEquals(ReceiveResult.Dropped("duplicate"), p.receive(0L, c[0]))
             assertEquals(ReceiveResult.Accepted, p.receive(2L, c[1]))
             assertEquals(ReceiveResult.Dropped("duplicate"), p.receive(2L, c[1]))
         }

@@ -19,6 +19,9 @@ sealed class ReceiveResult {
  *
  * Buffer constants are the proposal initial values from the Opus plan (180 ms reorder hold,
  * 300 ms start, 480 ms total capacity) and are kept in one place in [Companion].
+ *
+ * Before playout begins, frames are only held (not decoded), so an earlier frame that arrives
+ * later is placed in front of the first one (addendum-rx-buffer-2 section 5 item 5).
  */
 class OpusAudioPipe(
     private val codec: BeamioOpusCodec,
@@ -29,6 +32,7 @@ class OpusAudioPipe(
     private var closed = false
     private val outgoing = ArrayDeque<ByteArray>()
     private val reorder = TreeMap<Long, Pending>()
+    private var begun = false
     private var nextSeq: Long = -1L
     private val playout = ArrayDeque<ShortArray>()
     private var bufferedSamples = 0
@@ -39,6 +43,7 @@ class OpusAudioPipe(
     private var plcConcealed = 0
     private var interruptions = 0
     private var capacityEvictions = 0
+    private var evictedSinceLastPull = 0
     private var gapSinceMs: Long = -1L
 
     private class Pending(val arrivedMs: Long, val frame: BopuFrame)
@@ -80,11 +85,10 @@ class OpusAudioPipe(
                 return ReceiveResult.Dropped("format")
             }
             if (!BopuV1.isProductionPacketSize(frame)) return ReceiveResult.Dropped("production_size")
-            if (nextSeq >= 0 && seq < nextSeq) return ReceiveResult.Dropped("late")
+            if (begun && seq < nextSeq) return ReceiveResult.Dropped("late")
             if (reorder.containsKey(seq)) return ReceiveResult.Dropped("duplicate")
-            if (nextSeq < 0) nextSeq = seq
             reorder[seq] = Pending(clockMs(), frame)
-            flushLocked()
+            if (begun) flushLocked() else beginIfReadyLocked()
             return ReceiveResult.Accepted
         }
     }
@@ -94,13 +98,22 @@ class OpusAudioPipe(
         synchronized(lock) {
             val out = ShortArray(samples)
             if (closed) return out
+            if (!begun) beginIfReadyLocked()
+            if (!begun) return out
             flushLocked()
+            // Re-prime by age: the oldest held frame has waited START_MS, so the head gap is resolved now.
+            var forced = false
+            if (!playing && bufferedSamples < START_SAMPLES && reorder.isNotEmpty() && ageOfOldestLocked() >= START_MS) {
+                while (reorder.isNotEmpty()) resolveHeadGapLocked()
+                forced = true
+            }
             // The playout head needs more than the queue holds: a short gap is concealed now, without waiting.
             while (playing && bufferedSamples < samples && reorder.isNotEmpty()) {
                 if (reorder.firstKey() - nextSeq > MAX_CONCEAL_FRAMES) break
                 resolveHeadGapLocked()
             }
-            if (!playing && bufferedSamples >= START_SAMPLES) playing = true
+            if (!playing && (bufferedSamples >= START_SAMPLES || forced)) playing = true
+            settleEvictionsLocked()
             if (!playing) return out
             var written = 0
             while (written < samples) {
@@ -131,6 +144,9 @@ class OpusAudioPipe(
     /** Long-gap interruptions so far (decoder resets). Read-only counter for receipts. */
     internal fun interruptionCount(): Int = synchronized(lock) { interruptions }
 
+    /** Test probe: buffered playout audio in milliseconds. */
+    internal fun bufferedMsForTest(): Int = synchronized(lock) { bufferedSamples / SAMPLES_PER_MS }
+
     /** Frames dropped from playout by the capacity cap (oldest first). Read-only counter for receipts. */
     internal fun capacityEvictionCount(): Int = synchronized(lock) { capacityEvictions }
 
@@ -148,25 +164,45 @@ class OpusAudioPipe(
         }
     }
 
-    /**
-     * Playout-side gap rules (addendum-rx-buffer). Every decision uses only the local clock [clockMs];
-     * peer capture timing enters only as relative frame positions (seq differences).
-     *  - Contiguous frames move to playout as they arrive.
-     *  - A gap of at most [MAX_CONCEAL_FRAMES] frames is concealed when the playout head needs it (FEC from the
-     *    frame after a lost frame when that frame carries FEC, otherwise PLC). A gap that is still open after
-     *    [HOLD_MS] from its appearance is concealed the same way.
-     *  - A longer gap is an interruption: no per-frame concealment; the decoder is reset, the playout queue is
-     *    cleared, and the next already-arrived frame starts a fresh start buffer.
-     *  - Reorder overflow past [REORDER_WINDOW_MAX] resolves the head gap at once by the same rules.
-     */
+    /** Start playout once five frames (300 ms) are in a run, or the held frames have waited [HOLD_MS] with a gap. */
+    private fun beginIfReadyLocked() {
+        if (begun || reorder.isEmpty()) return
+        val first = reorder.firstKey()
+        var run = 1L
+        while (reorder.containsKey(first + run)) run++
+        val oldest = reorder.values.minOf { it.arrivedMs }
+        val ready = run * BeamioOpusCodec.FRAME_MS >= START_MS ||
+            (reorder.size * BeamioOpusCodec.FRAME_MS >= START_MS && clockMs() - oldest >= HOLD_MS) ||
+            reorder.size > REORDER_WINDOW_MAX
+        if (!ready) return
+        begun = true
+        nextSeq = first
+        gapSinceMs = if (reorder.size > run) oldest else -1L
+        emitContiguousLocked()
+    }
+
+    private fun ageOfOldestLocked(): Long = clockMs() - reorder.values.minOf { it.arrivedMs }
+
+    /** Move in-order frames to playout. Gap rules are in [resolveHeadGapLocked]. */
     private fun flushLocked() {
-        if (closed) return
+        if (closed || !begun) return
         emitContiguousLocked()
         while (reorder.isNotEmpty() && (reorder.size > REORDER_WINDOW_MAX || gapHoldExpiredLocked())) {
             resolveHeadGapLocked()
         }
     }
 
+    /**
+     * Playout-side gap rules (addendum-rx-buffer, 2026-12-16). Every decision uses only the local clock [clockMs];
+     * peer capture timing enters only as relative frame positions (seq differences).
+     *  - Contiguous frames move to playout as they arrive.
+     *  - A gap of at most [MAX_CONCEAL_FRAMES] frames is concealed when the playout head needs it (FEC from the
+     *    frame after a lost frame when that frame carries FEC, otherwise PLC). A gap still open after
+     *    [HOLD_MS] from its appearance is concealed the same way.
+     *  - A longer gap is an interruption: no per-frame concealment; the decoder is reset and the next frame
+     *    continues. Audio already decoded before the gap keeps playing.
+     *  - Reorder overflow past [REORDER_WINDOW_MAX] resolves the head gap at once by the same rules.
+     */
     private fun gapHoldExpiredLocked(): Boolean = gapSinceMs >= 0L && clockMs() - gapSinceMs >= HOLD_MS
 
     private fun emitContiguousLocked() {
@@ -200,10 +236,6 @@ class OpusAudioPipe(
         } else {
             codec.resetDecoder()
             interruptions++
-            playout.clear()
-            pending = null
-            bufferedSamples = 0
-            playing = false
         }
         nextSeq = firstPresent
         gapSinceMs = -1L
@@ -216,8 +248,18 @@ class OpusAudioPipe(
         while (bufferedSamples > CAPACITY_SAMPLES && playout.isNotEmpty()) {
             val dropped = playout.pollFirst()
             bufferedSamples -= dropped.size
+            evictedSinceLastPull += dropped.size
             capacityEvictions++
         }
+    }
+
+    /** Evicted audio longer than 120 ms since the last pull is an interruption: no concealment, decoder reset. */
+    private fun settleEvictionsLocked() {
+        if (evictedSinceLastPull > MAX_CONCEAL_MS * SAMPLES_PER_MS) {
+            codec.resetDecoder()
+            interruptions++
+        }
+        evictedSinceLastPull = 0
     }
 
     companion object {
