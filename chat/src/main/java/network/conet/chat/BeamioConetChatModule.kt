@@ -171,7 +171,7 @@ object BeamioConetChatModule {
          * which clears this mark first; no other path may start the listen of such a session.
          */
         @Volatile var noPagePending: Boolean = false
-        var identityCheckClaimed: Boolean = false
+        internal var identityCheckClaimed: Boolean = false
         /** The signer holds the wallet key. Only a pending session waits for this; a complete start sets its signer before it listens. */
         @Volatile var signerReady: Boolean = false
         /** A signer attempt is on its way (ensureReady not yet answered); a second attempt is not made meanwhile (r2 M2). */

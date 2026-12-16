@@ -41,7 +41,11 @@ class ChatDaemonConformanceTest {
         // from the capability list, so it is added here unconditionally (restored 2026-12-06).
         // identity.first.status.v1 (0.2.34, decision of 2026-12-02) is declared by every build. The shared vector is a copy of the spec and does not list it
         // yet (the copy is never edited here): it is appended, as native-keys was before the vector had it, until the spec and the copy are updated.
-        val expected = strings(android.getJSONArray("capabilities")) + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) +
+        // r10b (coordinator c): the spec copy is not edited and does not list the two chat-daemon names below; every build declares them,
+        // so they are inserted into the vector list right after send.mailboxWrap, where CAPABILITIES declares them.
+        val vectorNames = strings(android.getJSONArray("capabilities")).toMutableList()
+        vectorNames.addAll(vectorNames.indexOf("send.mailboxWrap") + 1, listOf(MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY))
+        val expected = vectorNames + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) +
             listOf("wallet.credential.v1")
         assertEquals(expected, strings(result.getJSONArray("capabilities")))
         assertFalse(
@@ -53,6 +57,8 @@ class ChatDaemonConformanceTest {
             if (cap == BeamioConetChatProtocol.WALLET_CREDENTIAL_CAPABILITY) continue
             if (cap == network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) continue
             if (cap == BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) continue
+            // r10b (coordinator c): not in the spec copy; declared by every build.
+            if (cap == MailboxProbe.CAPABILITY || cap == ChatImageUpload.CAPABILITY) continue
             assertTrue("$cap is not a spec capability", cap in all)
         }
         // spec 25.52Y.45: hello.sdkVersion is this build's artifact version, not a vector literal. A suffixed artifact (the QA suffix property was removed in strip-qa B2)
