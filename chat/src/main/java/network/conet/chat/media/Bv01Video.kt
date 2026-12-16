@@ -1,5 +1,7 @@
 package network.conet.chat.media
 
+import org.json.JSONObject
+
 /** Colour conversion and scaling for the BV01 send path. Pure Kotlin, no platform classes. */
 internal object VideoFrames {
     /** NV21 (Y plane, then interleaved VU) to I420 (Y, U, V planes), same size. Width and height must be even. */
@@ -55,7 +57,7 @@ internal object VideoFrames {
  *
  * Runs on the caller's thread. It owns no audio resource and does not block the audio path.
  */
-internal class Bv01VideoSender(
+class Bv01VideoSender internal constructor(
     private val codec: Int,
     private val fps: Int,
     private val bitrateBps: Int,
@@ -64,6 +66,23 @@ internal class Bv01VideoSender(
     private val onFrame: (packets: List<ByteArray>, keyframe: Boolean, width: Int, height: Int) -> Unit,
     private val pliLimiter: PliRateLimiter = PliRateLimiter(),
 ) {
+    /** Public entry point: the default MediaCodec encoder. Packets of one whole frame are passed to [onFrame] together. */
+    constructor(
+        codec: Int,
+        fps: Int,
+        bitrateBps: Int,
+        maxEdge: Int,
+        onFrame: (packets: List<ByteArray>, keyframe: Boolean, width: Int, height: Int) -> Unit,
+    ) : this(codec, fps, bitrateBps, maxEdge, { mime, w, h, f, b -> VideoEncoder(mime, w, h, f, b) }, onFrame, PliRateLimiter())
+
+    /** Control text that opens BV01 video for the peer (kind=2 payload, sent by the caller). */
+    fun enableControl(callId: String, sessionId: String, from: String, atMs: Long): JSONObject =
+        MediaControl.enable(callId, sessionId, from, atMs)
+
+    /** Control text that closes BV01 video for the peer (kind=2 payload, sent by the caller). */
+    fun disableControl(callId: String, sessionId: String, from: String, atMs: Long): JSONObject =
+        MediaControl.disable(callId, sessionId, from, atMs)
+
     private var tier: Int = TIERS.indexOfFirst { it.first <= maxEdge }.let { if (it < 0) TIERS.lastIndex else it }
     private var encoder: FrameEncoder? = null
     private var encoderTier: Int = -1
@@ -71,8 +90,8 @@ internal class Bv01VideoSender(
     private var forceNext: Boolean = true
 
     /** Size of the current tier. */
-    val width: Int get() = TIERS[tier].first
-    val height: Int get() = TIERS[tier].second
+    internal val width: Int get() = TIERS[tier].first
+    internal val height: Int get() = TIERS[tier].second
 
     fun submitNv21(nv21: ByteArray, srcWidth: Int, srcHeight: Int, captureMs: Long) {
         submitI420(VideoFrames.nv21ToI420(nv21, srcWidth, srcHeight), srcWidth, srcHeight, captureMs)
@@ -137,21 +156,38 @@ internal class Bv01VideoSender(
 }
 
 /** A decoded picture handed to the shell as ARGB pixels. */
-internal class DecodedPicture(val argb: IntArray, val width: Int, val height: Int)
+class DecodedPicture(val argb: IntArray, val width: Int, val height: Int)
 
 /** Result of offering a kind=1 payload to the receiver. */
-internal enum class VideoAccept { PASSTHROUGH, CONSUMED, REJECTED }
+enum class VideoAccept { PASSTHROUGH, CONSUMED, REJECTED }
 
 /**
  * Receive side. Non-BV01 payloads return [VideoAccept.PASSTHROUGH] untouched so the caller keeps the old path.
  * BV01 payloads go through reassembly, then the decode gate, then the decoder. A gap or a refused frame asks for
  * a keyframe through [onPliNeeded], limited to one request per second.
  */
-internal class Bv01VideoReceiver(
+class Bv01VideoReceiver internal constructor(
+    private val callId: String,
     private val decoderFactory: (mime: String, width: Int, height: Int) -> FrameDecoder,
     private val onPliNeeded: (nowMs: Long) -> Unit,
     private val pliLimiter: PliRateLimiter = PliRateLimiter(),
 ) {
+    /**
+     * Public entry point for one call. [onControl] receives the kind=2 PLI text to send. [onPicture] receives each decoded
+     * picture as ARGB; the SDK owns the decoder output surface.
+     */
+    constructor(
+        callId: String,
+        sessionId: String,
+        localEoa: String,
+        onControl: (JSONObject) -> Unit,
+        onPicture: (DecodedPicture) -> Unit,
+    ) : this(
+        callId = callId,
+        decoderFactory = { mime, w, h -> VideoDecoder(mime, w, h) { argb, ww, hh -> onPicture(DecodedPicture(argb, ww, hh)) } },
+        onPliNeeded = { now -> onControl(MediaControl.pli(callId, sessionId, localEoa, now)) },
+    )
+
     private val reassembler = Bv01Reassembler()
     private val gate = Bv01DecodeGate()
     private var decoder: FrameDecoder? = null
@@ -161,7 +197,7 @@ internal class Bv01VideoReceiver(
     var framesDropped: Int = 0
         private set
 
-    fun accept(callId: String, direction: String, nowMs: Long, data: ByteArray): VideoAccept {
+    fun accept(direction: String, nowMs: Long, data: ByteArray): VideoAccept {
         if (!startsWithMagic(data)) return VideoAccept.PASSTHROUGH
         val parsed = Bv01.parse(data)
         if (parsed is Bv01.Parsed.Reject) return VideoAccept.REJECTED

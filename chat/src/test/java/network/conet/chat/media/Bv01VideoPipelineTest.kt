@@ -72,12 +72,13 @@ class Bv01VideoPipelineTest {
         val decoded = ArrayList<ByteArray>()
         var pli = 0
         val receiver = Bv01VideoReceiver(
+            "a".repeat(32),
             decoderFactory = { _, _, _ -> FakeDecoder(decoded) },
             onPliNeeded = { pli++ },
         )
-        assertEquals(VideoAccept.PASSTHROUGH, receiver.accept("a".repeat(32), "caller-to-callee", 0L, byteArrayOf(0x42, 0x4F, 0x50, 0x55, 1)))
+        assertEquals(VideoAccept.PASSTHROUGH, receiver.accept("caller-to-callee", 0L, byteArrayOf(0x42, 0x4F, 0x50, 0x55, 1)))
         val frags = Bv01.packetize(Bv01.CODEC_H264, Bv01.FLAG_KEYFRAME or Bv01.FLAG_CONFIG, 320, 240, 1L, 5L, ByteArray(100) { 7 }, 4)!!
-        assertEquals(VideoAccept.CONSUMED, receiver.accept("a".repeat(32), "caller-to-callee", 10L, frags[0]))
+        assertEquals(VideoAccept.CONSUMED, receiver.accept("caller-to-callee", 10L, frags[0]))
         assertEquals(1, decoded.size)
         assertEquals(0, pli)
     }
@@ -86,12 +87,13 @@ class Bv01VideoPipelineTest {
         val decoded = ArrayList<ByteArray>()
         var pli = 0
         val receiver = Bv01VideoReceiver(
+            "a".repeat(32),
             decoderFactory = { _, _, _ -> FakeDecoder(decoded) },
             onPliNeeded = { pli++ },
         )
         val delta = Bv01.packetize(Bv01.CODEC_H264, 0, 320, 240, 2L, 5L, ByteArray(50) { 1 }, 4)!!
-        receiver.accept("a".repeat(32), "caller-to-callee", 0L, delta[0])
-        receiver.accept("a".repeat(32), "caller-to-callee", 500L, delta[0].copyOf().also { it[6] = 0; it[12] = 3 })
+        receiver.accept("caller-to-callee", 0L, delta[0])
+        receiver.accept("caller-to-callee", 500L, delta[0].copyOf().also { it[6] = 0; it[12] = 3 })
         assertEquals(0, decoded.size)
         assertEquals(1, pli)
     }
@@ -100,6 +102,7 @@ class Bv01VideoPipelineTest {
         val payloads = ArrayList<ByteArray>()
         var pli = 0
         val receiver = Bv01VideoReceiver(
+            "a".repeat(32),
             decoderFactory = { _, _, _ -> FakeDecoder(payloads) },
             onPliNeeded = { pli++ },
         )
@@ -114,7 +117,7 @@ class Bv01VideoPipelineTest {
         for (i in 0 until 6) sender.submitI420(frame, 320, 240, 66L * i)
         assertEquals(6, packetsPerFrame.size)
         for ((i, packets) in packetsPerFrame.withIndex()) {
-            for (p in packets) receiver.accept("a".repeat(32), "caller-to-callee", 66L * i, p)
+            for (p in packets) receiver.accept("caller-to-callee", 66L * i, p)
         }
         assertEquals(6, payloads.size)
         assertEquals(0, pli)

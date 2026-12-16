@@ -34,6 +34,21 @@ object MediaCaps {
         internal val videoMaxEdge: Int,
     ) {
         companion object {
+            /**
+             * Declaration with BV01 video. Call only after the SDK sender and receiver are attached. Probes the device:
+             * H.264 first, VP8 when H.264 is unusable, and falls back to [androidDefault] when neither is usable.
+             * The video list keeps bjp2 as the transitional fallback (CONTRACT-V4 3A.4 rule 2).
+             */
+            fun androidWithVideo(): Local {
+                val probe = VideoCaps.available()
+                val codec = when {
+                    Bv01.CODEC_H264 in probe -> "h264"
+                    Bv01.CODEC_VP8 in probe -> "vp8"
+                    else -> return androidDefault()
+                }
+                return androidDefault().copy(video = listOf(codec, "bjp2"), videoVersion = 3)
+            }
+
             fun androidDefault(): Local = Local(
                 audio = listOf("opus", "bpcm"),
                 video = listOf("bjp2"),
