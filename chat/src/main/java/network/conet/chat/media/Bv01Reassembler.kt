@@ -11,7 +11,7 @@ package network.conet.chat.media
  *
  * Time comes from the caller, so the class holds no clock and is deterministic under test.
  */
-class Bv01Reassembler(
+internal class Bv01Reassembler(
     private val timeoutMs: Long = Bv01.REASSEMBLY_TIMEOUT_MS,
     private val keepLastIncomplete: Int = Bv01.KEEP_LAST_INCOMPLETE,
 ) {
@@ -128,7 +128,7 @@ class Bv01Reassembler(
  * Decoder gate (section 3A.2): a keyframe is decoded only when it is complete and carries config, and a
  * non-keyframe is decoded only after such a keyframe. Anything else is dropped until the next keyframe.
  */
-class Bv01DecodeGate {
+internal class Bv01DecodeGate {
     private var haveReference = false
 
     fun admit(flags: Int): Boolean {

@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
  * authenticated by the CVC2 channel; no EIP-191 signature is carried. Only active calls accept them, and a
  * media control never advances the signed control sequence, triggers active, switches relay or hangs up.
  */
-object MediaControl {
+internal object MediaControl {
     const val MAX_BYTES: Int = 1024
     const val TYPE_ENABLE: String = "voice_video_enable_v1"
     const val TYPE_DISABLE: String = "voice_video_disable_v1"
@@ -88,7 +88,7 @@ object MediaControl {
  * Rate limit for PLI, one event per [MediaControl.PLI_INTERVAL_MS] (section 3A.3 D5). A receiver accepts at most one
  * PLI per interval, and a sender forces at most one keyframe per interval. Ignored events do not move the window.
  */
-class PliRateLimiter(private val intervalMs: Long = MediaControl.PLI_INTERVAL_MS) {
+internal class PliRateLimiter(private val intervalMs: Long = MediaControl.PLI_INTERVAL_MS) {
     private var lastAcceptedMs: Long? = null
 
     fun allow(nowMs: Long): Boolean {

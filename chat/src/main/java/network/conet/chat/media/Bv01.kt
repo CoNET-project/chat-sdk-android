@@ -17,7 +17,7 @@ package network.conet.chat.media
  *
  * A whole packet is at most 8904 bytes.
  */
-object Bv01 {
+internal object Bv01 {
     const val HEADER_BYTES: Int = 24
     const val MAX_FRAG_PAYLOAD: Int = 8880
     const val MAX_PACKET_BYTES: Int = 8904

@@ -11,14 +11,14 @@ import java.nio.ByteBuffer
  * Encoded video unit ready for [Bv01.packetize]. [annexB] holds start-code NAL units, with SPS and PPS inline
  * on every keyframe (section 3A.2, H.264 Constrained Baseline avc1.42e01e, no B-frames).
  */
-class EncodedUnit(val annexB: ByteArray, val keyframe: Boolean, val ptsUs: Long)
+internal class EncodedUnit(val annexB: ByteArray, val keyframe: Boolean, val ptsUs: Long)
 
 /**
  * MediaCodec H.264 encoder for the BV01 send path. Output is Constrained Baseline with no B-frames; the encoder
  * keeps the SPS/PPS config NAL units and places them ahead of each keyframe that lacks them.
  * Not verified on a device in this round (see the receipt).
  */
-class H264Encoder(
+internal class H264Encoder(
     private val width: Int,
     private val height: Int,
     private val fps: Int,
@@ -107,7 +107,7 @@ class H264Encoder(
  * when it is complete and carries config. Output goes to [surface].
  * Not verified on a device in this round (see the receipt).
  */
-class H264Decoder(private val width: Int, private val height: Int, private val surface: Surface) {
+internal class H264Decoder(private val width: Int, private val height: Int, private val surface: Surface) {
     private val codec: MediaCodec = MediaCodec.createDecoderByType(Bv01.mimeFor(Bv01.CODEC_H264)!!)
 
     init {
