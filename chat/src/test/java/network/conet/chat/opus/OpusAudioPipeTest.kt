@@ -28,7 +28,7 @@ class OpusAudioPipeTest {
     private fun containers(count: Int): List<ByteArray> {
         val sender = OpusAudioPipe(BeamioOpusCodec(bitrateBps = 20_000)) { now }
         sender.use { s ->
-            for (n in 0 until count) s.offerPcm(tone(n))
+            for (n in 0 until count) s.offerPcm(tone(n), 48_000, n * 60L)
             return s.drainOutgoing()
         }
     }
@@ -114,7 +114,7 @@ class OpusAudioPipeTest {
         p.close()
         assertEquals(ReceiveResult.Dropped("closed"), p.receive(1L, c[1]))
         assertTrue(p.pull(BeamioOpusCodec.FRAME_SAMPLES).all { it.toInt() == 0 })
-        assertEquals(false, p.offerPcm(tone(0)))
+        assertEquals(false, p.offerPcm(tone(0), 48_000, 0L))
         assertTrue(p.drainOutgoing().isEmpty())
     }
 
@@ -122,8 +122,19 @@ class OpusAudioPipeTest {
     fun captureQueueIsBoundedAndNeverBlocks() {
         val s = OpusAudioPipe(BeamioOpusCodec(bitrateBps = 20_000)) { now }
         s.use { p ->
-            repeat(12) { p.offerPcm(tone(it)) }
+            repeat(12) { p.offerPcm(tone(it), 48_000, it * 60L) }
             assertEquals(OpusAudioPipe.MAX_OUTGOING_FRAMES, p.drainOutgoing().size)
+        }
+    }
+
+    @Test
+    fun offerRejectsWrongRateAndWrongFrameLength() {
+        val s = OpusAudioPipe(BeamioOpusCodec(bitrateBps = 20_000)) { now }
+        s.use { p ->
+            assertEquals(false, p.offerPcm(tone(0), 44_100, 0L))
+            assertEquals(false, p.offerPcm(ShortArray(100), 48_000, 0L))
+            assertTrue(p.drainOutgoing().isEmpty())
+            assertEquals(true, p.offerPcm(tone(0), 48_000, 0L))
         }
     }
 

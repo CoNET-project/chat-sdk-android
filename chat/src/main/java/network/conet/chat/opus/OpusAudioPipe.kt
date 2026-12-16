@@ -38,10 +38,17 @@ class OpusAudioPipe(
 
     private class Pending(val arrivedMs: Long, val frame: BopuFrame)
 
-    /** Encode one 60 ms frame into a container and queue it. The oldest queued container is dropped past the cap. */
-    fun offerPcm(pcm: ShortArray): Boolean {
+    /**
+     * Capture one 60 ms frame (plan signature offerPcm(pcm, rate, tickMs)), encode it into a container and queue it.
+     * Returns false when closed or when [rate] is not 48000. [tickMs] is the capture tick in milliseconds;
+     * it is recorded by the caller's timeline and does not change the encoded bytes.
+     * The oldest queued container is dropped past the cap.
+     */
+    fun offerPcm(pcm: ShortArray, rate: Int, tickMs: Long): Boolean {
         synchronized(lock) {
             if (closed) return false
+            if (rate != BeamioOpusCodec.SAMPLE_RATE_HZ) return false
+            if (pcm.size != BeamioOpusCodec.FRAME_SAMPLES) return false
             val packet = codec.encode(pcm)
             val container = BopuV1.build(BeamioOpusCodec.FRAME_MS, fec = false, packets = listOf(packet))
             if (outgoing.size >= MAX_OUTGOING_FRAMES) outgoing.pollFirst()
