@@ -164,14 +164,19 @@ class OpusAudioPipe(
         }
     }
 
-    /** Start playout once five frames (300 ms) are in a run, or the held frames have waited [HOLD_MS] with a gap. */
+    /**
+     * Start playout when: five frames (300 ms) are in a run; or the earliest held frame (lowest seq) has waited
+     * [START_MS] (a short first phrase then silence still plays, addendum-rx-tx-decouple-2 item 2); or five frames
+     * have waited [HOLD_MS] with a gap; or the reorder window is exceeded.
+     */
     private fun beginIfReadyLocked() {
         if (begun || reorder.isEmpty()) return
         val first = reorder.firstKey()
         var run = 1L
         while (reorder.containsKey(first + run)) run++
         val oldest = reorder.values.minOf { it.arrivedMs }
-        val ready = run * BeamioOpusCodec.FRAME_MS >= START_MS ||
+        val byAge = clockMs() - reorder.getValue(first).arrivedMs >= START_MS
+        val ready = run * BeamioOpusCodec.FRAME_MS >= START_MS || byAge ||
             (reorder.size * BeamioOpusCodec.FRAME_MS >= START_MS && clockMs() - oldest >= HOLD_MS) ||
             reorder.size > REORDER_WINDOW_MAX
         if (!ready) return
@@ -179,6 +184,7 @@ class OpusAudioPipe(
         nextSeq = first
         gapSinceMs = if (reorder.size > run) oldest else -1L
         emitContiguousLocked()
+        if (byAge) playing = true
     }
 
     private fun ageOfOldestLocked(): Long = clockMs() - reorder.values.minOf { it.arrivedMs }

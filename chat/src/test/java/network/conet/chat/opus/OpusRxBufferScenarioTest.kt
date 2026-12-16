@@ -376,4 +376,16 @@ class OpusRxBufferScenarioTest {
         // frame 0 arrives 1 ms late in this run: the playout instant (arrival + delay) must still be the start instant
         assertEquals(base.delays[0], r.delays[0]!! + 61)
     }
+
+    // S13: only three frames ever arrive (a short first phrase, then silence). The first frame has waited 300 ms, so
+    // playout starts at 300 ms and all three are played (addendum-rx-tx-decouple-2 item 2).
+    @Test
+    fun s13ShortFirstPhraseStartsAfterTheEarliestFrameWaited300ms() {
+        val r = run(stream(3))
+        r.report("S13")
+        assertTrue("accepted all three, got ${r.accepted}", r.accepted.size == 3)
+        assertTrue("no drops, got ${r.drops}", r.drops.isEmpty())
+        assertEquals("all three played", emptySet<Int>(), r.unplayed)
+        assertEquals("playout starts at 300 ms, first frame delay", 300L, r.delays[0])
+    }
 }
