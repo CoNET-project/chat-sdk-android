@@ -6,13 +6,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** A keyframe with a complete SPS (profile 66, constraint 0, level 22) and PPS, padded to [size] bytes. */
+private fun keyFrame(size: Int, level: Int = 0x16): ByteArray {
+    val head = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0x00, level.toByte(), 0, 0, 0, 1, 0x68, 0xCE.toByte(), 0x3C, 0x80.toByte())
+    return ByteArray(maxOf(size, head.size)) { if (it < head.size) head[it] else (1 + it % 200).toByte() }
+}
+
 class Bv01VideoPipelineTest {
     /** Encoder fake: keyframes are [keyBytes] long, others [deltaBytes]. Records every forced request. */
     private class FakeEncoder(private val keyBytes: Int, private val deltaBytes: Int, val forced: MutableList<Boolean>) : FrameEncoder {
         override fun encode(i420: ByteArray, ptsUs: Long, forceKeyframe: Boolean): List<EncodedUnit> {
             forced.add(forceKeyframe)
             val key = forceKeyframe || forced.size == 1
-            val body = ByteArray(if (key) keyBytes else deltaBytes) { (it % 251).toByte() }
+            val body = if (key) keyFrame(keyBytes) else ByteArray(deltaBytes) { (it % 251).toByte() }
             if (key) { body[0] = 0; body[1] = 0; body[2] = 0; body[3] = 1; body[4] = 0x67 }
             return listOf(EncodedUnit(body, key, ptsUs))
         }
@@ -77,7 +83,7 @@ class Bv01VideoPipelineTest {
             onPliNeeded = { pli++ },
         )
         assertEquals(VideoAccept.PASSTHROUGH, receiver.accept("caller-to-callee", 0L, byteArrayOf(0x42, 0x4F, 0x50, 0x55, 1)))
-        val frags = Bv01.packetize(Bv01.CODEC_H264, Bv01.FLAG_KEYFRAME or Bv01.FLAG_CONFIG, 320, 240, 1L, 5L, ByteArray(100) { 7 }, 4)!!
+        val frags = Bv01.packetize(Bv01.CODEC_H264, Bv01.FLAG_KEYFRAME or Bv01.FLAG_CONFIG, 320, 240, 1L, 5L, keyFrame(100), 4)!!
         assertEquals(VideoAccept.CONSUMED, receiver.accept("caller-to-callee", 10L, frags[0]))
         assertEquals(1, decoded.size)
         assertEquals(0, pli)

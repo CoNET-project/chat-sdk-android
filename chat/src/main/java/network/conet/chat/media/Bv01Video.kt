@@ -192,6 +192,7 @@ class Bv01VideoReceiver internal constructor(
     private val gate = Bv01DecodeGate()
     private var decoder: FrameDecoder? = null
     private var decoderKey: Triple<Int, Int, Int>? = null
+    private var decoderConfig: AnnexB.Config? = null
     var framesDecoded: Int = 0
         private set
     var framesDropped: Int = 0
@@ -215,27 +216,41 @@ class Bv01VideoReceiver internal constructor(
         decoder?.release()
         decoder = null
         decoderKey = null
+        decoderConfig = null
+        gate.reset()
     }
 
     private fun handle(step: Bv01Reassembler.Step, nowMs: Long) {
         if (step.gaps.isNotEmpty()) requestPli(nowMs)
         for (c in step.completed) {
+            val keyframe = (c.flags and Bv01.FLAG_KEYFRAME) != 0
+            // A keyframe without a complete SPS and PPS is not decoded: wait for the next keyframe and ask for one.
+            val config = if (keyframe) AnnexB.config(c.payload) else null
+            if (keyframe && config == null) {
+                framesDropped++
+                gate.reset()
+                requestPli(nowMs)
+                continue
+            }
             if (!gate.admit(c.flags)) {
                 framesDropped++
                 requestPli(nowMs)
                 continue
             }
-            val d = decoderFor(c.codec, c.width, c.height)
+            val d = decoderFor(c.codec, c.width, c.height, config)
             if (d.decode(c.payload, c.captureMs * 1000L)) framesDecoded++ else framesDropped++
         }
     }
 
-    private fun decoderFor(codec: Int, width: Int, height: Int): FrameDecoder {
+    /** Rebuilds the decoder when the size changes or a keyframe brings a different SPS (profile, constraint, level). */
+    private fun decoderFor(codec: Int, width: Int, height: Int, config: AnnexB.Config?): FrameDecoder {
         val key = Triple(codec, width, height)
-        if (decoder == null || decoderKey != key) {
+        val configChanged = config != null && config != decoderConfig
+        if (decoder == null || decoderKey != key || configChanged) {
             decoder?.release()
             decoder = decoderFactory(Bv01.mimeFor(codec)!!, width, height)
             decoderKey = key
+            decoderConfig = config ?: decoderConfig
         }
         return decoder!!
     }
