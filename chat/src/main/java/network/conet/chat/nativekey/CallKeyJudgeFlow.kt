@@ -271,8 +271,31 @@ internal class CallKeyJudgeFlow(
     }
 
     /** The verdict of this call while it is not expired, or null when none is known. */
-    fun verdict(localEoa: String, callId: String, sessionId: String, nowMs: Long): CallerKeyJudge.Verdict? = synchronized(lock) {
-        settled[keyOf(localEoa, callId, sessionId)]?.takeIf { nowMs <= it.expiresAt }?.verdict
+    fun verdict(localEoa: String, callId: String, sessionId: String, nowMs: Long): CallerKeyJudge.Verdict? {
+        val (result, category) = synchronized(lock) {
+            val key = keyOf(localEoa, callId, sessionId)
+            val entry = settled[key]
+            when {
+                entry == null -> Pair<CallerKeyJudge.Verdict?, String>(null, if (waiting.containsKey(key)) "WAITING" else "ABSENT")
+                nowMs > entry.expiresAt -> Pair<CallerKeyJudge.Verdict?, String>(null, "EXPIRED")
+                else -> {
+                    val v = entry.verdict
+                    Pair<CallerKeyJudge.Verdict?, String>(
+                        v,
+                        when {
+                            v.passed -> "PASSED"
+                            v == CallerKeyJudge.Verdict.UNCONFIRMED -> "UNCONFIRMED"
+                            else -> "DENIED"
+                        }
+                    )
+                }
+            }
+        }
+        try {
+            android.util.Log.i("B197", "JUDGE " + category + " ms=" + android.os.SystemClock.elapsedRealtime())
+        } catch (ignored: Throwable) {
+        }
+        return result
     }
 
     /** True when this call has a passing verdict that has not expired. The accept gate asks this and nothing else. */

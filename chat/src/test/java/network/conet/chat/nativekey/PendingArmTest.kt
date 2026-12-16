@@ -14,6 +14,106 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class PendingArmTest {
 
+    private val fp = "a".repeat(40)
+    private val sub = "b".repeat(16)
+    private val route = "c".repeat(16)
+    private val otherRoute = "d".repeat(16)
+    private val addr = "e".repeat(8)
+    private val mixed = "AbCd0123".repeat(2)
+
+    private fun present(routeId: String? = route, fingerprint: String = fp, subkey: String = sub) =
+        ChainIdentityRead.Present(ChainIdentityView(fingerprint, subkey, routeId))
+
+    private fun cand(domain: String, armor: String, ip: String = addr) =
+        PendingArm.RouteCandidate(domain, armor, ip)
+
+    private fun match(
+        read: ChainIdentityRead,
+        roster: List<PendingArm.RouteCandidate>,
+        fingerprint: String = fp,
+        keyId: String = sub,
+    ) = PendingArm.matchIdentity(read, fingerprint, keyId, roster) { it }
+
+    @Test
+    fun verifiedMatchAllowsListen() {
+        val roster = listOf(cand(route, route), cand(otherRoute, otherRoute))
+        val outcome = match(present(), roster)
+        assertTrue(outcome is PendingArm.IdentityOutcome.Verified)
+        assertEquals(0, (outcome as PendingArm.IdentityOutcome.Verified).nodeIndex)
+        assertTrue(PendingArm.canListen(route, roster.size))
+    }
+
+    @Test
+    fun verifiedMatchIgnoresCaseInIdsAndKeys() {
+        val roster = listOf(cand(mixed.lowercase(), mixed.uppercase()), cand(otherRoute, otherRoute))
+        assertTrue(match(present(mixed), roster) is PendingArm.IdentityOutcome.Verified)
+        assertTrue(match(present(mixed.uppercase()), roster, fingerprint = fp.uppercase(), keyId = sub.uppercase()) is PendingArm.IdentityOutcome.Verified)
+    }
+
+    @Test
+    fun unknownIsDistinctFromAbsent() {
+        val roster = listOf(cand(route, route))
+        assertTrue(match(ChainIdentityRead.Unknown, roster) is PendingArm.IdentityOutcome.Unknown)
+        assertTrue(match(ChainIdentityRead.Absent, roster) is PendingArm.IdentityOutcome.Absent)
+        assertTrue(match(present(null), roster) is PendingArm.IdentityOutcome.Absent)
+        assertFalse(match(ChainIdentityRead.Unknown, roster) is PendingArm.IdentityOutcome.Absent)
+    }
+
+    @Test
+    fun routeMismatchIsConflict() {
+        val roster = listOf(cand(route, otherRoute))
+        assertTrue(match(present(), roster) is PendingArm.IdentityOutcome.Conflict)
+    }
+
+    @Test
+    fun missingRosterMatchIsRejectedNotAbsent() {
+        val roster = listOf(cand(otherRoute, otherRoute))
+        assertTrue(match(present(), roster) is PendingArm.IdentityOutcome.Rejected)
+    }
+
+    @Test
+    fun localFingerprintOrKeyMismatchIsRejected() {
+        val roster = listOf(cand(route, route))
+        assertTrue(match(present(), roster, fingerprint = "f".repeat(40)) is PendingArm.IdentityOutcome.Rejected)
+        assertTrue(match(present(), roster, keyId = "f".repeat(16)) is PendingArm.IdentityOutcome.Rejected)
+        assertTrue(match(present(), roster, fingerprint = "a".repeat(39)) is PendingArm.IdentityOutcome.Rejected)
+        assertTrue(match(present(), roster, keyId = "") is PendingArm.IdentityOutcome.Rejected)
+    }
+
+    @Test
+    fun emptyOrAmbiguousRosterIsRejected() {
+        assertTrue(match(present(), emptyList()) is PendingArm.IdentityOutcome.Rejected)
+        val dupDomain = listOf(cand(route, route), cand(route.uppercase(), otherRoute))
+        assertTrue(match(present(), dupDomain) is PendingArm.IdentityOutcome.Rejected)
+    }
+
+    @Test
+    fun unrelatedMalformedNodesAreIgnored() {
+        val roster = listOf(cand(route, route), cand(otherRoute, ""), cand(mixed, "z".repeat(16)))
+        assertTrue(match(present(), roster) is PendingArm.IdentityOutcome.Verified)
+    }
+
+    @Test
+    fun malformedIdentityOrIdIsRejected() {
+        val roster = listOf(cand(route, route))
+        assertTrue(match(present("z".repeat(16)), roster) is PendingArm.IdentityOutcome.Rejected)
+        assertTrue(match(present(), listOf(cand(route, "c".repeat(15)))) is PendingArm.IdentityOutcome.Rejected)
+        assertTrue(match(present(), listOf(cand(route, ""))) is PendingArm.IdentityOutcome.Rejected)
+        assertTrue(match(present(), listOf(cand(route, route, " "))) is PendingArm.IdentityOutcome.Rejected)
+        assertTrue(match(present(), listOf(cand(route, route, ""))) is PendingArm.IdentityOutcome.Rejected)
+        val badFp = ChainIdentityRead.Present(ChainIdentityView("a".repeat(39), sub, route))
+        assertTrue(match(badFp, roster) is PendingArm.IdentityOutcome.Rejected)
+        val unparsable = PendingArm.matchIdentity(present(), fp, sub, roster) { null }
+        assertTrue(unparsable is PendingArm.IdentityOutcome.Rejected)
+    }
+
+    @Test
+    fun canListenStillRequiresRouteAndNodes() {
+        assertFalse(PendingArm.canListen("", 1))
+        assertFalse(PendingArm.canListen(route, 0))
+    }
+
+
     private fun gate(
         isCurrent: Boolean = true,
         pending: Boolean = true,

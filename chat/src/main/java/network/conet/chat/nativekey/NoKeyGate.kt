@@ -75,7 +75,7 @@ object NoKeyGate {
      */
     val LOCKED_FAMILY_COMMANDS: Set<String> =
         setOf(
-            "historySign", "gossipSign", "pgpDecryptInbound", "deriveSubkeys", "ephemeralSign", "walletAddress",
+            "historySign", "gossipSign", network.conet.chat.MailboxProbe.NAME, network.conet.chat.ChatImageUpload.NAME, "pgpDecryptInbound", "deriveSubkeys", "ephemeralSign", "walletAddress",
             "walletSignTypedData", "walletSignMessage", "walletSendTransaction", "walletTransfer", "walletSignUserOp",
             "chatRouteRegister", "pgpRestoreEvaluate", "pgpRestore", "pgpIdentityCreate",
         )

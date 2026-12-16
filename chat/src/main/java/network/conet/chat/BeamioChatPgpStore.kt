@@ -315,6 +315,21 @@ object BeamioChatPgpStore {
         return routeFromGroup(groupPrefs(context, account))
     }
 
+    /** Read-only callee lookup: returns the account's group public route only, or null (fail closed). */
+    fun publicRouteForCallee(context: Context, account: String): String? {
+        return try {
+            val canonical = account.trim().lowercase()
+            if (account != canonical || !ACCOUNT_RE.matches(canonical)) return null
+            // Stored active account must match the canonical account immediately before and after the group read.
+            if (load(context)?.eoa?.trim()?.lowercase() != canonical) return null
+            val route: String = loadRouteForAccount(context, canonical)
+            if (load(context)?.eoa?.trim()?.lowercase() != canonical) return null
+            if (!route.contains("BEGIN PGP PUBLIC KEY")) return null
+            route
+        } catch (e: Exception) {
+            null
+        }
+    }
     /** The route read of [loadRouteForAccount] over the account's group: read only, nothing is written. Internal, for the JVM read-path test. */
     internal fun routeFromGroup(group: SharedPreferences): String =
         group.getString(KEY_ROUTE, "").orEmpty()

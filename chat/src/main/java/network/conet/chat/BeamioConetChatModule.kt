@@ -171,6 +171,7 @@ object BeamioConetChatModule {
          * which clears this mark first; no other path may start the listen of such a session.
          */
         @Volatile var noPagePending: Boolean = false
+        var identityCheckClaimed: Boolean = false
         /** The signer holds the wallet key. Only a pending session waits for this; a complete start sets its signer before it listens. */
         @Volatile var signerReady: Boolean = false
         /** A signer attempt is on its way (ensureReady not yet answered); a second attempt is not made meanwhile (r2 M2). */
@@ -334,6 +335,33 @@ object BeamioConetChatModule {
 
     /** Read-only for the shell's gate: true only after a successful `init` for the native record (25.26.4c, G2). */
     fun isNativeSessionReady(): Boolean = NativeSessionState.isReady()
+
+    /** Internal host query only. Returns null when eligible, otherwise a fixed refusal code. */
+    fun voiceV4ResumeStoreGate(eoa: String): String? {
+        return try {
+            val ctx = appContext ?: return "not_ready"
+            val state = NativeWallet.vault(ctx).state()
+            if (state != NativeWalletVault.State.NoKey) return "not_ready"
+            val store = storeCurrentOf(ctx)
+            if (store is MnemonicSetStore.Current.Absent) return "no_key"
+            if (store !is MnemonicSetStore.Current.Found) return "not_ready"
+            val session = currentSession() ?: return "not_ready"
+            val epoch = session.walletGeneration
+            if (store.eoa != eoa || session.eoa != eoa || !sessionOwnsWallet(session)) return "not_ready"
+            if (!NativeSessionState.isReadyFor(eoa) || !BeamioConetChatSignBroker.hasNativeSigner()) return "not_ready"
+            if (NoKeyGate.commandGate(state, NativeSessionState.isReady(), false, store, NativeSessionState.readyEoa()) != NoKeyGate.Gate.G2) return "not_ready"
+            val checked = StoreAccountView.eoaAddress(store, NativeSessionState.readyEoa()) as? network.conet.chat.nativekey.WalletCredential.Answer.Ok
+                ?: return "not_ready"
+            if (checked.result.opt("eoa") != eoa) return "not_ready"
+            // Revalidate session identity and signer after the read.
+            if (currentSession() !== session || session.eoa != eoa || session.walletGeneration != epoch ||
+                !sessionOwnsWallet(session)) return "not_ready"
+            if (!NativeSessionState.isReadyFor(eoa) || !BeamioConetChatSignBroker.hasNativeSigner()) return "not_ready"
+            null
+        } catch (e: Exception) {
+            "not_ready"
+        }
+    }
     private var idleCheckPosted = false
 
     /** Request ids answered by the command now running (set per [handleCommand]). Null outside a command. */
@@ -347,6 +375,7 @@ object BeamioConetChatModule {
      * page-record commands.
      */
     internal val REPLY_ONLY_COMMANDS: Set<String> = setOf(
+        MailboxProbe.NAME, ChatImageUpload.NAME,
         "pwaWalletSync", "nativeMnemonicPreread", "pwaEmptySignal",
         "nativeRepairProvide",
         "shellRecordRead", "shellRecordWrite", "voiceEphemeralPrepare", "voiceEphemeralForget",
@@ -366,10 +395,41 @@ object BeamioConetChatModule {
 
     fun isRunning(): Boolean = synchronized(lock) { session != null } && listen.isRunning()
 
+    private class ProbeReply(private val sink: (JSONObject) -> Unit, val page: ChatImageDocument? = null) : (JSONObject) -> Unit {
+        val session = currentSession()
+        val account = session?.eoa
+        val epoch = network.conet.chat.nativekey.AccountPointerEvents.generation()
+        val signer = BeamioConetChatSignBroker.probeSignerEpoch
+
+        private fun sameOwner(): Boolean =
+            currentSession() === session && session?.eoa == account && session?.destroyed != true &&
+                network.conet.chat.nativekey.AccountPointerEvents.generation() == epoch &&
+                BeamioConetChatSignBroker.probeSignerEpoch === signer
+
+        fun ready(): Boolean = session != null && account != null && sameOwner() &&
+            session.walletGeneration == epoch && sessionOwnsWallet(session) &&
+            NativeSessionState.isReadyFor(account) && BeamioConetChatSignBroker.hasNativeSigner()
+
+        fun accepts(event: JSONObject): Boolean = if (event.optBoolean("ok")) ready() else sameOwner()
+
+        override fun invoke(out: JSONObject) {
+            val event = out.optJSONObject("event") ?: return
+            if (accepts(event)) sink(out)
+        }
+    }
+
     /**
      * Entry point for every PWA command. [emit] delivers payloads to the web layer
      * (the shell dispatches them as a `cashtreesandroid` `CustomEvent`).
      */
+    private class ImageSink(val page: ChatImageDocument, val send: (JSONObject)->Unit) : (JSONObject)->Unit {
+        override fun invoke(payload: JSONObject) { if (page.active()) send(payload) }
+    }
+
+    fun handleImageUpload(context: Context, body: JSONObject, page: ChatImageDocument, emit: (JSONObject)->Unit) {
+        if (body.opt("type") == ChatImageUpload.NAME && page.active()) handleCommand(context,body,ImageSink(page,emit))
+    }
+
     fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {
         val type = body.optString("type", "")
         val reqId: Any? = body.opt("reqId")
@@ -380,7 +440,12 @@ object BeamioConetChatModule {
         try {
             // A reply-only command answers once on its own channel: it must not become the sink of later events (EventRouter). The failure answer is
             // emitted INSIDE the router's scope, so a page sync command's not_ready reaches its own emit, not the chat emit.
-            router.commandGuarded(type in REPLY_ONLY_COMMANDS, emit, reqId, onException = { e ->
+            val caller = when(type) {
+                MailboxProbe.NAME -> ProbeReply(emit)
+                ChatImageUpload.NAME -> ProbeReply(emit,(emit as? ImageSink)?.page)
+                else -> emit
+            }
+            router.commandGuarded(type in REPLY_ONLY_COMMANDS, caller, reqId, onException = { e ->
                 // An exception that escapes a handler is unknown, not absent: the request still gets one answer, not_ready, unless an
                 // answer was already decided for it. Nothing is written by this path.
                 Log.w(TAG, "command $type failed: ${e.javaClass.simpleName}")
@@ -393,7 +458,7 @@ object BeamioConetChatModule {
                     }
                     ack(reqId, false, error = failCode, shellInst = inst)
                 }
-            }) { handleCommandInner(context, body, emit) }
+            }) { handleCommandInner(context, body, caller) }
         } finally {
             answeredInCommand = saved
         }
@@ -723,7 +788,7 @@ object BeamioConetChatModule {
                 return
             }
         }
-        dispatch(context, type, body)
+        dispatch(context, type, body, emit as? ProbeReply)
     }
 
     /** Sends the 25.52Y.88 answer: one ack for the keystore names, or the business result of a walletStatus or historical read. */
@@ -736,7 +801,7 @@ object BeamioConetChatModule {
         }
     }
 
-    private fun dispatch(context: Context, type: String, body: JSONObject) {
+    private fun dispatch(context: Context, type: String, body: JSONObject, caller: ProbeReply?) {
         when (type) {
             // Protocol v1: version + capabilities (see BeamioConetChatProtocol).
             "hello" -> {
@@ -791,6 +856,36 @@ object BeamioConetChatModule {
             "walletAddress" -> walletAddressCommand(body)
             "nativeIdentityCheck" -> nativeIdentityCheckCommand(body)
             "uiLockState" -> uiLockStateCommand(body)
+            ChatImageUpload.NAME -> {
+                val page=caller?.page
+                val owner=caller?.account
+                val rid=echoId(body)
+                if (caller==null || owner==null || page==null || rid==null || !page.active() || !caller.ready()) {
+                    ack(rid,false,error=NoKeyGate.NOT_READY);return
+                }
+                val account=owner.lowercase()
+                page.process(context.cacheDir,body,account,caller::ready,{
+                    check(page.active() && caller.ready())
+                    checkNotNull(BeamioConetChatSignBroker.signCurrentProbe(caller.signer,account,account))
+                }) { result ->
+                    // The EventRouter command context has exited. Reply only to the initiating page.
+                    val event=JSONObject().put("type","ack").put("reqId",rid).put("ok",result!=null)
+                    if(result==null)event.put("error",NoKeyGate.NOT_READY) else event.put("result",result)
+                    main.post {
+                        if(page.active() && caller.ready()) caller(JSONObject().put("action","chatModuleEvent").put("event",event))
+                    }
+                }
+            }
+            MailboxProbe.NAME -> {
+                val account = caller?.account
+                if (caller == null || account == null || !caller.ready()) {
+                    ack(echoId(body), false, error = NoKeyGate.NOT_READY)
+                    return
+                }
+                emitEvent(MailboxProbe.reply(body, echoId(body) ?: JSONObject.NULL, account, caller::ready) { text ->
+                    if (!caller.ready()) null else BeamioConetChatSignBroker.signCurrentProbe(caller.signer, account, text)
+                })
+            }
             "gossipSign" -> gossipSignCommand(body)
             "nativeRecoveryOpen" -> nativeRecoveryOpenCommand(body)
             "pwaWalletSync" -> pwaWalletSyncCommand(body)
@@ -1613,7 +1708,8 @@ object BeamioConetChatModule {
             signerReady = s.signerReady,
             canListen = PendingArm.canListen(s.ownRouteArmoredPublicKey, s.nodes.size),
         )) {
-            PendingArm.Action.NONE, PendingArm.Action.WAIT -> Unit
+            PendingArm.Action.NONE -> Unit
+            PendingArm.Action.WAIT -> checkPendingIdentity(ctx, s)
             PendingArm.Action.CLEAR_PENDING -> s.noPagePending = false
             PendingArm.Action.START -> {
                 s.noPagePending = false
@@ -1621,6 +1717,60 @@ object BeamioConetChatModule {
                 if (!sessionOwnsWallet(s)) s.noPagePending = true
             }
         }
+    }
+
+    private fun checkPendingIdentity(ctx: Context, s: Session) {
+        if (s.identityCheckClaimed || !s.noPagePending) return
+        val facts = publicIdentityFacts(ctx) ?: return
+        if (facts.kind != network.conet.chat.nativekey.PublicIdentitySnapshot.Kind.READY || facts.account != s.eoa) return
+        val fingerprint = facts.fingerprint?.takeIf { it.isNotBlank() } ?: return
+        val keyId = facts.keyId?.takeIf { it.isNotBlank() } ?: return
+        val signature = facts.signature
+        val owner = s.eoa
+        val generation = s.walletGeneration
+        val roster = s.nodes
+        if (!pendingIdentityStillCurrent(ctx, s, owner, generation, roster, fingerprint, keyId, signature)) return
+        s.identityCheckClaimed = true
+        io.execute {
+            if (!s.noPagePending || !sessionOwnsWallet(s)) return@execute
+            val read = try {
+                network.conet.chat.nativekey.ProductionIdentityRead.read(owner)
+            } catch (e: Exception) {
+                network.conet.chat.nativekey.ChainIdentityRead.Unknown
+            }
+            main.post {
+                if (!pendingIdentityStillCurrent(ctx, s, owner, generation, roster, fingerprint, keyId, signature)) return@post
+                val candidates = roster.map { PendingArm.RouteCandidate(it.domain, it.armoredPublicKey, it.ip) }
+                val outcome = PendingArm.matchIdentity(read, fingerprint, keyId, candidates) { armor ->
+                    runCatching { BeamioOwnRouteCheck.routeKeyId(armor) }.getOrNull()
+                }
+                if (outcome !is PendingArm.IdentityOutcome.Verified) return@post
+                val node = roster[outcome.nodeIndex]
+                s.ownRouteArmoredPublicKey = node.armoredPublicKey
+                s.mailboxIp = node.ip
+                startPendingIfReady(ctx, s)
+            }
+        }
+    }
+
+    private fun pendingIdentityStillCurrent(
+        ctx: Context,
+        s: Session,
+        owner: String,
+        generation: Long,
+        roster: List<*>,
+        fingerprint: String,
+        keyId: String,
+        signature: String,
+    ): Boolean {
+        if (currentSession() !== s || s.destroyed || !sessionOwnsWallet(s)) return false
+        if (s.eoa != owner || s.walletGeneration != generation || s.nodes !== roster) return false
+        if (!s.noPagePending || !s.signerReady || listen.isActive()) return false
+        if (s.ownRouteArmoredPublicKey.isNotEmpty() || s.nodes.isEmpty()) return false
+        val now = publicIdentityFacts(ctx) ?: return false
+        return now.kind == network.conet.chat.nativekey.PublicIdentitySnapshot.Kind.READY &&
+            now.account == owner && now.fingerprint == fingerprint &&
+            now.keyId == keyId && now.signature == signature
     }
 
     /**
@@ -4959,6 +5109,7 @@ object BeamioConetChatModule {
         // Asked here, on the emitting thread: the ack of a page sync command goes to its own channel; everything else to the latest chat command's.
         val replySink = router.replyFor(payload)
         main.post {
+            if (replySink is ProbeReply && !replySink.accepts(payload)) return@post
             try {
                 nativeObserver?.invoke(out)
             } catch (e: Exception) {

@@ -29,6 +29,49 @@ internal object PendingArm {
 
     /** The listen needs the route armor and at least one roster node. The published PGP store is not required here (r2 S1). */
     fun canListen(routeArmor: String, nodeCount: Int): Boolean = routeArmor.isNotEmpty() && nodeCount > 0
+
+    class RouteCandidate(val domain: String, val armor: String, val ip: String)
+
+    internal sealed class IdentityOutcome {
+        internal object Unknown : IdentityOutcome()
+        internal object Absent : IdentityOutcome()
+        internal object Rejected : IdentityOutcome()
+        internal object Conflict : IdentityOutcome()
+        internal class Verified(val nodeIndex: Int) : IdentityOutcome()
+    }
+
+    internal fun matchIdentity(
+        read: ChainIdentityRead,
+        localFingerprint: String,
+        localKeyId: String,
+        candidates: List<RouteCandidate>,
+        routeKeyIdOf: (String) -> String?,
+    ): IdentityOutcome {
+        val view = when (read) {
+            ChainIdentityRead.Unknown -> return IdentityOutcome.Unknown
+            ChainIdentityRead.Absent -> return IdentityOutcome.Absent
+            is ChainIdentityRead.Present -> read.view
+        }
+        if (!isHex(view.fingerprint, 40) || !isHex(view.subkeyKeyId, 16)) return IdentityOutcome.Rejected
+        if (!isHex(localFingerprint, 40) || !isHex(localKeyId, 16)) return IdentityOutcome.Rejected
+        if (!view.fingerprint.equals(localFingerprint, ignoreCase = true)) return IdentityOutcome.Rejected
+        if (!view.subkeyKeyId.equals(localKeyId, ignoreCase = true)) return IdentityOutcome.Rejected
+        val expectedRoute = view.routeKeyId ?: return IdentityOutcome.Absent
+        if (!isHex(expectedRoute, 16)) return IdentityOutcome.Rejected
+
+        // The chain route key ID is the expected domain; exactly one roster node must carry it.
+        val matches = candidates.indices.filter { candidates[it].domain.equals(expectedRoute, ignoreCase = true) }
+        if (matches.size != 1) return IdentityOutcome.Rejected
+        val index = matches[0]
+        val c = candidates[index]
+        if (c.armor.isBlank() || c.ip.isBlank()) return IdentityOutcome.Rejected
+        val id = routeKeyIdOf(c.armor) ?: return IdentityOutcome.Rejected
+        if (!isHex(id, 16)) return IdentityOutcome.Rejected
+        return if (id.equals(expectedRoute, ignoreCase = true)) IdentityOutcome.Verified(index) else IdentityOutcome.Conflict
+    }
+
+    private fun isHex(s: String, length: Int): Boolean =
+        s.length == length && s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 }
 
 /**

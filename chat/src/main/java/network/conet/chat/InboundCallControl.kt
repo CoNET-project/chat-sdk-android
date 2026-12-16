@@ -38,6 +38,36 @@ internal object InboundCallControl {
             // The recovered EIP-191 signer may be EIP-55 checksum case; lower-case it before the protocol 5A gate.
             val parsed = runCatching { JSONObject(sig.signalJson ?: "") }.getOrNull() ?: return Outcome.Refused("unparsed")
             VoiceV4InboundAdmission.admit(parsed, signer.lowercase(), localEoa, nowMs)?.let { return Outcome.Refused(it) }
+            if (sig.kind == "offer" || sig.type == "voice_call_offer_v1") {
+                val signerLc = signer.lowercase()
+                val hex32 = Regex("^[0-9a-f]{32}$")
+                val addr = Regex("^0x[0-9a-f]{40}$")
+                if (sig.kind != "offer" || sig.type != "voice_call_offer_v1") return Outcome.Refused("offer_kind_type_mismatch")
+                if ((parsed.opt("type") as? String) != "voice_call_offer_v1") return Outcome.Refused("offer_inner_type_mismatch")
+                if ((parsed.opt("proto") as? Int) != 4) return Outcome.Refused("offer_proto_mismatch")
+                if (!hex32.matches(sig.callId) || !hex32.matches(sig.sessionId)) return Outcome.Refused("offer_id_format")
+                if ((parsed.opt("callId") as? String) != sig.callId || (parsed.opt("sessionId") as? String) != sig.sessionId) return Outcome.Refused("offer_id_mismatch")
+                if (!addr.matches(signerLc) || (parsed.opt("from") as? String) != signerLc) return Outcome.Refused("offer_from_mismatch")
+                val inTo = parsed.opt("to") as? String
+                if (inTo == null || inTo.lowercase() != localEoa.lowercase()) return Outcome.Refused("offer_to_mismatch")
+                val env = try {
+                    org.json.JSONObject(plaintext)
+                } catch (e: org.json.JSONException) {
+                    return Outcome.Refused("offer_envelope_unparseable")
+                }
+                val signMessage = env.opt("signMessage") as? String
+                if (signMessage == null || signMessage.isBlank()) return Outcome.Refused("offer_sign_message_invalid")
+                val envFrom = env.opt("from") as? String
+                if (envFrom == null || envFrom.lowercase() != signerLc) return Outcome.Refused("offer_envelope_from_mismatch")
+                val text = env.opt("text") as? String ?: return Outcome.Refused("offer_text_invalid")
+                val sibling = org.json.JSONObject(env.toString())
+                sibling.remove("text")
+                if (BeamioConetChatCallSignal.classify(sibling.toString()) != null) return Outcome.Refused("offer_unsigned_sibling_signal")
+                if (runCatching { org.json.JSONTokener(text).let { t -> (t.nextValue() as? org.json.JSONObject)?.takeIf { t.nextClean() == '\u0000' && it.toString() == parsed.toString() } } }.getOrNull() == null) return Outcome.Refused("offer_text_not_signal")
+                if (armorHash.isBlank()) return Outcome.Refused("offer_armor_hash_invalid")
+                if (!replays.admit(armorHash)) return Outcome.Refused("offer_replay")
+                return Outcome.Deliver(sig.type, sig.callId, sig.sessionId, signerLc)
+            }
         }
         return when (val v = CallControlGate.admit(plaintext, signer, armorHash, replays, sig)) {
             is CallControlGate.Verdict.Drop -> Outcome.Ordinary(v.reason)

@@ -54,11 +54,20 @@ object BeamioConetChatSignBroker {
     @Volatile
     private var localKey: ByteArray? = null
 
+    // A fresh token on every replacement, including a lock and unlock of the same account.
+    @Volatile internal var probeSignerEpoch: Any = Any()
+        private set
+
+    @Synchronized
+    internal fun signCurrentProbe(epoch: Any, account: String, text: String): String? =
+        if (probeSignerEpoch === epoch) signEip191ForAccount(account, text) else null
+
     /** Called only with a key read from the native vault. The argument is copied; the caller clears its own buffer. */
     @Synchronized
     fun setNativeSigner(privateKey: ByteArray) {
         val held = privateKey.copyOf()
         val previous = localKey
+        probeSignerEpoch = Any()
         localKey = held
         previous?.fill(0)
     }
@@ -81,6 +90,7 @@ object BeamioConetChatSignBroker {
     /** Lock and session clear: the held key is zeroed in place, then the reference is dropped. */
     @Synchronized
     fun clearNativeSigner() {
+        probeSignerEpoch = Any()
         localKey?.fill(0)
         localKey = null
     }
