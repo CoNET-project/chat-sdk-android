@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.52
+
+- Rebuild the Opus native libraries from the in-repo `native/opus` sources; `libbeamio_opus.so` is byte-identical to the previous build, `libbeamio_opus_jni.so` is rebuilt (see `native/opus/SOURCE.md`).
+- Freeze gate: third-party libopus sources under `native/opus/upstream/opus-1.6.1/` are exempt from the QA identifier scan only by hash manifest (`scripts/opus-upstream-manifest.json`); 13 public API entries approved; orphan `MediaRoute` removed.
+- `sdkVersion` reports 0.2.52; the previous constant 0.2.45 was stale.
+- Bump the Android chat SDK version to 0.2.52. No tag and no Maven artifacts are committed.
+
 ## 0.2.45
 
 - Echo the shell's optional shellInst mark on the acknowledgement of the same request, from the send handlers and the entry only; group wallet refusal and storage not_ready answers carry the send's own mark.
