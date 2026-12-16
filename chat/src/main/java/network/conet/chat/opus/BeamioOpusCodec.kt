@@ -94,6 +94,20 @@ class BeamioOpusCodec(
         return refAligned.copyOf(n) to decodedPcm.copyOf(n)
     }
 
+    /** Recreate the decoder state after a long-gap interruption, so the next packet decodes from a clean state. */
+    internal fun resetDecoder() {
+        synchronized(lock) {
+            ensureOpenLocked()
+            val err = IntArray(1)
+            val fresh = native.decoderCreate(SAMPLE_RATE_HZ, CHANNELS, err)
+            if (fresh == 0L || err[0] != 0) {
+                throw OpusCodecException("decoderCreate (reset) failed err=${err[0]}")
+            }
+            native.decoderDestroy(decoder)
+            decoder = fresh
+        }
+    }
+
     override fun close() {
         synchronized(lock) {
             if (closed) return

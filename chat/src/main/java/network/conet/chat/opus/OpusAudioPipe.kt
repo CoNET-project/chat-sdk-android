@@ -37,6 +37,9 @@ class OpusAudioPipe(
     private var pendingOffset = 0
     private var fecRecovered = 0
     private var plcConcealed = 0
+    private var interruptions = 0
+    private var capacityEvictions = 0
+    private var gapSinceMs: Long = -1L
 
     private class Pending(val arrivedMs: Long, val frame: BopuFrame)
 
@@ -92,6 +95,11 @@ class OpusAudioPipe(
             val out = ShortArray(samples)
             if (closed) return out
             flushLocked()
+            // The playout head needs more than the queue holds: a short gap is concealed now, without waiting.
+            while (playing && bufferedSamples < samples && reorder.isNotEmpty()) {
+                if (reorder.firstKey() - nextSeq > MAX_CONCEAL_FRAMES) break
+                resolveHeadGapLocked()
+            }
             if (!playing && bufferedSamples >= START_SAMPLES) playing = true
             if (!playing) return out
             var written = 0
@@ -120,6 +128,12 @@ class OpusAudioPipe(
     /** Gap recoveries so far: (FEC from the next packet, PLC). Read-only counters for receipts. */
     fun recoveryCounts(): Pair<Int, Int> = synchronized(lock) { Pair(fecRecovered, plcConcealed) }
 
+    /** Long-gap interruptions so far (decoder resets). Read-only counter for receipts. */
+    internal fun interruptionCount(): Int = synchronized(lock) { interruptions }
+
+    /** Frames dropped from playout by the capacity cap (oldest first). Read-only counter for receipts. */
+    internal fun capacityEvictionCount(): Int = synchronized(lock) { capacityEvictions }
+
     override fun close() {
         synchronized(lock) {
             if (closed) return
@@ -134,33 +148,66 @@ class OpusAudioPipe(
         }
     }
 
-    /** Move in-order frames to playout. A gap is skipped only after [HOLD_MS] or past [REORDER_WINDOW_MAX]. */
+    /**
+     * Playout-side gap rules (addendum-rx-buffer). Every decision uses only the local clock [clockMs];
+     * peer capture timing enters only as relative frame positions (seq differences).
+     *  - Contiguous frames move to playout as they arrive.
+     *  - A gap of at most [MAX_CONCEAL_FRAMES] frames is concealed when the playout head needs it (FEC from the
+     *    frame after a lost frame when that frame carries FEC, otherwise PLC). A gap that is still open after
+     *    [HOLD_MS] from its appearance is concealed the same way.
+     *  - A longer gap is an interruption: no per-frame concealment; the decoder is reset, the playout queue is
+     *    cleared, and the next already-arrived frame starts a fresh start buffer.
+     *  - Reorder overflow past [REORDER_WINDOW_MAX] resolves the head gap at once by the same rules.
+     */
     private fun flushLocked() {
         if (closed) return
+        emitContiguousLocked()
+        while (reorder.isNotEmpty() && (reorder.size > REORDER_WINDOW_MAX || gapHoldExpiredLocked())) {
+            resolveHeadGapLocked()
+        }
+    }
+
+    private fun gapHoldExpiredLocked(): Boolean = gapSinceMs >= 0L && clockMs() - gapSinceMs >= HOLD_MS
+
+    private fun emitContiguousLocked() {
         while (nextSeq >= 0) {
-            val head = reorder[nextSeq]
-            if (head != null) {
-                reorder.remove(nextSeq)
-                emit(codec.decode(head.frame.packets[0]))
-                nextSeq++
-                continue
-            }
-            if (reorder.isEmpty()) break
-            val earliest = reorder.firstEntry().value.arrivedMs
-            val timedOut = clockMs() - earliest >= HOLD_MS
-            val overWindow = reorder.size > REORDER_WINDOW_MAX
-            if (!timedOut && !overWindow) break
-            // Gap at nextSeq: use the following packet's FEC when it carries one, otherwise PLC.
-            val after = reorder[nextSeq + 1]
-            if (after != null && after.frame.fec) {
-                emit(codec.decode(after.frame.packets[0], decodeFec = true))
-                fecRecovered++
-            } else {
-                emit(codec.decode(null))
-                plcConcealed++
-            }
+            val head = reorder.remove(nextSeq) ?: break
+            emit(codec.decode(head.frame.packets[0]))
             nextSeq++
         }
+        gapSinceMs = when {
+            reorder.isEmpty() -> -1L
+            gapSinceMs >= 0L -> gapSinceMs
+            else -> clockMs()
+        }
+    }
+
+    /** Precondition: [nextSeq] is missing and [reorder] is not empty (a later frame is buffered). */
+    private fun resolveHeadGapLocked() {
+        val firstPresent = reorder.firstKey()
+        val missing = firstPresent - nextSeq
+        if (missing <= MAX_CONCEAL_FRAMES) {
+            for (slot in nextSeq until firstPresent) {
+                val after = reorder[slot + 1]
+                if (after != null && after.frame.fec) {
+                    emit(codec.decode(after.frame.packets[0], decodeFec = true))
+                    fecRecovered++
+                } else {
+                    emit(codec.decode(null))
+                    plcConcealed++
+                }
+            }
+        } else {
+            codec.resetDecoder()
+            interruptions++
+            playout.clear()
+            pending = null
+            bufferedSamples = 0
+            playing = false
+        }
+        nextSeq = firstPresent
+        gapSinceMs = -1L
+        emitContiguousLocked()
     }
 
     private fun emit(pcm: ShortArray) {
@@ -169,6 +216,7 @@ class OpusAudioPipe(
         while (bufferedSamples > CAPACITY_SAMPLES && playout.isNotEmpty()) {
             val dropped = playout.pollFirst()
             bufferedSamples -= dropped.size
+            capacityEvictions++
         }
     }
 
@@ -181,6 +229,9 @@ class OpusAudioPipe(
         const val CAPACITY_MS: Int = 480
         const val REORDER_WINDOW_MAX: Int = 12
         const val MAX_OUTGOING_FRAMES: Int = 8
+        /** Gaps up to this length are concealed; longer gaps are interruptions (120 ms). */
+        const val MAX_CONCEAL_MS: Int = 120
+        private const val MAX_CONCEAL_FRAMES: Int = MAX_CONCEAL_MS / BeamioOpusCodec.FRAME_MS
 
         private const val SAMPLES_PER_MS: Int = BeamioOpusCodec.SAMPLE_RATE_HZ / 1000
         const val START_SAMPLES: Int = START_MS * SAMPLES_PER_MS
