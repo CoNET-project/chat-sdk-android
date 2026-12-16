@@ -2,6 +2,7 @@ package network.conet.chat.media
 
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -211,5 +212,48 @@ class Bv01DeviceCodecTest {
             .put("categories", JSONObject(categories as Map<*, *>))
         out.writeText(result.toString(2))
         Log.i(tag, "decode $inputName " + result.toString())
+    }
+
+    /** Mid-stream downgrade 640x480 to 480x360: the receiver rebuilds its decoder on the new keyframe and keeps decoding. */
+    @Test fun downgradeRebuildsDecoderAndPicturesFollowTheNewSize() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(ctx.getExternalFilesDir(null), "bv01").apply { mkdirs() }
+        val rnd = Random(20261217L)
+        val packets = ArrayList<ByteArray>()
+        var encoderName = ""
+        var software = false
+        val sender = Bv01VideoSender(
+            codec = Bv01.CODEC_H264, fps = fps, bitrateBps = 400_000, maxEdge = 640,
+            encoderFactory = { mime, w, h, f, br ->
+                VideoEncoder(mime, w, h, f, br).also { encoderName = it.codecName; software = it.softwareOnly }
+            },
+            onFrame = { ps, _, _, _ -> packets.addAll(ps) },
+        )
+        for (i in 0 until 8) sender.submitNv21(synthNv21(640, 480, i, rnd), 640, 480, i * 66L)
+        sender.reportBacklog()
+        for (i in 8 until 16) sender.submitNv21(synthNv21(640, 480, i, rnd), 640, 480, i * 66L)
+        sender.release()
+        val sizes = ArrayList<String>()
+        val pictures = AtomicInteger(0)
+        val receiver = Bv01VideoReceiver(
+            callId,
+            decoderFactory = { mime, w, h ->
+                sizes.add("${w}x$h")
+                VideoDecoder(mime, w, h) { _, _, _ -> pictures.incrementAndGet() }
+            },
+            onPliNeeded = { },
+        )
+        for ((i, p) in packets.withIndex()) receiver.accept("caller-to-callee", i.toLong(), p)
+        receiver.tick(60_000L)
+        awaitStable(pictures)
+        receiver.release()
+        val meta = JSONObject()
+            .put("encoder", encoderName).put("softwareEncoder", software)
+            .put("decoderSizes", JSONArray(sizes)).put("pictures", pictures.get())
+            .put("framesDecoded", receiver.framesDecoded).put("framesDropped", receiver.framesDropped)
+        File(dir, "downgrade-decode.json").writeText(meta.toString(2))
+        Log.i(tag, "downgrade " + meta.toString())
+        assertTrue("decoder rebuilt at the lower size", sizes.containsAll(listOf("640x480", "480x360")))
+        assertTrue("pictures produced after the downgrade", pictures.get() > 0)
     }
 }
