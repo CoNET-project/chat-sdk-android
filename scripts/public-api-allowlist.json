@@ -4293,6 +4293,104 @@
       "approval": {
         "approved_at": "2026-12-16",
         "approver": "project-owner",
+        "decision_id": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d",
+        "proposal_ref": "internal public API symbol check record",
+        "proposal_sha256": "01fcfd8189bda6034797778d6fe9c0b554048d3373f3631ddddcedb445ea7438",
+        "quote": "批准两端最小公开清单与关联钉值",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.Bv01VideoReceiver.accept"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d",
+        "proposal_ref": "internal public API symbol check record",
+        "proposal_sha256": "01fcfd8189bda6034797778d6fe9c0b554048d3373f3631ddddcedb445ea7438",
+        "quote": "批准两端最小公开清单与关联钉值",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.Bv01VideoReceiver.release"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d",
+        "proposal_ref": "internal public API symbol check record",
+        "proposal_sha256": "01fcfd8189bda6034797778d6fe9c0b554048d3373f3631ddddcedb445ea7438",
+        "quote": "批准两端最小公开清单与关联钉值",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.Bv01VideoReceiver.tick"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d",
+        "proposal_ref": "internal public API symbol check record",
+        "proposal_sha256": "01fcfd8189bda6034797778d6fe9c0b554048d3373f3631ddddcedb445ea7438",
+        "quote": "批准两端最小公开清单与关联钉值",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.Bv01VideoSender.release"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d",
+        "proposal_ref": "internal public API symbol check record",
+        "proposal_sha256": "01fcfd8189bda6034797778d6fe9c0b554048d3373f3631ddddcedb445ea7438",
+        "quote": "批准两端最小公开清单与关联钉值",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.Bv01VideoSender.reportBacklog"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d",
+        "proposal_ref": "internal public API symbol check record",
+        "proposal_sha256": "01fcfd8189bda6034797778d6fe9c0b554048d3373f3631ddddcedb445ea7438",
+        "quote": "批准两端最小公开清单与关联钉值",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.Bv01VideoSender.requestKeyframe"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d",
+        "proposal_ref": "internal public API symbol check record",
+        "proposal_sha256": "01fcfd8189bda6034797778d6fe9c0b554048d3373f3631ddddcedb445ea7438",
+        "quote": "批准两端最小公开清单与关联钉值",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "967d1979bb577dd2648830da7ad71af4f1374fbad4566e1a9a55d4f44f05306d"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.Bv01VideoSender.submitNv21"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
         "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
         "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
         "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",

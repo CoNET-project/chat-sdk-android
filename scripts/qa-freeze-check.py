@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECTED_PINS_SHA256 = "d980f5ae4c6c2a54277bc88d490f20307df2f98bd146616924080076090a9fcf"
+EXPECTED_PINS_SHA256 = "abb04d84af632bf1cc364528425513645ed895812187618141456fabf46955de"
 ALLOWED_SOURCESETS = {"main", "test", "androidTest", "sharedAcceptance", "testFixtures"}
 COMMENT_PHRASES = [
     r"used by (?:the )?(?:unit )?tests?(?: only)?", r"for (?:the )?(?:unit )?tests?(?: only)?",
