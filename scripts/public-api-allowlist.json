@@ -173,6 +173,20 @@
     },
     {
       "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.BeamioChatPgpStore.publicRouteForCallee"
+    },
+    {
+      "approval": {
         "baseline_commit": "d1e44da12bf05ed26d27472cd5f169cac77b9b3e",
         "decision_id": "origin/main"
       },
@@ -911,6 +925,20 @@
     },
     {
       "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.BeamioConetChatModule.handleImageUpload"
+    },
+    {
+      "approval": {
         "baseline_commit": "d1e44da12bf05ed26d27472cd5f169cac77b9b3e",
         "decision_id": "origin/main"
       },
@@ -1115,6 +1143,20 @@
       "audit_note": "",
       "status": "origin_main_legacy",
       "symbol_key": "network.conet.chat.BeamioConetChatModule.voiceV4MarkEnded"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.BeamioConetChatModule.voiceV4ResumeStoreGate"
     },
     {
       "approval": {
@@ -1853,6 +1895,34 @@
       "audit_note": "",
       "status": "origin_main_legacy",
       "symbol_key": "network.conet.chat.BeamioVoiceInboundGuard.shouldDiscardUnknownVoiceType"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.ChatImageDocument.active"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.ChatImageDocument.invalidate"
     },
     {
       "approval": {
@@ -4218,6 +4288,118 @@
       "audit_note": "",
       "status": "origin_main_legacy",
       "symbol_key": "network.conet.chat.localread.widthPx"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaCaps.TYPE"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaCaps.build"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaCapsSession.activate"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaCapsSession.audioCodecForNextFrame"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaCapsSession.due"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaCapsSession.onLocalOpusFailure"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaCapsSession.onRemote"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-16",
+        "approver": "project-owner",
+        "decision_id": "3479fdbe186e56eaf27494ba2e963245098a6f7cbd7d25dfce82349529ac1149",
+        "proposal_ref": "F3-ANDH r10 brief brief-android-r10-gate.md",
+        "proposal_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511",
+        "quote": "Peter 2026-12-16 07:52 令 01a27f58-96b5-74d2-89fc-0e22c39c3037",
+        "source_doc": "F3-ANDH r10 brief brief-android-r10-gate.md (approved under Peter order 01a27f58-96b5-74d2-89fc-0e22c39c3037)",
+        "source_doc_sha256": "cdcfd9b15d33501b6db8991d4bbaa9ddf3d38c4e8f3e718a069da99638ae8511"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.media.MediaFrameKind.classify"
     },
     {
       "approval": {

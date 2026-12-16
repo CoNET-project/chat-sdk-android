@@ -1,10 +1,6 @@
 package network.conet.chat
 
-import network.conet.chat.media.MediaKind
 import org.json.JSONObject
-
-/** One authenticated media blob routed by its inner kind. BOPU goes to the Opus audio object only. */
-class MediaRoute(val kind: MediaKind, val payload: ByteArray)
 
 /** One call's verified receive channels. SI SSE delivers B without its locator or MAC. */
 class VoiceV4RelaySession private constructor(

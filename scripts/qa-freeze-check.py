@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-EXPECTED_PINS_SHA256 = "11951ee8e1ef221e8f294ed27166791ec15d487b2f092bf3047adb8d344ceb71"
+EXPECTED_PINS_SHA256 = "9a301f99613b36261d120816dbda099b1bd7337140a2e71705d2377a715f50b3"
 ALLOWED_SOURCESETS = {"main", "test", "androidTest", "sharedAcceptance", "testFixtures"}
 COMMENT_PHRASES = [
     r"used by (?:the )?(?:unit )?tests?(?: only)?", r"for (?:the )?(?:unit )?tests?(?: only)?",
@@ -419,6 +419,50 @@ def legacy_marker_hits(root, cfg):
     return hits
 
 
+OPUS_NATIVE_ROOT = "native/opus/"
+OPUS_UPSTREAM_ROOT = "native/opus/upstream/opus-1.6.1/"
+OPUS_MANIFEST_PATH = "scripts/opus-upstream-manifest.json"
+
+
+def opus_native_hits(root, cfg):
+    """Third-party libopus sources (r10, Peter 2026-12-16 order 01a27f69): a file under OPUS_UPSTREAM_ROOT is exempt from
+    the QA identifier scan only when its sha256 equals the upstream manifest entry. Every other file under native/opus/ is
+    scanned; unlisted or hash-mismatched upstream files also raise a block."""
+    hits = []
+    segments = {str(x).lower() for x in cfg.get("segment_words", [])}
+    exact = {str(x) for group in cfg.get("exact", {}).values() for x in group}
+    token_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    manifest_path = os.path.join(root, OPUS_MANIFEST_PATH)
+    if os.path.isfile(manifest_path):
+        manifest = read_json(manifest_path)
+    else:
+        manifest = {}
+        hits.append(("opus_manifest_missing", OPUS_MANIFEST_PATH))
+    upstream_files = manifest.get("files", {})
+    owned_files = manifest.get("repo_owned_files", {})
+    for rel in files_under(root, OPUS_NATIVE_ROOT):
+        raw = open(os.path.join(root, rel), "rb").read()
+        if rel.startswith(OPUS_UPSTREAM_ROOT):
+            sub = rel[len(OPUS_UPSTREAM_ROOT):]
+            if sub in upstream_files:
+                if upstream_files[sub] == sha(raw):
+                    continue
+                hits.append(("opus_upstream_hash_mismatch", rel))
+            elif sub in owned_files:
+                if owned_files[sub] != sha(raw):
+                    hits.append(("opus_owned_hash_mismatch", rel))
+            else:
+                hits.append(("opus_upstream_not_in_manifest", rel))
+        text = raw.decode("utf-8", "replace")
+        code = code_only(text)
+        for m in token_re.finditer(code):
+            token = m.group(0)
+            parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", token)
+            if token in exact or any(part.lower() in segments for part in parts):
+                hits.append(("legacy_qa_marker", rel + ":" + str(text.count("\n", 0, m.start()) + 1) + ":" + token))
+    return hits
+
+
 def check_tree(root):
     errors, counts = [], {}
     paths = {n: os.path.join(root, "scripts", n) for n in
@@ -444,6 +488,7 @@ def check_tree(root):
     new_a = [x for x in hits_a if x["id"] not in baseline_a]
     errors.extend(("t_class_comment", x["path"] + ":" + str(x["line"])) for x in new_a)
     errors.extend(legacy_marker_hits(root, cfg))
+    errors.extend(opus_native_hits(root, cfg))
     for entry in allowlist.get("entries", []):
         if entry.get("status") != "approved_addition":
             continue
