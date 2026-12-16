@@ -49,7 +49,8 @@ internal class VideoEncoder(mime: String, width: Int, height: Int, fps: Int, bit
         format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
         if (mime == Bv01.mimeFor(Bv01.CODEC_H264)) {
             format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-            format.setInteger("prepend-sps-pps-to-idr-frames", 1)
+            // No "prepend-sps-pps-to-idr-frames" key: some encoders refuse it (configure fails). The drain path below
+            // caches the codec-config NAL and prepends it to every keyframe that lacks SPS, so the output is the same.
         }
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         codec.start()
@@ -133,11 +134,13 @@ internal class VideoDecoder(
 ) : FrameDecoder {
     private val thread = HandlerThread("bv01-decode").apply { start() }
     private val reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 4)
+    @Volatile private var released = false
     private val codec: MediaCodec = MediaCodec.createDecoderByType(mime)
     val codecName: String = codec.codecInfo.name
 
     init {
         reader.setOnImageAvailableListener({ r ->
+            if (released) return@setOnImageAvailableListener
             val image: Image? = r.acquireLatestImage()
             if (image != null) {
                 try {
@@ -173,10 +176,13 @@ internal class VideoDecoder(
     }
 
     override fun release() {
+        released = true
         codec.stop()
         codec.release()
-        reader.close()
+        // Let an image conversion already in flight finish before the reader and its image buffers are closed.
         thread.quitSafely()
+        thread.join(2_000L)
+        reader.close()
     }
 
     private fun yuvToArgb(image: Image): IntArray {
