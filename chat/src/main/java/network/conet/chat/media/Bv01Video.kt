@@ -76,11 +76,11 @@ class Bv01VideoSender internal constructor(
     ) : this(codec, fps, bitrateBps, maxEdge, { mime, w, h, f, b -> VideoEncoder(mime, w, h, f, b) }, onFrame, PliRateLimiter())
 
     /** Control text that opens BV01 video for the peer (kind=2 payload, sent by the caller). */
-    fun enableControl(callId: String, sessionId: String, from: String, atMs: Long): JSONObject =
+    internal fun enableControl(callId: String, sessionId: String, from: String, atMs: Long): JSONObject =
         MediaControl.enable(callId, sessionId, from, atMs)
 
     /** Control text that closes BV01 video for the peer (kind=2 payload, sent by the caller). */
-    fun disableControl(callId: String, sessionId: String, from: String, atMs: Long): JSONObject =
+    internal fun disableControl(callId: String, sessionId: String, from: String, atMs: Long): JSONObject =
         MediaControl.disable(callId, sessionId, from, atMs)
 
     private var tier: Int = TIERS.indexOfFirst { it.first <= maxEdge }.let { if (it < 0) TIERS.lastIndex else it }
@@ -97,7 +97,7 @@ class Bv01VideoSender internal constructor(
         submitI420(VideoFrames.nv21ToI420(nv21, srcWidth, srcHeight), srcWidth, srcHeight, captureMs)
     }
 
-    fun submitI420(i420: ByteArray, srcWidth: Int, srcHeight: Int, captureMs: Long) {
+    internal fun submitI420(i420: ByteArray, srcWidth: Int, srcHeight: Int, captureMs: Long) {
         val (w, h) = TIERS[tier]
         val scaled = VideoFrames.scaleI420(i420, srcWidth, srcHeight, w, h)
         ensureEncoder(w, h)
@@ -193,9 +193,9 @@ class Bv01VideoReceiver internal constructor(
     private var decoder: FrameDecoder? = null
     private var decoderKey: Triple<Int, Int, Int>? = null
     private var decoderConfig: AnnexB.Config? = null
-    var framesDecoded: Int = 0
+    internal var framesDecoded: Int = 0
         private set
-    var framesDropped: Int = 0
+    internal var framesDropped: Int = 0
         private set
 
     fun accept(direction: String, nowMs: Long, data: ByteArray): VideoAccept {
