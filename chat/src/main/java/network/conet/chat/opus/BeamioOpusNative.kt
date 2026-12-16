@@ -5,7 +5,7 @@ package network.conet.chat.opus
  * Encode policy (CBR, complexity, VoIP) lives in the pinned C wrapper; this
  * class only marshals Java arrays to [beamio_opus_*] symbols.
  */
-interface BeamioOpusNativeApi {
+internal interface BeamioOpusNativeApi {
     fun encoderCreate(sampleRateHz: Int, channels: Int, errorOut: IntArray): Long
     fun encoderDestroy(handle: Long)
     fun encoderSetBitrate(handle: Long, bitrateBps: Int): Int
@@ -25,7 +25,7 @@ interface BeamioOpusNativeApi {
     ): Int
 }
 
-object BeamioOpusNative : BeamioOpusNativeApi {
+internal object BeamioOpusNative : BeamioOpusNativeApi {
     @Volatile
     private var loaded = false
 

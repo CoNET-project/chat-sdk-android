@@ -1,6 +1,5 @@
 package network.conet.chat
 
-import network.conet.chat.media.MediaFrameKind
 import network.conet.chat.media.MediaKind
 import org.json.JSONObject
 
@@ -22,12 +21,6 @@ class VoiceV4RelaySession private constructor(
     }
 
     fun receivingSids(): Set<String> = channels.keys.toSet()
-
-    /** Shell entry for one received media blob: CVC2 authentication first, then the inner kind. Null when rejected. */
-    fun routeMediaBlob(sid: String, blob: ByteArray): MediaRoute? {
-        val decoded = decodeRelayBlob(sid, blob) ?: return null
-        return MediaRoute(MediaFrameKind.classify(decoded.payload), decoded.payload)
-    }
 
     companion object {
         /** The retained offer and accept must pass complete signature and payment verification first. */

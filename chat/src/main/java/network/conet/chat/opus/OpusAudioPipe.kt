@@ -286,14 +286,3 @@ class OpusAudioPipe(
         const val CAPACITY_SAMPLES: Int = CAPACITY_MS * SAMPLES_PER_MS
     }
 }
-
-/**
- * Media control caps burst (CONTRACT-V4 r16 section 3A.4, rule 1): after the media channel is active,
- * send voice_media_caps_v1 at these offsets from active, and once more on the first valid remote caps.
- */
-object MediaCapsBurst {
-    internal val OFFSETS_MS: List<Long> = listOf(0L, 500L, 1500L, 4000L, 8000L)
-
-    /** Absolute send instants for one active moment. */
-    fun dueSendTimes(activeAtMs: Long): List<Long> = OFFSETS_MS.map { activeAtMs + it }
-}

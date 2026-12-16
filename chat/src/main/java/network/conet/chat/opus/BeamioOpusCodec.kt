@@ -9,10 +9,13 @@ package network.conet.chat.opus
  *
  * Not yet wired into the call path; wiring is a later step.
  */
-class BeamioOpusCodec(
-    bitrateBps: Int = DEFAULT_BITRATE_BPS,
-    private val native: BeamioOpusNativeApi = BeamioOpusNative,
+class BeamioOpusCodec internal constructor(
+    bitrateBps: Int,
+    private val native: BeamioOpusNativeApi,
 ) : AutoCloseable {
+    /** Production entry: the fixed Opus policy with the default native implementation. */
+    constructor(bitrateBps: Int = DEFAULT_BITRATE_BPS) : this(bitrateBps, BeamioOpusNative)
+
     private val lock = Any()
     private var encoder: Long = 0L
     private var decoder: Long = 0L

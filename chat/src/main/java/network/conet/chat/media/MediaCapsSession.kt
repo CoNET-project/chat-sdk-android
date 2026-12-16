@@ -29,10 +29,6 @@ class MediaCapsSession(
     private var opusUsable = opusReady
     private var negotiated: MediaCaps.Negotiated? = null
     private var audioCodec: String = "bpcm"
-    private var codecSwitches = 0
-
-    /** Count of audio codec changes so far (for receipts and tests). */
-    val switchCount: Int get() = codecSwitches
 
     fun activate(atMs: Long) {
         if (activeAtMs == null) activeAtMs = atMs
@@ -80,7 +76,6 @@ class MediaCapsSession(
         val result = MediaCaps.negotiate(effectiveLocal(), remote)
         negotiated = result
         val next = if (result?.audioSend == "opus" && opusUsable) "opus" else "bpcm"
-        if (next != audioCodec) codecSwitches++
         audioCodec = next
     }
 

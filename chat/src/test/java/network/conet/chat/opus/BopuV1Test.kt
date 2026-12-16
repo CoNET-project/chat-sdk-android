@@ -24,7 +24,6 @@ class BopuV1Test {
         val p = packet(150, 0x7B) // 0x7b inside payload must still be media
         val c = BopuV1.build(60, fec = false, packets = listOf(p))
         assertEquals(12 + 2 + 150, c.size)
-        assertTrue(BopuV1.hasBopuMagic(c))
         val f = BopuV1.parse(c)
         assertEquals(60, f.frameMs)
         assertFalse(f.fec)
@@ -146,7 +145,14 @@ class BopuV1Test {
 
     @Test
     fun mediaSniffDoesNotTreatJsonLikeFirstByteAsControl() {
-        assertFalse(BopuV1.hasBopuMagic(byteArrayOf(0x7B, 0x22)))
-        assertTrue(BopuV1.hasBopuMagic("BOPU".toByteArray(Charsets.US_ASCII)))
+        val jsonLike = byteArrayOf(0x7B, 0x22) + ByteArray(20)
+        val rejection = try {
+            BopuV1.parse(jsonLike)
+            null
+        } catch (e: BopuFormatException) {
+            e.message
+        }
+        assertEquals("bad magic", rejection)
+        assertEquals(1, BopuV1.parse(BopuV1.build(60, false, listOf(packet(1)))).packets.size)
     }
 }

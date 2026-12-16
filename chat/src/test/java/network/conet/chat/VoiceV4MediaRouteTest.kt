@@ -1,5 +1,6 @@
 package network.conet.chat
 
+import network.conet.chat.media.MediaFrameKind
 import network.conet.chat.media.MediaKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -16,10 +17,10 @@ class VoiceV4MediaRouteTest {
         val vectors = JSONObject(javaClass.classLoader!!.getResource("voice-v4/vectors/lifecycle/cvc2-bytes.json")!!.readText())
         val blob = ConetChatCryptoUtil.hexToBytes(vectors.getJSONObject("sse").getString("decodedBlobHex"))!!
         val ev = accept.getJSONObject("ev").getString("sid")
-        val route = callee.routeMediaBlob(ev, blob)
-        assertNotNull(route)
+        val decoded = callee.decodeRelayBlob(ev, blob)
+        assertNotNull(decoded)
         // The fixture payload is 00 01 00: a valid CVC2 frame whose inner kind is not a media magic, so it is dropped.
-        assertEquals(MediaKind.UNKNOWN, route!!.kind)
-        assertNull(callee.routeMediaBlob("0".repeat(32), blob))
+        assertEquals(MediaKind.UNKNOWN, MediaFrameKind.classify(decoded!!.payload))
+        assertNull(callee.decodeRelayBlob("0".repeat(32), blob))
     }
 }

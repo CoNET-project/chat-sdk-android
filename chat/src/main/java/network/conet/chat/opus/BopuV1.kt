@@ -94,10 +94,6 @@ object BopuV1 {
     internal fun isProductionPacketSize(frame: BopuFrame): Boolean =
         frame.packets.all { it.size <= PRODUCTION_MAX_PACKET_BYTES }
 
-    /** Media-plain sniff: the container must start with the ASCII magic. Never a bare PCM path. */
-    fun hasBopuMagic(data: ByteArray): Boolean =
-        data.size >= 4 && data[0] == MAGIC[0] && data[1] == MAGIC[1] && data[2] == MAGIC[2] && data[3] == MAGIC[3]
-
     private fun putU32Le(out: ByteArray, at: Int, v: Long) {
         out[at] = (v and 0xFF).toByte()
         out[at + 1] = ((v ushr 8) and 0xFF).toByte()

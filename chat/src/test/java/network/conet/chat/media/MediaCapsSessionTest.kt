@@ -17,6 +17,9 @@ class MediaCapsSessionTest {
     private fun session(opusReady: Boolean = true) =
         MediaCapsSession(callId, sessionId, me, peer, MediaCaps.Local.androidDefault(), opusReady)
 
+    /** Number of changes in the audio codec the host observed before each frame. */
+    private fun switchesIn(codecs: List<String>): Int = codecs.zipWithNext().count { (a, b) -> a != b }
+
     private fun peerCaps(at: Long, audio: List<String> = listOf("opus", "bpcm")): JSONObject =
         JSONObject().put("type", MediaCaps.TYPE).put("callId", callId).put("sessionId", sessionId)
             .put("from", peer).put("at", at).put("video", 3)
@@ -47,19 +50,23 @@ class MediaCapsSessionTest {
     @Test fun invalidRemoteCapsIsRejectedWithoutChangingState() {
         val s = session()
         s.activate(0)
+        val seen = mutableListOf(s.audioCodecForNextFrame())
         val bad = peerCaps(1_000).put("videoVersion", 3)
         val r = s.onRemote(bad, 1_000)
+        seen += s.audioCodecForNextFrame()
+        assertEquals(0, switchesIn(seen))
         assertEquals("forbidden_video_version_key", (r as MediaCapsSession.RemoteResult.Rejected).reason)
         assertEquals("bpcm", s.audioCodecForNextFrame())
-        assertEquals(0, s.switchCount)
     }
 
     @Test fun opusOnlyAfterNegotiationAndOnlyWhenLocallyReady() {
         val s = session()
-        assertEquals("bpcm", s.audioCodecForNextFrame())
+        val seen = mutableListOf(s.audioCodecForNextFrame())
+        assertEquals("bpcm", seen.last())
         s.onRemote(peerCaps(1_000), 1_000)
+        seen += s.audioCodecForNextFrame()
+        assertEquals(1, switchesIn(seen))
         assertEquals("opus", s.audioCodecForNextFrame())
-        assertEquals(1, s.switchCount)
 
         val notReady = session(opusReady = false)
         notReady.onRemote(peerCaps(1_000), 1_000)
@@ -68,10 +75,13 @@ class MediaCapsSessionTest {
 
     @Test fun peerDegradingToBpcmConvergesBackAndCountsOneSwitch() {
         val s = session()
+        val seen = mutableListOf(s.audioCodecForNextFrame())
         s.onRemote(peerCaps(1_000), 1_000)
+        seen += s.audioCodecForNextFrame()
         s.onRemote(peerCaps(1_200, listOf("bpcm")), 1_200)
+        seen += s.audioCodecForNextFrame()
+        assertEquals(2, switchesIn(seen))
         assertEquals("bpcm", s.audioCodecForNextFrame())
-        assertEquals(2, s.switchCount)
     }
 
     @Test fun localOpusFailureFallsBackAndRedeclaresWithoutOpus() {

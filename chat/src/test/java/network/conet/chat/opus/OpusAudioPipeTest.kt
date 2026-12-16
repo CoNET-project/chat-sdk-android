@@ -2,6 +2,8 @@ package network.conet.chat.opus
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import network.conet.chat.media.MediaCaps
+import network.conet.chat.media.MediaCapsSession
 import org.junit.Assert.assertTrue
 import org.junit.Assume
 import org.junit.Before
@@ -158,7 +160,13 @@ class OpusAudioPipeTest {
 
     @Test
     fun capsBurstOffsetsMatchContractRuleOne() {
-        assertEquals(listOf(0L, 500L, 1500L, 4000L, 8000L), MediaCapsBurst.OFFSETS_MS)
-        assertEquals(listOf(1000L, 1500L), MediaCapsBurst.dueSendTimes(1000L).take(2))
+        // Activation at 1000 ms: offsets 0, 500, 1500, 4000, 8000 send at 1000, 1500, 2500, 5000, 9000.
+        val s = MediaCapsSession("a".repeat(32), "b".repeat(32), "0x" + "2".repeat(40), "0x" + "1".repeat(40), MediaCaps.Local.androidDefault(), true)
+        s.activate(1_000)
+        var sent = 0
+        for ((at, expectedSent) in listOf(999L to 0, 1_000L to 1, 1_499L to 1, 1_500L to 2, 2_499L to 2, 2_500L to 3, 4_999L to 3, 5_000L to 4, 8_999L to 4, 9_000L to 5)) {
+            sent += s.due(at).size
+            assertEquals("bursts sent by $at ms", expectedSent, sent)
+        }
     }
 }
