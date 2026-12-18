@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.54
+
+- Inbound ordinary messages with a sendId are deduplicated by (recipient account, verified sender, sendId). A record is committed only after the copy is stored or delivered and acked; a copy that fails part way, or is refused or left unjudged, releases its in-flight mark so a later copy is not blocked.
+- Bump the Android chat SDK version to 0.2.54. No tag is committed.
+
 ## 0.2.53
 
 - Accept the `chatFileUpload` command for PDF and video files, and declare `chat.fileUpload.v1` in the hello capability list.
