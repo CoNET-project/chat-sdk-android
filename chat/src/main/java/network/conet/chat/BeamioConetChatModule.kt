@@ -2277,7 +2277,7 @@ object BeamioConetChatModule {
             forget = { seenArmor.forget(it) },
             decrypt = { e ->
                 BeamioConetChatListenSession.decryptArmor(ctx, s, e.armor) { line, hash ->
-                    handleInbound(s, line, hash, e.viaDomain, e.armor)
+                    handleInbound(s, line, hash, e.viaDomain, e.armor, replay = true)
                 }
             },
             log = { Log.i(TAG, it) },
@@ -4624,7 +4624,7 @@ object BeamioConetChatModule {
 
     // ---- inbound + dual receipts -------------------------------------------------------
 
-    private fun handleInbound(origin: Session, plaintext: String, armorHash: String, viaDomain: String, armor: String) {
+    private fun handleInbound(origin: Session, plaintext: String, armorHash: String, viaDomain: String, armor: String, replay: Boolean = false) {
         val ctx = appContext ?: return
         // N61 ⑥: a frame is handled only while the session that started its listen is still the current, live session of its wallet.
         if (!network.conet.chat.nativekey.InboundOriginGate.admits(origin, currentSession(), origin.destroyed, sessionOwnsWallet(origin))) return
@@ -4656,6 +4656,20 @@ object BeamioConetChatModule {
                         .put("message", "inbound unknown voice* type — drop"),
                 )
                 seenArmor.forget(armorHash)
+                return@verifyEnvelope
+            }
+            // Ordinary chat message with a sendId: one delivery, one notification and one stored row per (recipient, verified sender, sendId),
+            // whatever armor the copy carries. A duplicate is still acked to the mailbox and is not handed to the page. A replay of a
+            // stored inbox entry was admitted when it first arrived, so it is handed over again and never judged here.
+            val dedupeSendId = if (replay) null else (SenderReceipt.classify(plaintext) as? SenderReceipt.Verdict.Ordinary)?.sendId
+            if (dedupeSendId != null && !InboundSendIdDedupeStore.admit(ctx, s.eoa, from, dedupeSendId)) {
+                Log.i(TAG, "inbound duplicate sendId - not delivered again")
+                if (armorHash.isNotEmpty() && s.ownRouteArmoredPublicKey.contains("BEGIN PGP PUBLIC KEY")) {
+                    postSignedMailboxCommand(
+                        s, s.ownRouteArmoredPublicKey,
+                        JSONObject().put("command", "gossip_delivery_ack").put("armorHash", armorHash),
+                    ) { _, _ -> }
+                }
                 return@verifyEnvelope
             }
             // Call control: one signal per frame, from the signed text (InboundCallControl). An admission refusal drops the whole frame.

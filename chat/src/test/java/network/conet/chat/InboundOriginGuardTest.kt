@@ -78,7 +78,7 @@ class InboundOriginGuardTest {
         // Five listen callbacks (startListen, reopenListen, resumeListen, the foreground resume, the attach resume) and the inbox replay.
         assertEquals("callbacks capturing s", 4, count(module, "onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) }"))
         assertEquals("callback capturing existing", 1, count(module, "onInbound = { p, h, v, a -> handleInbound(existing, p, h, v, a) }"))
-        assertEquals("replay capturing s", 1, count(module, "handleInbound(s, line, hash, e.viaDomain, e.armor)"))
+        assertEquals("replay capturing s", 1, count(module, "handleInbound(s, line, hash, e.viaDomain, e.armor, replay = true)"))
         assertFalse("no callback without an origin", module.contains("handleInbound(p, h, v, a)"))
     }
 
