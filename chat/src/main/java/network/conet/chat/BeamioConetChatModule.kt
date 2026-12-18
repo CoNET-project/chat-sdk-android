@@ -4659,31 +4659,53 @@ object BeamioConetChatModule {
                 return@verifyEnvelope
             }
             // Ordinary chat message with a sendId: one delivery, one notification and one stored row per (recipient, verified sender, sendId),
-            // whatever armor the copy carries. A duplicate is still acked to the mailbox and is not handed to the page. A replay of a
-            // stored inbox entry was admitted when it first arrived, so it is handed over again and never judged here.
+            // whatever armor the copy carries. Two-phase: a committed copy is a duplicate (acked to the mailbox, not handed to the page); a copy
+            // of the same key already in flight is left alone (no delivery, no ack) so the mailbox redelivers it later. The record is committed
+            // only when this copy is stored or delivered and acked, and aborted if it fails before that. A replay of a stored inbox entry was
+            // admitted when it first arrived, so it is handed over again and never judged here.
             val dedupeSendId = if (replay) null else (SenderReceipt.classify(plaintext) as? SenderReceipt.Verdict.Ordinary)?.sendId
-            if (dedupeSendId != null && !InboundSendIdDedupeStore.admit(ctx, s.eoa, from, dedupeSendId)) {
-                Log.i(TAG, "inbound duplicate sendId - not delivered again")
-                if (armorHash.isNotEmpty() && s.ownRouteArmoredPublicKey.contains("BEGIN PGP PUBLIC KEY")) {
-                    postSignedMailboxCommand(
-                        s, s.ownRouteArmoredPublicKey,
-                        JSONObject().put("command", "gossip_delivery_ack").put("armorHash", armorHash),
-                    ) { _, _ -> }
+            var sendIdInFlight = false
+            if (dedupeSendId != null) {
+                when (InboundSendIdDedupeStore.begin(ctx, s.eoa, from, dedupeSendId)) {
+                    InboundSendIdDedupe.Admit.DUPLICATE -> {
+                        Log.i(TAG, "inbound duplicate sendId - not delivered again")
+                        if (armorHash.isNotEmpty() && s.ownRouteArmoredPublicKey.contains("BEGIN PGP PUBLIC KEY")) {
+                            postSignedMailboxCommand(
+                                s, s.ownRouteArmoredPublicKey,
+                                JSONObject().put("command", "gossip_delivery_ack").put("armorHash", armorHash),
+                            ) { _, _ -> }
+                        }
+                        return@verifyEnvelope
+                    }
+                    InboundSendIdDedupe.Admit.IN_FLIGHT -> {
+                        Log.i(TAG, "inbound sendId in flight - left for redelivery")
+                        return@verifyEnvelope
+                    }
+                    InboundSendIdDedupe.Admit.START -> sendIdInFlight = true
                 }
-                return@verifyEnvelope
             }
             // Call control: one signal per frame, from the signed text (InboundCallControl). An admission refusal drops the whole frame.
             // The page-facing tail of the frame: the deferred ack or the emit with its receipts.
             fun deliverFrame(silentBusy: Boolean = false) {
-                if (s.deferAck && armorHash.isNotEmpty()) {
-                    prunePendingAcks(s)
-                    s.pendingAcks[armorHash] = PendingAck(plaintext, from, viaDomain, System.currentTimeMillis(), silentBusy)
-                    // On disk until the app confirms it: survives the page not running.
-                    if (armor.isNotEmpty()) BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)
-                    emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
-                } else {
-                    emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
-                    emitDualReceipts(ctx, s, plaintext, armorHash, from)
+                try {
+                    if (s.deferAck && armorHash.isNotEmpty()) {
+                        prunePendingAcks(s)
+                        s.pendingAcks[armorHash] = PendingAck(plaintext, from, viaDomain, System.currentTimeMillis(), silentBusy)
+                        // On disk until the app confirms it: survives the page not running.
+                        if (armor.isNotEmpty()) BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)
+                        emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
+                    } else {
+                        emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
+                        emitDualReceipts(ctx, s, plaintext, armorHash, from)
+                    }
+                } catch (e: Throwable) {
+                    if (sendIdInFlight && dedupeSendId != null) InboundSendIdDedupeStore.abort(ctx, s.eoa, from, dedupeSendId)
+                    throw e
+                }
+                // Commit point: stored in the inbox (deferred ack) or delivered and acked. Only now is the sendId record written.
+                if (sendIdInFlight && dedupeSendId != null) {
+                    sendIdInFlight = false
+                    InboundSendIdDedupeStore.commit(ctx, s.eoa, from, dedupeSendId)
                 }
             }
             when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays, s.eoa, System.currentTimeMillis())) {

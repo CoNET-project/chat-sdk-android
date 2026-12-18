@@ -11,13 +11,16 @@ import java.io.IOException
  * Inbound dedupe of ordinary chat messages by (recipient account, verified sender, sendId), lowercase addresses.
  *
  * The sender fans one message out to several entries, and each copy may carry other armor, so the armor hash alone does not stop a second
- * delivery, a second notification or a second stored row. This store is consulted after the signature is verified and before the message is
- * handed to the page. Frames without a sendId and call-control frames never reach it.
+ * delivery, a second notification or a second stored row. The check runs after the signature is verified and before the message is handed to
+ * the page. It is two-phase:
+ *  - [begin] answers DUPLICATE when a committed record exists, IN_FLIGHT when another copy of the same key is being handled now, and START
+ *    otherwise (the key is then in flight, in memory only).
+ *  - [commit] runs once the copy is durably stored or delivered and acked. Only then is the record written to the file.
+ *  - [abort] runs when the copy failed before that point. It only removes the in-flight mark; nothing is written.
+ * So a copy that fails part way never blocks a later copy, and a copy that was in flight is never acked or delivered by a second copy.
  *
- * Bounds: at most [limit] records (the oldest go first) and at most [ttlMs] of age. Consequence of a prune: a copy of a message whose record
- * has been pruned is delivered again. The default limit and age are chosen to outlast the mailbox redelivery window in practice.
- *
- * The file is kept in `noBackupFilesDir`. A file that exists but cannot be read is unknown: the store then dedupes in memory only and is
+ * Bounds for committed records: at most [limit] (the oldest go first) and at most [ttlMs] of age. Consequence of a prune: a copy of a message
+ * whose record was pruned is delivered again. A file that exists but cannot be read is unknown: the store then dedupes in memory only and is
  * never written over. Synthetic identifiers only; no key material.
  */
 internal class InboundSendIdDedupe(
@@ -26,23 +29,52 @@ internal class InboundSendIdDedupe(
     private val ttlMs: Long = TTL_MS,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    enum class Admit { START, DUPLICATE, IN_FLIGHT }
+
     private val lock = Any()
     // Insertion order is age order: the first entry is the oldest.
     private val records = LinkedHashMap<String, Long>()
+    private val inFlight = HashSet<String>()
     private var loaded = false
     private var unreadable = false
 
-    /** `true` the first time (recipient, sender, sendId) is seen within the bounds; `false` for a duplicate. Records the first one. */
-    fun admit(recipient: String, sender: String, sendId: String): Boolean = synchronized(lock) {
+    /** Phase 1. START puts the key in flight; the caller must end it with [commit] or [abort]. */
+    fun begin(recipient: String, sender: String, sendId: String): Admit = synchronized(lock) {
         ensureLoaded()
-        val t = now()
-        prune(t)
+        prune(now())
         val key = keyOf(recipient, sender, sendId)
-        if (records.containsKey(key)) return false
-        records[key] = t
+        when {
+            records.containsKey(key) -> Admit.DUPLICATE
+            inFlight.contains(key) -> Admit.IN_FLIGHT
+            else -> {
+                inFlight.add(key)
+                Admit.START
+            }
+        }
+    }
+
+    /** Phase 2: the copy is stored or delivered and acked. Writes the committed record. */
+    fun commit(recipient: String, sender: String, sendId: String) = synchronized(lock) {
+        ensureLoaded()
+        val key = keyOf(recipient, sender, sendId)
+        inFlight.remove(key)
+        records[key] = now()
         while (records.size > limit) records.remove(records.keys.first())
         persist()
-        true
+    }
+
+    /** The copy failed before [commit]: only the in-flight mark goes. Nothing is written. */
+    fun abort(recipient: String, sender: String, sendId: String) = synchronized(lock) {
+        inFlight.remove(keyOf(recipient, sender, sendId))
+    }
+
+    /** One-step form for callers that deliver at once: `true` for a first copy, which is committed; `false` for a duplicate. */
+    fun admit(recipient: String, sender: String, sendId: String): Boolean = when (begin(recipient, sender, sendId)) {
+        Admit.START -> {
+            commit(recipient, sender, sendId)
+            true
+        }
+        else -> false
     }
 
     private fun keyOf(recipient: String, sender: String, sendId: String): String =
@@ -65,8 +97,7 @@ internal class InboundSendIdDedupe(
             val arr = JSONArray(f.readText())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val key = keyOf(o.optString("r"), o.optString("s"), o.optString("d"))
-                records[key] = o.optLong("t")
+                records[keyOf(o.optString("r"), o.optString("s"), o.optString("d"))] = o.optLong("t")
             }
         } catch (e: Exception) {
             unreadable = true
@@ -104,8 +135,18 @@ internal object InboundSendIdDedupeStore {
     private val lock = Any()
     private var instance: InboundSendIdDedupe? = null
 
-    fun admit(context: Context, recipient: String, sender: String, sendId: String): Boolean = synchronized(lock) {
-        val d = instance ?: InboundSendIdDedupe(File(context.applicationContext.noBackupFilesDir, InboundSendIdDedupe.FILE)).also { instance = it }
-        d.admit(recipient, sender, sendId)
+    private fun get(context: Context): InboundSendIdDedupe =
+        instance ?: InboundSendIdDedupe(File(context.applicationContext.noBackupFilesDir, InboundSendIdDedupe.FILE)).also { instance = it }
+
+    fun begin(context: Context, recipient: String, sender: String, sendId: String): InboundSendIdDedupe.Admit = synchronized(lock) {
+        get(context).begin(recipient, sender, sendId)
+    }
+
+    fun commit(context: Context, recipient: String, sender: String, sendId: String) = synchronized(lock) {
+        get(context).commit(recipient, sender, sendId)
+    }
+
+    fun abort(context: Context, recipient: String, sender: String, sendId: String) = synchronized(lock) {
+        get(context).abort(recipient, sender, sendId)
     }
 }

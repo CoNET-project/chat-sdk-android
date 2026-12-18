@@ -96,4 +96,40 @@ class InboundSendIdDedupeTest {
         assertFalse(d.admit(me, alice, "send-1"))
         assertEquals(garbage, f.readText())
     }
+
+    @Test
+    fun aFailedFirstCopyDoesNotBlockTheSecondCopy() {
+        val d = InboundSendIdDedupe(file("failed-first"))
+        assertEquals(InboundSendIdDedupe.Admit.START, d.begin(me, alice, "send-1"))
+        d.abort(me, alice, "send-1")
+        assertEquals(InboundSendIdDedupe.Admit.START, d.begin(me, alice, "send-1"))
+    }
+
+    @Test
+    fun aSecondCopyWhileTheFirstIsInFlightIsNotDelivered() {
+        val d = InboundSendIdDedupe(file("in-flight"))
+        assertEquals(InboundSendIdDedupe.Admit.START, d.begin(me, alice, "send-1"))
+        assertEquals(InboundSendIdDedupe.Admit.IN_FLIGHT, d.begin(me, alice, "send-1"))
+    }
+
+    @Test
+    fun aSecondCopyAfterTheFirstIsCommittedIsADuplicate() {
+        val d = InboundSendIdDedupe(file("committed"))
+        assertEquals(InboundSendIdDedupe.Admit.START, d.begin(me, alice, "send-1"))
+        d.commit(me, alice, "send-1")
+        assertEquals(InboundSendIdDedupe.Admit.DUPLICATE, d.begin(me, alice, "send-1"))
+    }
+
+    @Test
+    fun aCommittedRecordSurvivesARebuildButAnInFlightOneDoesNot() {
+        val f = file("commit-restart")
+        InboundSendIdDedupe(f).let {
+            assertEquals(InboundSendIdDedupe.Admit.START, it.begin(me, alice, "done"))
+            it.commit(me, alice, "done")
+            assertEquals(InboundSendIdDedupe.Admit.START, it.begin(me, alice, "pending"))
+        }
+        val rebuilt = InboundSendIdDedupe(f)
+        assertEquals(InboundSendIdDedupe.Admit.DUPLICATE, rebuilt.begin(me, alice, "done"))
+        assertEquals(InboundSendIdDedupe.Admit.START, rebuilt.begin(me, alice, "pending"))
+    }
 }

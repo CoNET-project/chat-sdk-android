@@ -20,7 +20,7 @@ class InboundSendIdWiringGuardTest {
 
     @Test
     fun theDedupeSitsAfterTheVerifiedSenderAndBeforeTheCallControl() {
-        val at = module.indexOf("InboundSendIdDedupeStore.admit(ctx, s.eoa, from, dedupeSendId)")
+        val at = module.indexOf("InboundSendIdDedupeStore.begin(ctx, s.eoa, from, dedupeSendId)")
         val verified = module.indexOf("if (from.isNullOrEmpty()) {")
         val control = module.indexOf("when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays")
         assertTrue(at > 0)
@@ -37,9 +37,23 @@ class InboundSendIdWiringGuardTest {
 
     @Test
     fun aDuplicateIsStillAckedToTheMailbox() {
-        val start = module.indexOf("if (dedupeSendId != null && !InboundSendIdDedupeStore.admit(")
+        val start = module.indexOf("when (InboundSendIdDedupeStore.begin(ctx, s.eoa, from, dedupeSendId))")
         val end = module.indexOf("return@verifyEnvelope", start)
         assertTrue(start > 0 && end > start)
         assertTrue(module.substring(start, end).contains("\"gossip_delivery_ack\""))
+    }
+
+    @Test
+    fun theRecordIsCommittedOnlyAfterTheInboxStoreOrDeliveryAndAbortedOnFailure() {
+        val start = module.indexOf("private fun deliverFrame") .takeIf { it >= 0 } ?: module.indexOf("fun deliverFrame(silentBusy: Boolean = false)")
+        val end = module.indexOf("when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays", start)
+        assertTrue(start > 0 && end > start)
+        val body = module.substring(start, end)
+        val store = body.indexOf("BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)")
+        val commit = body.indexOf("InboundSendIdDedupeStore.commit(ctx, s.eoa, from, dedupeSendId)")
+        val abort = body.indexOf("InboundSendIdDedupeStore.abort(ctx, s.eoa, from, dedupeSendId)")
+        assertTrue(store > 0)
+        assertTrue(commit > store)
+        assertTrue(abort > 0 && abort < commit)
     }
 }
