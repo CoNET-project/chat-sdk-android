@@ -4686,6 +4686,13 @@ object BeamioConetChatModule {
             }
             // Call control: one signal per frame, from the signed text (InboundCallControl). An admission refusal drops the whole frame.
             // The page-facing tail of the frame: the deferred ack or the emit with its receipts.
+            // Ends this copy's in-flight mark when it leaves without delivery. Idempotent; a no-op unless the copy was started.
+            fun abortSendIdInFlight() {
+                if (sendIdInFlight && dedupeSendId != null) {
+                    sendIdInFlight = false
+                    InboundSendIdDedupeStore.abort(ctx, s.eoa, from, dedupeSendId)
+                }
+            }
             fun deliverFrame(silentBusy: Boolean = false) {
                 try {
                     if (s.deferAck && armorHash.isNotEmpty()) {
@@ -4699,7 +4706,7 @@ object BeamioConetChatModule {
                         emitDualReceipts(ctx, s, plaintext, armorHash, from)
                     }
                 } catch (e: Throwable) {
-                    if (sendIdInFlight && dedupeSendId != null) InboundSendIdDedupeStore.abort(ctx, s.eoa, from, dedupeSendId)
+                    abortSendIdInFlight()
                     throw e
                 }
                 // Commit point: stored in the inbox (deferred ack) or delivered and acked. Only now is the sendId record written.
@@ -4709,7 +4716,7 @@ object BeamioConetChatModule {
                 }
             }
             when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays, s.eoa, System.currentTimeMillis())) {
-                is InboundCallControl.Outcome.Refused -> { seenArmor.forget(armorHash); return@verifyEnvelope }
+                is InboundCallControl.Outcome.Refused -> { abortSendIdInFlight(); seenArmor.forget(armorHash); return@verifyEnvelope }
                 is InboundCallControl.Outcome.Deliver -> if (d.type == "voice_call_offer_v1") {
                     // The caller key judgement follows the admitted offer. Until its verdict the frame is neither delivered nor receipted.
                     // A verdict that does not pass ends the call inside the flow (and the shell is told); nothing reaches the page.
@@ -4747,7 +4754,10 @@ object BeamioConetChatModule {
                                     }
                                 },
                             ) { verdict ->
-                                if (!verdict.passed) return@request
+                                if (!verdict.passed) {
+                                    abortSendIdInFlight()
+                                    return@request
+                                }
                                 // After busy + key: infrastructure relay check (A1-1). Wire already retained the offer.
                                 val offerObj = runCatching {
                                     signalJson?.let { JSONObject(it) }
@@ -4756,7 +4766,10 @@ object BeamioConetChatModule {
                                     val relayOk = offerObj != null &&
                                         VoiceV4Wire.offerRelayKeyCheckPasses(offerObj, s.eoa)
                                     main.post {
-                                        if (currentSession() !== s) return@post
+                                        if (currentSession() !== s) {
+                                            abortSendIdInFlight()
+                                            return@post
+                                        }
                                         if (!relayOk) {
                                             VoiceV4CallStage.markEnded(d.callId, d.sessionId)
                                             try {
@@ -4782,6 +4795,7 @@ object BeamioConetChatModule {
                             }
                         },
                     )
+                    // handed to the async judgement: its own exits abort; a delivery commits or aborts in deliverFrame.
                     return@verifyEnvelope
                 } else main.post {
                     try {

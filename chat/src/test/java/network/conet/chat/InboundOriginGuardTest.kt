@@ -96,7 +96,7 @@ class InboundOriginGuardTest {
         assertEquals("forget at verify failure, unknown voice type and refusal", 3, count(b, "seenArmor.forget(armorHash)"))
         assertTrue(
             "refusal forgets before it returns",
-            b.contains("is InboundCallControl.Outcome.Refused -> { seenArmor.forget(armorHash); return@verifyEnvelope }"),
+            b.contains("is InboundCallControl.Outcome.Refused -> { abortSendIdInFlight(); seenArmor.forget(armorHash); return@verifyEnvelope }"),
         )
     }
 

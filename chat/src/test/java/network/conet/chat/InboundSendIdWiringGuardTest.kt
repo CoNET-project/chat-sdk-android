@@ -51,9 +51,31 @@ class InboundSendIdWiringGuardTest {
         val body = module.substring(start, end)
         val store = body.indexOf("BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)")
         val commit = body.indexOf("InboundSendIdDedupeStore.commit(ctx, s.eoa, from, dedupeSendId)")
-        val abort = body.indexOf("InboundSendIdDedupeStore.abort(ctx, s.eoa, from, dedupeSendId)")
+        val abort = body.indexOf("abortSendIdInFlight()")
+        assertTrue(module.contains("InboundSendIdDedupeStore.abort(ctx, s.eoa, from, dedupeSendId)"))
         assertTrue(store > 0)
         assertTrue(commit > store)
         assertTrue(abort > 0 && abort < commit)
+    }
+
+    @Test
+    fun everyExitAfterTheSendIdStartAbortsOrDelivers() {
+        // Region: from deliverFrame to the end of handleInbound. The DUPLICATE and IN_FLIGHT returns sit before it and are not in scope.
+        val start = module.indexOf("            fun deliverFrame(silentBusy: Boolean = false) {")
+        val end = module.indexOf("private fun emitInboundMessage", start)
+        assertTrue(start > 0 && end > start)
+        val region = module.substring(start, end)
+        val exits = Regex("return@(verifyEnvelope|request|post)").findAll(region).toList()
+        assertTrue(exits.isNotEmpty())
+        for (m in exits) {
+            val before = region.substring(0, m.range.first)
+            val prev = before.trimEnd().lines().last().trim()
+            // Exits right after a delivery: deliverFrame commits or aborts on its own.
+            if (prev.startsWith("deliverFrame(")) continue
+            // Handed to the async judgement: its own exits abort.
+            if (prev.startsWith("// handed to the async judgement")) continue
+            val window = before.takeLast(240)
+            assertTrue("exit at offset ${m.range.first} has no abortSendIdInFlight() before it", window.contains("abortSendIdInFlight()"))
+        }
     }
 }
