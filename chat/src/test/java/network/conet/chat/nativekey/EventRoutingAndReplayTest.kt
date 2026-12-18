@@ -349,7 +349,8 @@ class EventRoutingAndReplayTest {
     @Test
     fun everyReplyOnlyCommandThatThrowsAnswersNotReadyOnItsOwnEmitAndTheChatEmitGetsNothing() {
         // r10: the candidate reply-only list has ten names (two added with the chat image and mailbox probe commands).
-        assertEquals("the ten reply-only commands", 10, replyOnlyNames.size)
+        // chatFileUpload joins the reply-only list, so the count is eleven.
+        assertEquals("the eleven reply-only commands", 11, replyOnlyNames.size)
         for ((i, name) in replyOnlyNames.withIndex()) {
             val r = EventRouter()
             val chat = Sink(); val own = Sink()

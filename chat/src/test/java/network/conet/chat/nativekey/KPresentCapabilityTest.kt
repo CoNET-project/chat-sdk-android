@@ -24,7 +24,7 @@ class KPresentCapabilityTest {
         // The kPresent name is added after the production names; the QA-only names keep their own gating.
         val base = listOf(
             "identity.provision", "signing.local", "lifecycle.daemon", "inbound.deferAck", "history.v2", "call.control", "voice.delegated",
-            "presence.query", "mailbox.command", "send.mailboxWrap", "mailbox.probe.sign.v1", "chat.imageUpload.v1", "history.local.v1", "history.page.v1",
+            "presence.query", "mailbox.command", "send.mailboxWrap", "mailbox.probe.sign.v1", "chat.imageUpload.v1", "chat.fileUpload.v1", "history.local.v1", "history.page.v1",
             "layout.cache.v1",
         )
         assertEquals(base + "identity.kpresent.v1", BeamioConetChatProtocol.CAPABILITIES.take(base.size + 1))

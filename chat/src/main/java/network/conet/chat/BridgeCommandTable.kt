@@ -24,7 +24,7 @@ internal object BridgeCommandTable {
 
     /** The `when (type)` table of [BeamioConetChatModule] (dispatch). */
     val DISPATCH: Set<String> = setOf(
-        "ackInbound", "clearIdentity", "deriveSubkeys", "destroy", "ephemeralSign", "gossipSign", "hello", MailboxProbe.NAME, ChatImageUpload.NAME,
+        "ackInbound", "clearIdentity", "deriveSubkeys", "destroy", "ephemeralSign", "gossipSign", "hello", MailboxProbe.NAME, ChatImageUpload.NAME, ChatImageUpload.FILE_NAME,
         "historyAppend", "historyClearCache", "historyFullSync", "historyImportBatch", "historyLoad", "historyLoadOlder",
         "historyOpenConversation", "historyRead", "historyReportLayout", "historySign", "historyVerifyImport", "init",
         "issueGroupRoster", "issueGroupTombstone", "mailboxCommand", "nativeAccountCreateOpen",

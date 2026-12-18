@@ -43,7 +43,7 @@ object BeamioConetChatProtocol {
         "presence.query",
         "mailbox.command",
         "send.mailboxWrap",
-        MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY,
+        MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY, ChatImageUpload.FILE_CAPABILITY,
         "history.local.v1",
         "history.page.v1",
         "layout.cache.v1",

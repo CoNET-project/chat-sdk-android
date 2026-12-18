@@ -148,11 +148,13 @@ class BridgeCommandTableTest {
         // 58 registered names before the two new commands; 60 with nativeIdentityCheck and uiLockState (both in table-T v3).
         // D91 cont.5: removed passcodeProvision/Unlock/Status/Change/Disable from the registered set (−3 from prior 64 when Status left GATE_STATUS and two were already off DISPATCH in intermediate trees; pin current exact count).
         // r10: 63 registered names (mailboxProbeSign and chatImageUpload are in the candidate table; table-T v3 does not list chatImageUpload yet).
-        assertEquals(63, exact.size)
+        // chatFileUpload (SDK 0.2.52 onward) adds one registered name: 64.
+        assertEquals(64, exact.size)
         // r2.5.1: table-T is re-pinned (69 names, pwaWalletSync and nativeMnemonicPreread included); no exception.
         // r10b (coordinator d): chatImageUpload is registered but not yet listed in the published table-T v3 (spec/table-T.v3.json is a versioned
         // reference and is not edited in place). It stays in this explicit list until a new table version lists it; then remove it here.
-        val v4BridgeNames = setOf("voiceEphemeralPrepare", "voiceEphemeralForget", "chatImageUpload")
+        // chatFileUpload is registered but not yet listed in table-T v3; same treatment as chatImageUpload above.
+        val v4BridgeNames = setOf("voiceEphemeralPrepare", "voiceEphemeralForget", "chatImageUpload", "chatFileUpload")
         val outside = (exact + BridgeCommandTable.CHAT_CHANNEL_SHELL_RECORD).filter { it !in t && it !in v4BridgeNames }
         assertTrue("registered names outside table-T: $outside", outside.isEmpty())
         assertTrue("T1 names are in table-T", t.containsAll(setOf("identityPublic", "historyDeleteMessage", "historyDeleteConversation", "pgpIdentityCreate", "pgpRestore", "pgpRestoreEvaluate", "pgpMigrate")))

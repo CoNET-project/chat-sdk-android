@@ -375,7 +375,7 @@ object BeamioConetChatModule {
      * page-record commands.
      */
     internal val REPLY_ONLY_COMMANDS: Set<String> = setOf(
-        MailboxProbe.NAME, ChatImageUpload.NAME,
+        MailboxProbe.NAME, ChatImageUpload.NAME, ChatImageUpload.FILE_NAME,
         "pwaWalletSync", "nativeMnemonicPreread", "pwaEmptySignal",
         "nativeRepairProvide",
         "shellRecordRead", "shellRecordWrite", "voiceEphemeralPrepare", "voiceEphemeralForget",
@@ -427,7 +427,13 @@ object BeamioConetChatModule {
     }
 
     fun handleImageUpload(context: Context, body: JSONObject, page: ChatImageDocument, emit: (JSONObject)->Unit) {
-        if (body.opt("type") == ChatImageUpload.NAME && page.active()) handleCommand(context,body,ImageSink(page,emit))
+        // chatImageUpload and chatFileUpload each run on their own lane of the document: separate tickets, reqId sets and engines.
+        val lane = when (body.opt("type")) {
+            ChatImageUpload.NAME -> page
+            ChatImageUpload.FILE_NAME -> page.fileLane
+            else -> null
+        }
+        if (lane != null && lane.active()) handleCommand(context,body,ImageSink(lane,emit))
     }
 
     fun handleCommand(context: Context, body: JSONObject, emit: (JSONObject) -> Unit) {
@@ -442,7 +448,7 @@ object BeamioConetChatModule {
             // emitted INSIDE the router's scope, so a page sync command's not_ready reaches its own emit, not the chat emit.
             val caller = when(type) {
                 MailboxProbe.NAME -> ProbeReply(emit)
-                ChatImageUpload.NAME -> ProbeReply(emit,(emit as? ImageSink)?.page)
+                ChatImageUpload.NAME, ChatImageUpload.FILE_NAME -> ProbeReply(emit,(emit as? ImageSink)?.page)
                 else -> emit
             }
             router.commandGuarded(type in REPLY_ONLY_COMMANDS, caller, reqId, onException = { e ->
@@ -856,7 +862,8 @@ object BeamioConetChatModule {
             "walletAddress" -> walletAddressCommand(body)
             "nativeIdentityCheck" -> nativeIdentityCheckCommand(body)
             "uiLockState" -> uiLockStateCommand(body)
-            ChatImageUpload.NAME -> {
+            // "chatFileUpload" is written as a literal so BridgeCommandTableTest reads it from this arm (it reads the arrow lines by name).
+            ChatImageUpload.NAME, "chatFileUpload" -> {
                 val page=caller?.page
                 val owner=caller?.account
                 val rid=echoId(body)

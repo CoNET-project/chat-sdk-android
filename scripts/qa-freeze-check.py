@@ -401,13 +401,27 @@ def reflection_hits(root):
     return hits
 
 
+NATIVE_CPP_PREFIX = "chat/src/main/cpp/"
+NATIVE_CPP_SUFFIXES = (".c", ".h")
+WS_GUARD_PATH = "chat/src/main/assets/ChatCrypto/ws-guard.js"
+
+
+def legacy_scan_target(rel):
+    """Exact legacy-marker scan targets: existing extensions, own native .c/.h under cpp/, and one named JS file."""
+    if rel.endswith((".kt", ".java", ".xml", ".json", ".txt")):
+        return True
+    if rel.startswith(NATIVE_CPP_PREFIX) and rel.endswith(NATIVE_CPP_SUFFIXES):
+        return True
+    return rel == WS_GUARD_PATH
+
+
 def legacy_marker_hits(root, cfg):
     hits = []
     segments = {str(x).lower() for x in cfg.get("segment_words", [])}
     exact = {str(x) for group in cfg.get("exact", {}).values() for x in group}
     token_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     for rel in files_under(root, "chat/src/main/"):
-        if not rel.endswith((".kt", ".java", ".xml", ".json", ".txt")):
+        if not legacy_scan_target(rel):
             continue
         text = get_text(root, rel)
         code = code_only(text)

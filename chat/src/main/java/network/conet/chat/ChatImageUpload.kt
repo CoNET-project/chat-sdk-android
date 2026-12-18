@@ -8,24 +8,34 @@ import javax.net.ssl.HttpsURLConnection
 import org.bouncycastle.crypto.digests.KeccakDigest
 import java.util.Base64
 // One instance per verified document and account generation; serialized off main thread.
-internal class ChatImageUpload(private val directory: File) : AutoCloseable {
+internal class ChatImageUpload(private val directory: File, private val name: String = NAME) : AutoCloseable {
  companion object {
   const val NAME="chatImageUpload"; const val CAPABILITY="chat.imageUpload.v1"
+  // chatFileUpload (chat.fileUpload.v1): the same wire and engine as the image command, plus a kind field (pdf or video only).
+  const val FILE_NAME="chatFileUpload"; const val FILE_CAPABILITY="chat.fileUpload.v1"
   private const val CHUNK=32768
   private const val MAX_TOTAL=240L*1024*1024
   private const val MAX_SAFE=9007199254740991L
   private const val MAX_RECENT=32
   private val HEAD="data:application/octet-stream;base64,".toByteArray(Charsets.US_ASCII)
   private val COMMON=setOf("type","op","uploadId","owner","peer","total","digest","reqId")
-  fun isCancel(body:JSONObject):Boolean=body.opt("type")==NAME && body.opt("op")=="cancel" &&
-   body.keys().asSequence().toSet()==COMMON && listOf("reqId","total").all{body.opt(it) is Int || body.opt(it) is Long}
-  private val CHUNK_KEYS=COMMON+setOf("offset","data")
+  private val FILE_COMMON=COMMON+setOf("kind")
+  private val FILE_KINDS=setOf("pdf","video")
+  /** The kind of a file command body, or null when it is missing or not one of pdf and video. */
+  fun fileKind(body:JSONObject):String? = (body.opt("kind") as? String)?.takeIf{it in FILE_KINDS}
+  fun isCancel(body:JSONObject, name:String=NAME):Boolean {
+   val common=if(name==FILE_NAME) FILE_COMMON else COMMON
+   return body.opt("type")==name && body.opt("op")=="cancel" &&
+    body.keys().asSequence().toSet()==common && listOf("reqId","total").all{body.opt(it) is Int || body.opt(it) is Long} &&
+    (name!=FILE_NAME || fileKind(body)!=null)
+  }
+  private val CHUNK_EXTRA=setOf("offset","data")
   private val OPS=setOf("begin","chunk","finish","cancel")
   private val ADDR=Regex("0x[0-9a-f]{40}")
   private val DIGEST=Regex("0x[0-9a-f]{64}")
   private val UPLOAD_ID=Regex("[0-9a-f]{32}")
  }
- private class Meta(val uploadId:String, val owner:String, val peer:String, val total:Long, val digest:String)
+ private class Meta(val uploadId:String, val owner:String, val peer:String, val total:Long, val digest:String, val kind:String?)
  private var meta:Meta?=null
  private var buffer: ImageSpool? = null
  private val recent=ArrayDeque<String>()
@@ -36,9 +46,9 @@ internal class ChatImageUpload(private val directory: File) : AutoCloseable {
   val n=when(v){ is Int->v.toLong(); is Long->v; else->return null }
   return if(n in range) n else null
  }
- private fun requireActive(id:String, owner:String, peer:String, total:Long, digestHex:String):Meta{
+ private fun requireActive(id:String, owner:String, peer:String, total:Long, digestHex:String, kind:String?):Meta{
   val m=meta ?: invalid()
-  if(m.uploadId!=id||m.owner!=owner||m.peer!=peer||m.total!=total||m.digest!=digestHex) invalid()
+  if(m.uploadId!=id||m.owner!=owner||m.peer!=peer||m.total!=total||m.digest!=digestHex||m.kind!=kind) invalid()
   return m
  }
  override fun close(){buffer?.close();buffer=null;meta=null}
@@ -60,8 +70,10 @@ internal class ChatImageUpload(private val directory: File) : AutoCloseable {
   if(!current()) stale()
   val op=body.opt("op") as? String ?: invalid()
   if(op !in OPS) invalid()
-  if(body.keys().asSequence().toSet()!=(if(op=="chunk") CHUNK_KEYS else COMMON)) invalid()
-  if(body.opt("type")!=NAME) invalid()
+  val common=if(name==FILE_NAME) FILE_COMMON else COMMON
+  if(body.keys().asSequence().toSet()!=(if(op=="chunk") common+CHUNK_EXTRA else common)) invalid()
+  if(body.opt("type")!=name) invalid()
+  val kind=if(name==FILE_NAME) (fileKind(body) ?: invalid()) else null
   integer(body.opt("reqId"),1L..MAX_SAFE) ?: invalid()
   val uploadId=body.opt("uploadId") as? String ?: invalid()
   if(!UPLOAD_ID.matches(uploadId)) invalid()
@@ -75,14 +87,14 @@ internal class ChatImageUpload(private val directory: File) : AutoCloseable {
   return when(op){
    "begin"->{
     if(meta!=null||uploadId in recent) invalid()
-    meta=Meta(uploadId,bodyOwner,peer,total,digestHex)
+    meta=Meta(uploadId,bodyOwner,peer,total,digestHex,kind)
     buffer=ImageSpool(directory)
     recent.addLast(uploadId)
     if(recent.size>MAX_RECENT) recent.removeFirst()
     JSONObject().put("received",0L)
    }
    "chunk"->{
-    requireActive(uploadId,bodyOwner,peer,total,digestHex)
+    requireActive(uploadId,bodyOwner,peer,total,digestHex,kind)
     val offset=integer(body.opt("offset"),0L..MAX_TOTAL) ?: invalid()
     val spool=buffer ?: invalid()
     if(offset!=spool.size().toLong()) invalid()
@@ -96,7 +108,7 @@ internal class ChatImageUpload(private val directory: File) : AutoCloseable {
     JSONObject().put("received",spool.size().toLong())
    }
    "finish"->{
-    val m=requireActive(uploadId,bodyOwner,peer,total,digestHex)
+    val m=requireActive(uploadId,bodyOwner,peer,total,digestHex,kind)
     val spool=buffer ?: invalid()
     if(spool.size().toLong()!=m.total) invalid()
     val fragmentHash=try {
@@ -109,7 +121,7 @@ internal class ChatImageUpload(private val directory: File) : AutoCloseable {
     JSONObject().put("received",m.total).put("fragmentHash",fragmentHash)
    }
    "cancel"->{
-    requireActive(uploadId,bodyOwner,peer,total,digestHex)
+    requireActive(uploadId,bodyOwner,peer,total,digestHex,kind)
     meta=null
     close()
     JSONObject().put("received",0L)
@@ -142,7 +154,7 @@ internal class ImageSpool(directory: File):AutoCloseable {
 }
 
 internal class ImageTicket(body:JSONObject,val owner:String,val valid:()->Boolean){
- private val binding=listOf("owner","peer","digest","total","uploadId").associateWith{body.opt(it)}
+ private val binding=(listOf("owner","peer","digest","total","uploadId")+(if(body.has("kind")) listOf("kind") else emptyList())).associateWith{body.opt(it)}
  private val deadline=System.nanoTime()+300_000_000_000L
  private var active:HttpsURLConnection?=null
  @Volatile private var stopped=false
@@ -222,7 +234,11 @@ internal class ImageWire(private val ticket:ImageTicket){
 }
 
 // Each instance belongs to one main document. Revocation never queues behind upload.
-class ChatImageDocument(private val documentCurrent:()->Boolean) {
+class ChatImageDocument internal constructor(private val documentCurrent:()->Boolean, private val name:String) {
+ constructor(documentCurrent:()->Boolean) : this(documentCurrent, ChatImageUpload.NAME)
+ // The chatFileUpload lane of the same document: its own tickets, reqId set and engine. Null on the file lane itself.
+ internal val fileLane: ChatImageDocument? =
+  if(name==ChatImageUpload.NAME) ChatImageDocument(documentCurrent, ChatImageUpload.FILE_NAME) else null
  private val worker=java.util.concurrent.Executors.newSingleThreadExecutor()
  private val seen=HashSet<Long>()
  private var transfer:ChatImageUpload?=null
@@ -235,6 +251,7 @@ class ChatImageDocument(private val documentCurrent:()->Boolean) {
   job?.abort(); job=null
   worker.execute{transfer?.close();transfer=null}
   worker.shutdown()
+  fileLane?.invalidate()
  }
  @Synchronized internal fun process(directory:File,body:JSONObject,account:String,current:()->Boolean,
                                    sign:()->String,reply:(JSONObject?)->Unit){
@@ -254,13 +271,13 @@ class ChatImageDocument(private val documentCurrent:()->Boolean) {
   val token=job
   if(token==null || !token.matches(body) || token.owner!=account){reply(null);return}
   if(op=="cancel"){
-   if(!ChatImageUpload.isCancel(body)){reply(null);return}
+   if(!ChatImageUpload.isCancel(body,name)){reply(null);return}
    job=null;token.abort()
    worker.execute{transfer?.close();transfer=null}
    reply(JSONObject().put("received",0));return
   }
   worker.execute{
-   val engine=transfer ?: ChatImageUpload(directory).also{transfer=it}
+   val engine=transfer ?: ChatImageUpload(directory,name).also{transfer=it}
    val answer=runCatching {
     engine.handle(body, account, {token.current() && current()}) { spool, hash ->
      ImageWire(token).upload(spool,hash,sign)
