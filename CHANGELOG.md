@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.53
+
+- Accept the `chatFileUpload` command for PDF and video files, and declare `chat.fileUpload.v1` in the hello capability list.
+- Freeze checker also scans native C and header sources under `chat/src/main/cpp/` and the `ChatCrypto/ws-guard.js` file by exact path; rules and baseline unchanged.
+- Bump the Android chat SDK version to 0.2.53. No tag and no Maven artifacts are committed.
+
 ## 0.2.52
 
 - Rebuild the Opus native libraries from the in-repo `native/opus` sources; `libbeamio_opus.so` is byte-identical to the previous build, `libbeamio_opus_jni.so` is rebuilt (see `native/opus/SOURCE.md`).

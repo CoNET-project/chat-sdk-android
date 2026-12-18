@@ -148,7 +148,7 @@ class BridgeCommandTableTest {
         // 58 registered names before the two new commands; 60 with nativeIdentityCheck and uiLockState (both in table-T v3).
         // D91 cont.5: removed passcodeProvision/Unlock/Status/Change/Disable from the registered set (−3 from prior 64 when Status left GATE_STATUS and two were already off DISPATCH in intermediate trees; pin current exact count).
         // r10: 63 registered names (mailboxProbeSign and chatImageUpload are in the candidate table; table-T v3 does not list chatImageUpload yet).
-        // chatFileUpload (SDK 0.2.52 onward) adds one registered name: 64.
+        // chatFileUpload (SDK 0.2.53 onward) adds one registered name: 64.
         assertEquals(64, exact.size)
         // r2.5.1: table-T is re-pinned (69 names, pwaWalletSync and nativeMnemonicPreread included); no exception.
         // r10b (coordinator d): chatImageUpload is registered but not yet listed in the published table-T v3 (spec/table-T.v3.json is a versioned

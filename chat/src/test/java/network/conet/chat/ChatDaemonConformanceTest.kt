@@ -44,7 +44,7 @@ class ChatDaemonConformanceTest {
         // r10b (coordinator c): the spec copy is not edited and does not list the two chat-daemon names below; every build declares them,
         // so they are inserted into the vector list right after send.mailboxWrap, where CAPABILITIES declares them.
         val vectorNames = strings(android.getJSONArray("capabilities")).toMutableList()
-        // chat.fileUpload.v1 (SDK 0.2.52 onward) is declared by every build next to chat.imageUpload.v1 and is not in the spec copy either.
+        // chat.fileUpload.v1 (SDK 0.2.53 onward) is declared by every build next to chat.imageUpload.v1 and is not in the spec copy either.
         vectorNames.addAll(vectorNames.indexOf("send.mailboxWrap") + 1, listOf(MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY, ChatImageUpload.FILE_CAPABILITY))
         val expected = vectorNames + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) +
             listOf("wallet.credential.v1")
