@@ -109,12 +109,16 @@ internal class EntryPoolCore(
     private val http: EntryHttp,
     private val probes: ExecutorService,
     private val liveProbes: ExecutorService = probes,
+    /** Receives a fixed reason name when plain HTTP is not used for a node, once per change. */
+    private val plainLog: (String) -> Unit = {},
 ) : EntryOutcomeSink {
     private data class Entry(val ip: String, val domain: String, val transport: EntryTransport, val latencyMs: Int, val checkedAt: Long)
 
     internal val transport = EntryTransportState(clock)
     private val ready = ConcurrentHashMap<String, Entry>()
     private val ipOfDomain = ConcurrentHashMap<String, String>()
+    private val reasonNoted = ConcurrentHashMap<String, String>()
+    @Volatile private var lastPlainFailKind: EntryFailureKind? = null
     private val recent = ArrayDeque<String>()
     private val lock = Any()
 
@@ -142,18 +146,41 @@ internal class EntryPoolCore(
     }
 
     /**
-     * Transports to try for [domain] at [ip] in order. Plain HTTP only for a public IPv4 address with a
-     * verified table and no degrade; IPv6 is reached over HTTPS only.
+     * Transports to try for [domain] at [ip] in order. Same rule as iOS: https only while the table is unverified,
+     * the IP is IPv6, or the node or network is degraded. Otherwise the transport the last probe found is used,
+     * and plain HTTP first when the node was never probed. A failed plain probe is not a degrade.
      */
     fun plan(domain: String, ip: String, verified: Boolean, singleAttempt: Boolean): List<EntryTransport> {
         val d = BeamioSiEndpoint.host(domain) ?: return emptyList()
-        val plainOk = verified && transport.httpAllowed(d) && !ip.contains(':')
+        val degraded = !verified || ip.contains(':') || !transport.httpAllowed(d)
+        val probedHttps = ready[d]?.transport == EntryTransport.HTTPS_DOMAIN
+        val plainOk = !degraded && !probedHttps
+        noteReason(d, if (plainOk) null else plainBlockReason(ip, verified, degraded))
         val all = if (plainOk) {
             listOf(EntryTransport.HTTP_IP, EntryTransport.HTTPS_DOMAIN)
         } else {
             listOf(EntryTransport.HTTPS_DOMAIN)
         }
         return if (singleAttempt) all.take(1) else all
+    }
+
+    /** Fixed name for why plain HTTP is not used now. Never carries an IP, a domain or an account. */
+    private fun plainBlockReason(ip: String, verified: Boolean, degraded: Boolean): String = when {
+        ip.isBlank() -> "no_ip"
+        !verified -> "unverified_table"
+        ip.contains(':') || !isPublicUnicastIp(ip) -> "not_public_ipv4"
+        degraded && transport.globalDown() -> "global_degraded"
+        degraded -> "node_degraded"
+        else -> "probed_https"
+    }
+
+    /** Logs a change of the reason only; a null reason means plain HTTP is allowed. */
+    private fun noteReason(d: String, reason: String?) {
+        if (reason == null) {
+            if (reasonNoted.remove(d) != null) plainLog("plain_allowed")
+            return
+        }
+        if (reasonNoted.put(d, reason) != reason) plainLog(reason)
     }
 
     fun acquire(roster: EntryRoster, req: EntryAcquireRequest): EntryAcquireResult {
@@ -240,6 +267,12 @@ internal class EntryPoolCore(
         if (report.failureKind == EntryFailureKind.BUSINESS_ERROR) return
         when (report.transport) {
             EntryTransport.HTTP_IP -> {
+                report.failureKind?.let { kind ->
+                    if (kind != lastPlainFailKind) {
+                        lastPlainFailKind = kind
+                        plainLog("plain_send_failed kind=${kind.name}")
+                    }
+                }
                 transport.markHttpDown(d)
                 transport.noteTransport(d, EntryTransport.HTTPS_DOMAIN)
             }
@@ -333,10 +366,12 @@ internal class EntryPoolCore(
     /**
      * Rule: `GET http://<IP>/` first when the table is verified and the domain is not degraded,
      * then `GET https://<domain>/` (2xx or 4xx passes). Returns the passing transport and its latency.
+     *
+     * A failed plain probe only decides the transport of this probe. It does not degrade the node and does
+     * not count toward the global rule: only a real send over plain HTTP records a plain failure (as on iOS).
      */
     private fun probe(node: BeamioChatPgpStore.SiNode, verified: Boolean): Entry? {
         val d = node.domain
-        var httpFailed = false
         if (verified && transport.httpAllowed(d) && !node.ip.contains(':')) {
             val url = httpIpUrl(node.ip, "/")
             if (url != null) {
@@ -345,8 +380,6 @@ internal class EntryPoolCore(
                 if (code in 200..299) {
                     return Entry(node.ip, d, EntryTransport.HTTP_IP, (clock() - started).toInt(), clock())
                 }
-                httpFailed = true
-                if (!offline) transport.markHttpDown(d)
             }
         }
         val url = BeamioSiEndpoint.probeUrl(d)
@@ -357,7 +390,6 @@ internal class EntryPoolCore(
         val started = clock()
         val code = http.get(url, EntryTransportRules.PROBE_MS)
         if (code in 200..299 || code in 400..499) {
-            if (httpFailed) transport.rescued(d)
             return Entry(node.ip, d, EntryTransport.HTTPS_DOMAIN, (clock() - started).toInt(), clock())
         }
         // While offline a failed probe says nothing about the node.

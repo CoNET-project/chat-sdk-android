@@ -120,14 +120,17 @@ internal sealed class Attempt {
     data class Failed(val kind: EntryFailureKind) : Attempt()
 }
 
-/** Classification. Plain HTTP answers that are not the node's own JSON are interception or redirects. */
+/**
+ * Classification. A plain HTTP 2xx is the node's answer unless its body starts with markup: the node sends its JSON
+ * under Content-Type text/html, so the header is not judged.
+ */
 internal fun classifyReply(transport: EntryTransport, raw: RawReply): Attempt = when (raw) {
     RawReply.NotSent -> Attempt.Failed(EntryFailureKind.NOT_SENT)
     RawReply.Uncertain -> Attempt.Failed(EntryFailureKind.UNCERTAIN)
     is RawReply.Answer -> when {
         raw.status in 300..399 -> Attempt.Failed(EntryFailureKind.REDIRECT)
         transport == EntryTransport.HTTP_IP -> when {
-            raw.status in 200..299 && looksLikeHtml(raw) -> Attempt.Failed(EntryFailureKind.INTERCEPTED)
+            raw.status in 200..299 && raw.text.trimStart().startsWith("<") -> Attempt.Failed(EntryFailureKind.INTERCEPTED)
             raw.status in 200..299 -> Attempt.Answered(raw.status, raw.text)
             isJson(raw.text) -> Attempt.Answered(raw.status, raw.text)
             else -> Attempt.Failed(EntryFailureKind.INTERCEPTED)
@@ -136,11 +139,6 @@ internal fun classifyReply(transport: EntryTransport, raw: RawReply): Attempt = 
         isJson(raw.text) -> Attempt.Answered(raw.status, raw.text)
         else -> Attempt.Failed(EntryFailureKind.HTTP_ERROR)
     }
-}
-
-private fun looksLikeHtml(raw: RawReply.Answer): Boolean {
-    if (raw.contentType.lowercase(Locale.ROOT).startsWith("text/html")) return true
-    return raw.text.trimStart().startsWith("<")
 }
 
 internal fun isJson(text: String): Boolean {
@@ -255,6 +253,9 @@ internal class EntryTransportState(private val clock: () -> Long) {
         val now = clock()
         now >= globalHttpDownUntil && (httpDownUntil[domain] ?: 0L) <= now
     }
+
+    /** True while the global plain-HTTP window is open. */
+    fun globalDown(): Boolean = synchronized(lock) { clock() < globalHttpDownUntil }
 
     fun markHttpDown(domain: String) = synchronized(lock) {
         httpDownUntil[domain] = clock() + EntryTransportRules.DOWN_MS

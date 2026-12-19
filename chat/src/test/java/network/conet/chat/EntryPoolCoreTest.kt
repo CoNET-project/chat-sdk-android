@@ -95,12 +95,13 @@ class EntryPoolCoreTest {
         assertEquals(DOMAIN_1, r.entry!!.domain)
     }
 
-    @Test fun plainHttpFailureDegradesToHttpsAndKeepsTheNode() {
+    @Test fun plainRootProbeFailureFallsBackToHttpsForThatProbeOnly() {
         http.getStatus["http://$IP_1/"] = 500
         http.getStatus["https://$DOMAIN_1/"] = 200
         val r = core.acquire(roster(node(IP_1, DOMAIN_1)), EntryAcquireRequest())
         assertEquals(EntryTransport.HTTPS_DOMAIN, r.entry!!.transport)
-        assertFalse(core.transport.httpAllowed(DOMAIN_1))
+        assertEquals(listOf(EntryTransport.HTTPS_DOMAIN), core.plan(DOMAIN_1, IP_1, true, false))
+        assertTrue(core.transport.httpAllowed(DOMAIN_1))
         assertFalse(core.transport.isUnavailable(DOMAIN_1))
     }
 
@@ -643,4 +644,165 @@ class UnverifiedTableRereadTest {
         val body = src.substring(guard, guard + 160)
         assertTrue("reread not forced: $body", body.contains("changed = true"))
     }
+}
+
+/**
+ * Probe-path plain failures. The background refresh runs the probes, and a send then plans from the
+ * transport state those probes left behind. The plain root probe must not count as a plain transport failure.
+ */
+class EntryPlainProbeCountingTest {
+    private val probes: ExecutorService = Executors.newFixedThreadPool(EntryPoolCore.PROBE_PARALLEL)
+    private val clock = Clock()
+    private val http = FakeHttp()
+    private val core = EntryPoolCore({ clock.now }, http, probes)
+
+    @After fun tearDown() {
+        probes.shutdownNow()
+    }
+
+    private fun roster(vararg nodes: BeamioChatPgpStore.SiNode) = EntryRoster(nodes.toList(), verified = true)
+
+    private fun urlsOf(t: EntryTransport): URL? =
+        if (t == EntryTransport.HTTP_IP) URL("http://$IP_1/post") else URL("https://$DOMAIN_1/post")
+
+    @Test fun plainRootNon2xxSendsHttpsUntilTheNextProbeThenPlainAgain() {
+        http.getStatus["http://$IP_1/"] = 404
+        http.getStatus["https://$DOMAIN_1/"] = 200
+        http.postReply = { RawReply.Answer(200, "application/json", "{\"ok\":true}") }
+        core.refresh(roster(node(IP_1, DOMAIN_1)))
+        // iOS rule: the probed transport holds until the next probe; a failed plain probe is not a degrade.
+        assertEquals(listOf(EntryTransport.HTTPS_DOMAIN), core.plan(DOMAIN_1, IP_1, true, false))
+        assertTrue(core.transport.httpAllowed(DOMAIN_1))
+        val result = sendToNode(DOMAIN_1, core.plan(DOMAIN_1, IP_1, true, false), ByteArray(1), true, 1_000, http, ::urlsOf, RecordingSink()) { clock.now }
+        assertEquals(EntryTransport.HTTPS_DOMAIN, result.transport)
+        assertEquals(0, http.posts.count { it.startsWith("http://") })
+        // The next probe passes over plain: plain comes back at once.
+        http.getStatus["http://$IP_1/"] = 200
+        clock.now += 90_001L
+        core.refresh(roster(node(IP_1, DOMAIN_1)))
+        assertEquals(listOf(EntryTransport.HTTP_IP, EntryTransport.HTTPS_DOMAIN), core.plan(DOMAIN_1, IP_1, true, false))
+    }
+
+    @Test fun plainProbeWithNoAnswerSendsHttpsButDoesNotDegrade() {
+        http.getStatus["https://$DOMAIN_1/"] = 200
+        core.refresh(roster(node(IP_1, DOMAIN_1)))
+        assertEquals(listOf(EntryTransport.HTTPS_DOMAIN), core.plan(DOMAIN_1, IP_1, true, false))
+        assertTrue(core.transport.httpAllowed(DOMAIN_1))
+    }
+
+    @Test fun plainReasonIsLoggedOncePerChangeWithFixedNames() {
+        val reasons = CopyOnWriteArrayList<String>()
+        val c = EntryPoolCore({ clock.now }, http, probes, plainLog = { reasons.add(it) })
+        c.plan(DOMAIN_1, IP_1, verified = false, singleAttempt = false)
+        c.plan(DOMAIN_1, IP_1, verified = false, singleAttempt = false)
+        assertEquals(listOf("unverified_table"), reasons.toList())
+        c.plan(DOMAIN_1, IP_1, verified = true, singleAttempt = false)
+        assertEquals(listOf("unverified_table", "plain_allowed"), reasons.toList())
+        c.transport.markHttpDown(DOMAIN_1)
+        c.plan(DOMAIN_1, IP_1, verified = true, singleAttempt = false)
+        c.plan(DOMAIN_1, IP_1, verified = true, singleAttempt = false)
+        assertEquals(listOf("unverified_table", "plain_allowed", "node_degraded"), reasons.toList())
+    }
+
+    @Test fun plainSendFailureKindIsLoggedOncePerChange() {
+        val reasons = CopyOnWriteArrayList<String>()
+        val c = EntryPoolCore({ clock.now }, http, probes, plainLog = { reasons.add(it) })
+        c.reportOutcome(EntryOutcomeReport(DOMAIN_1, EntryTransport.HTTP_IP, false, null, EntryFailureKind.INTERCEPTED))
+        c.reportOutcome(EntryOutcomeReport(DOMAIN_2, EntryTransport.HTTP_IP, false, null, EntryFailureKind.INTERCEPTED))
+        c.reportOutcome(EntryOutcomeReport(DOMAIN_3, EntryTransport.HTTP_IP, false, null, EntryFailureKind.NOT_SENT))
+        assertEquals(
+            listOf("plain_send_failed kind=INTERCEPTED", "plain_send_failed kind=NOT_SENT"),
+            reasons.toList(),
+        )
+    }
+
+    @Test fun threeNodesWithPlainRootRefusedDoNotDegradePlainGlobally() {
+        val nodes = listOf("1.1.1.1" to "a.conet.network", "8.8.8.8" to "b.conet.network", "9.9.9.9" to "c.conet.network")
+        for ((ip, d) in nodes) {
+            http.getStatus["http://$ip/"] = 404
+            http.getStatus["https://$d/"] = 200
+        }
+        core.refresh(EntryRoster(nodes.map { node(it.first, it.second) }, verified = true))
+        assertTrue("the global rule must not be tripped by probes", core.transport.httpAllowed("d.conet.network"))
+        assertEquals(listOf(EntryTransport.HTTPS_DOMAIN), core.plan("a.conet.network", "1.1.1.1", true, false))
+        assertEquals(listOf(EntryTransport.HTTP_IP, EntryTransport.HTTPS_DOMAIN), core.plan("d.conet.network", "4.4.4.4", true, false))
+    }
+}
+
+/**
+ * A plain-HTTP /post answer is the node's own answer whatever its Content-Type: the node sends text/html
+ * with a JSON body (or an empty one). Only a body that starts with markup is an interception.
+ */
+class EntryPlainHtmlAnswerTest {
+    private val probes: ExecutorService = Executors.newFixedThreadPool(EntryPoolCore.PROBE_PARALLEL)
+    private val clock = Clock()
+    private val http = FakeHttp()
+    private val core = EntryPoolCore({ clock.now }, http, probes)
+
+    @After fun tearDown() {
+        probes.shutdownNow()
+    }
+
+    private fun urlsFor(ip: String, domain: String): (EntryTransport) -> URL? = { t ->
+        if (t == EntryTransport.HTTP_IP) URL("http://$ip/post") else URL("https://$domain/post")
+    }
+
+    @Test fun htmlHeaderWithJsonBodyIsTheNodesAnswer() {
+        assertEquals(
+            Attempt.Answered(200, "{\"ok\":true}"),
+            classifyReply(EntryTransport.HTTP_IP, RawReply.Answer(200, "text/html; charset=utf-8", "{\"ok\":true}")),
+        )
+    }
+
+    @Test fun htmlHeaderWithOkFalseJsonIsStillTheNodesAnswer() {
+        val body = "{\"ok\":false,\"error\":\"pool_full\"}"
+        assertEquals(
+            Attempt.Answered(200, body),
+            classifyReply(EntryTransport.HTTP_IP, RawReply.Answer(200, "text/html; charset=utf-8", body)),
+        )
+    }
+
+    @Test fun htmlHeaderWithEmptyBodyIsTheNodesAnswer() {
+        assertEquals(
+            Attempt.Answered(200, ""),
+            classifyReply(EntryTransport.HTTP_IP, RawReply.Answer(200, "text/html; charset=utf-8", "")),
+        )
+    }
+
+    @Test fun markupBodyIsInterceptedWhateverTheHeader() {
+        assertEquals(Attempt.Failed(EntryFailureKind.INTERCEPTED),
+            classifyReply(EntryTransport.HTTP_IP, RawReply.Answer(200, "application/json", "<html>x")))
+        assertEquals(Attempt.Failed(EntryFailureKind.INTERCEPTED),
+            classifyReply(EntryTransport.HTTP_IP, RawReply.Answer(200, "text/html", "  <html>")))
+    }
+
+    @Test fun plainSendWithHtmlHeaderIsSentOnceAndNotDegraded() {
+        http.postReply = { url ->
+            if (url.startsWith("http://")) RawReply.Answer(200, "text/html; charset=utf-8", "{\"ok\":true}")
+            else RawReply.Answer(200, "application/json", "{\"ok\":true}")
+        }
+        val plan = core.plan(DOMAIN_1, IP_1, true, false)
+        val result = sendToNode(DOMAIN_1, plan, ByteArray(1), true, 1_000, http, urlsFor(IP_1, DOMAIN_1), core) { clock.now }
+        assertEquals("the plain answer must be the send's answer", EntryTransport.HTTP_IP, result.transport)
+        assertEquals(1, http.posts.count { it == "http://$IP_1/post" })
+        assertEquals("a delivered plain send must not be sent again over https", 0, http.posts.count { it.startsWith("https://") })
+        assertTrue(core.transport.httpAllowed(DOMAIN_1))
+        assertEquals(listOf(EntryTransport.HTTP_IP, EntryTransport.HTTPS_DOMAIN), core.plan(DOMAIN_1, IP_1, true, false))
+    }
+
+    @Test fun threeNodesWithHtmlHeaderPlainSendsKeepPlainGlobally() {
+        val nodes = listOf("1.1.1.1" to "a.conet.network", "8.8.8.8" to "b.conet.network", "9.9.9.9" to "c.conet.network")
+        http.postReply = { url ->
+            if (url.startsWith("http://")) RawReply.Answer(200, "text/html; charset=utf-8", "{\"ok\":true}")
+            else RawReply.Answer(200, "application/json", "{\"ok\":true}")
+        }
+        for ((ip, d) in nodes) {
+            val result = sendToNode(d, core.plan(d, ip, true, false), ByteArray(1), true, 1_000, http, urlsFor(ip, d), core) { clock.now }
+            assertEquals(EntryTransport.HTTP_IP, result.transport)
+        }
+        assertEquals("no plain failure was recorded, so the global rule stays open", 3, http.posts.count { it.startsWith("http://") })
+        assertTrue(core.transport.httpAllowed("d.conet.network"))
+        assertEquals(listOf(EntryTransport.HTTP_IP, EntryTransport.HTTPS_DOMAIN), core.plan("d.conet.network", "4.4.4.4", true, false))
+    }
+
 }

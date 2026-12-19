@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.57
+
+- Entry pool: a plain-HTTP answer is judged by its body. A 2xx answer whose body starts with markup is treated as interception; any other 2xx answer is the node's own reply, whatever its Content-Type. Such a reply is not sent again over HTTPS and does not count against the node.
+- Entry pool: a failed plain-HTTP probe only skips plain HTTP for that probe. It does not demote the node or count against plain HTTP globally.
+- Entry pool: the reason plain HTTP was or was not used is logged with fixed names, once per change.
+- Public API: no change.
+
 ## 0.2.56
 
 - Entry pool: a network change refreshes the warm set and an offline period records nothing against nodes; the roster is read again only when the table or its verified marker changes; live probes run on their own threads and an answer slower than 1500 ms is not used; IPv6 nodes are reached over HTTPS only; warm-up requests are merged.
