@@ -1493,6 +1493,20 @@
     },
     {
       "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.BeamioEntryPool.acquire"
+    },
+    {
+      "approval": {
         "baseline_commit": "d1e44da12bf05ed26d27472cd5f169cac77b9b3e",
         "decision_id": "origin/main"
       },
@@ -1538,6 +1552,20 @@
     },
     {
       "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.BeamioEntryPool.postTargets"
+    },
+    {
+      "approval": {
         "baseline_commit": "d1e44da12bf05ed26d27472cd5f169cac77b9b3e",
         "decision_id": "origin/main"
       },
@@ -1562,6 +1590,20 @@
       "audit_note": "",
       "status": "origin_main_legacy",
       "symbol_key": "network.conet.chat.BeamioEntryPool.reportFailure"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.BeamioEntryPool.reportOutcome"
     },
     {
       "approval": {
@@ -2091,6 +2133,20 @@
       },
       "status": "approved_addition",
       "symbol_key": "network.conet.chat.ENTRY_TRANSPORT_FAIL_LIMIT"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.EntryPostTarget"
     },
     {
       "approval": {
@@ -2968,6 +3024,34 @@
     },
     {
       "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.allowedDomains"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.armoredPublicKey"
+    },
+    {
+      "approval": {
         "baseline_commit": "d1e44da12bf05ed26d27472cd5f169cac77b9b3e",
         "decision_id": "origin/main"
       },
@@ -2992,6 +3076,62 @@
       "audit_note": "",
       "status": "origin_main_legacy",
       "symbol_key": "network.conet.chat.callerUserPgp"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.domain"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.excludeDomains"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.excludeIps"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.failureKind"
     },
     {
       "approval": {
@@ -3082,6 +3222,48 @@
       "audit_note": "",
       "status": "origin_main_legacy",
       "symbol_key": "network.conet.chat.identity.IdentityProvisionContract.validate"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.ip"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.latencyMs"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.liveProbe"
     },
     {
       "approval": {
@@ -6094,6 +6276,20 @@
     },
     {
       "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.ok"
+    },
+    {
+      "approval": {
         "baseline_commit": "d1e44da12bf05ed26d27472cd5f169cac77b9b3e",
         "decision_id": "origin/main"
       },
@@ -6901,6 +7097,34 @@
       "audit_note": "",
       "status": "origin_main_legacy",
       "symbol_key": "network.conet.chat.text"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "e917a5dbde78a2c95024eebc1a4112a3c483e88a744f2da7f0941ef4493008c2"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.transport"
+    },
+    {
+      "approval": {
+        "approved_at": "2026-12-19",
+        "approver": "project-owner",
+        "decision_id": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a",
+        "proposal_ref": "internal approval record",
+        "proposal_sha256": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a",
+        "quote": "approved by the project owner; see internal approval record",
+        "source_doc": "internal approval record",
+        "source_doc_sha256": "3ab463fe619f23a12fb9a72c5d0c3dcce3a682a3e1dc7c1c22f50497f06f310a"
+      },
+      "status": "approved_addition",
+      "symbol_key": "network.conet.chat.url"
     },
     {
       "approval": {

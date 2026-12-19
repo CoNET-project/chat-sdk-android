@@ -8,8 +8,8 @@
   },
   "baseline_sha256": "99135a9228fdfb5e6420fa45c5e84c5da6cd20824445aac7f55d5c1bf7a4e677",
   "opus_upstream_manifest_sha256": "5634b262772bd86c212083fcd80b9837bd2743905a84793db2d4250a8974b1f4",
-  "public_api_allowlist_count": 749,
-  "public_api_allowlist_sha256": "9c7ff338b6b4a4b911b8f5121303165adfbd935694f4573fbd772ad7bf86636a",
+  "public_api_allowlist_count": 765,
+  "public_api_allowlist_sha256": "448a8792ddc0b10681c9b93a421420ef198ae0934a2188067ee1cbd942f76d6f",
   "qa_identifier_list_sha256": "59253545f52a9d37dfa039264d43dc7535a9506d016d2c5d439ce1c631e95fdc",
   "schema_version": 1
 }

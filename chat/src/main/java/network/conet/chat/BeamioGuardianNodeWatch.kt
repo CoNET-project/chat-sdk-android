@@ -74,6 +74,14 @@ object BeamioGuardianNodeWatch {
     private const val ON_DEMAND_COOLDOWN_MS = 60_000L
     private const val PREFS = "beamio_guardian_watch"
 
+    /**
+     * Version of the "table verified by this device" marker. Version 2 is written only by a poll that stored
+     * the table after both official RPCs agreed. A missing or older marker means the stored table may hold rows written
+     * from the web (earlier SDKs), so the next poll reads the table in full and plain HTTP stays off until then.
+     */
+    private const val VERIFIED_VERSION = 2
+    private const val VERIFIED_KEY = "verifiedVersion"
+
     private val productionIo = BeamioGuardianNodeWatchIo(
         transport = ::postOverHttp,
         pause = { Thread.sleep(it) },
@@ -105,6 +113,11 @@ object BeamioGuardianNodeWatch {
         object Failed : Rpc()
     }
 
+    /** True when the stored table was verified by this device's chain poll (see [VERIFIED_VERSION]). */
+    internal fun tableVerified(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(VERIFIED_KEY, 0) >= VERIFIED_VERSION
+
     /** From the pool's refresh while active. */
     internal fun tick(context: Context) {
         if (System.currentTimeMillis() - lastPoll < POLL_MS) return
@@ -135,6 +148,10 @@ object BeamioGuardianNodeWatch {
 
             var changed = cached.isEmpty() || builtRoot.isEmpty()
             var why = if (changed) "no table" else ""
+            if (!changed && !tableVerified(ctx)) {
+                changed = true
+                why = "unverified table"
+            }
             var root = ""
             if (!proofUnsupported) {
                 when (val r = storageRoot(target)) {
@@ -181,7 +198,8 @@ object BeamioGuardianNodeWatch {
             if (!BeamioChatPgpStore.storeChainRoster(ctx, nodes, mailbox)) return fail("store")
             onRosterStored?.invoke(ctx)
             prefs.edit().putString("root", root).putLong("block", target)
-                .putLong("builtAt", System.currentTimeMillis()).apply()
+                .putLong("builtAt", System.currentTimeMillis()).putInt(VERIFIED_KEY, VERIFIED_VERSION).apply()
+            BeamioChatPgpStore.bumpRosterGeneration()
             failures = 0
             val before = cached.map { it.ip }.toSet()
             val after = nodes.map { it.ip }.toSet()

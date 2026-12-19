@@ -404,6 +404,15 @@ object BeamioChatPgpStore {
         return true
     }
 
+    /** Bumped on every write of the selection table or its verified marker; the entry pool's roster cache keys on it. */
+    private val rosterGen = java.util.concurrent.atomic.AtomicLong(0L)
+
+    internal fun rosterGeneration(): Long = rosterGen.get()
+
+    internal fun bumpRosterGeneration() {
+        rosterGen.incrementAndGet()
+    }
+
     fun loadSiNodes(context: Context): List<SiNode> =
         decodeSiNodes(prefs(context).getString(KEY_SI_NODES, null))
 
@@ -418,7 +427,9 @@ object BeamioChatPgpStore {
         if (nodes.isEmpty()) return false
         val edit = prefs(context).edit().putString(KEY_SI_NODES, encodeSiNodes(nodes))
         if (!mailboxIp.isNullOrBlank()) edit.putString(KEY_MAILBOX_IP, mailboxIp)
-        return edit.commit()
+        val ok = edit.commit()
+        if (ok) rosterGen.incrementAndGet()
+        return ok
     }
 
     fun parseSiNodes(raw: Any?): List<SiNode> {

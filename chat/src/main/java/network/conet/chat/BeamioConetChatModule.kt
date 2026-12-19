@@ -1106,10 +1106,7 @@ object BeamioConetChatModule {
             // An omitted route key stays omitted (r3aj): no empty string stands in for it.
             if (s.ownRouteArmoredPublicKey.isNotEmpty()) upsert.put("routePublicKeyArmor", s.ownRouteArmoredPublicKey)
             BeamioChatPgpStore.upsertFromWeb(ctx, upsert)
-            // A payload roster that carries PGP keys replaces the stored one: background listen starts from the stored keys.
-            if (nodesRaw != null && s.nodes.any { it.armoredPublicKey.contains("BEGIN PGP PUBLIC KEY") }) {
-                BeamioChatPgpStore.storeChainRoster(ctx, s.nodes.map { it.asStoreNode() }, s.mailboxIp.ifBlank { null })
-            }
+            // The page roster is not stored as the selection table: entries come only from the verified chain table.
         } catch (e: Exception) {
             Log.w(TAG, "persist identity: ${e.message}")
         }

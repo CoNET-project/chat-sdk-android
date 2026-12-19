@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.56
+
+- Entry pool: a network change refreshes the warm set and an offline period records nothing against nodes; the roster is read again only when the table or its verified marker changes; live probes run on their own threads and an answer slower than 1500 ms is not used; IPv6 nodes are reached over HTTPS only; warm-up requests are merged.
+- Send budget: each address gets what is left of the whole budget. JSON answers that are not 2xx are business errors and no longer demote a node.
+- SSE: an uncertain send before a 2xx falls back to the next address; a plain-HTTP handshake with no status is cut at the connect limit; a 2xx answer that is not an event stream is handed back as it is.
+- The page roster is no longer stored as the selection table.
+- Voice: delay samples are dropped when a domain's transport changes.
+- Public API: additions only.
+- Bump the Android chat SDK version to 0.2.56.
+
 ## 0.2.55
 
 - Android call media aligned with iOS 134. Video: the decoder reads byte buffers (NV12 or I420) with stride, slice height and crop instead of an ImageReader; the picture keeps its aspect ratio on a 640/480/320 long-edge ladder; scaling is bilinear; only an oversize keyframe lowers the tier and is resent in the same call; `reportBacklog()` no longer changes the tier; the H.264 encoder uses VBR at 400 kbps, Constrained Baseline level 3, real-time priority, low latency from API 30, no B-frames and a keyframe every 2 s, with the previous configuration as fallback; a decode failure stops the following non-keyframes and asks for a keyframe; a decoder that throws (creation, decode or release) is treated as a decode failure, released and rebuilt on the next keyframe, and the exception does not reach the receive thread; output in formats other than NV12 or I420 (vendor or flexible) is read as YUV_420_888 planes; colour range and matrix follow the decoder output format (limited BT.601 when unlabelled).

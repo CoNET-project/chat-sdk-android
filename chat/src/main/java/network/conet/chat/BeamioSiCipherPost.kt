@@ -3,30 +3,26 @@ package network.conet.chat
 import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedInputStream
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
-import java.util.concurrent.ConcurrentHashMap
+import java.net.URL
 import java.util.concurrent.Executors
-import kotlin.random.Random
 
 /**
  * OpenPGP ciphertext POST + mailbox SSE to Guardian SI entries.
  *
- * Target is the validated Guardian HTTPS origin, with body `{ "data": armor }` only.
- * IPs remain roster identities for exclusions and scoring.
- *
- * Entry choice is [getRandomNode]: IP-reachable nodes only, weighted by [scoreEntry].
+ * Body is `{ "data": armor }` only. Each send goes to one roster node, over plain HTTP
+ * (`http://<IP>/post`, verified table only) first and HTTPS (`https://<domain>/post`) second;
+ * the rules for falling back are in [sendToNode]. Entries come from [BeamioEntryPool].
  */
 object BeamioSiCipherPost {
     private const val TAG = "BeamioSiPost"
 
-    /** A failed IP stays out of [getRandomNode] this long, then may be probed again. */
-    private const val UNREACHABLE_TTL_MS = 120_000L
-
     /** Upper bound for one [post] call across all attempts (the PWA bridge waits ~15 s). */
     private const val TOTAL_BUDGET_MS = 13_000L
+
+    /** Sentinel status codes from the SSE handshake (no HTTP status came back). */
+    internal const val SSE_NOT_SENT = -1
+    internal const val SSE_UNCERTAIN = -2
 
     data class Result(
         val ok: Boolean,
@@ -34,12 +30,6 @@ object BeamioSiCipherPost {
         val body: String,
         val error: String,
     )
-
-    /** Higher is better. Unscored reachable nodes start at 80. */
-    private val entryScores = ConcurrentHashMap<String, Int>()
-
-    /** IP → epoch ms until which [getRandomNode] must not return it. */
-    private val unreachableUntil = ConcurrentHashMap<String, Long>()
 
     private val sseExecutor = Executors.newCachedThreadPool { r ->
         Thread(r, "conet-chat-sse").apply { isDaemon = true }
@@ -69,83 +59,39 @@ object BeamioSiCipherPost {
     fun postUrl(domain: String): String? = BeamioSiEndpoint.postUrl(domain)
 
     /**
-     * Score one entry after an IP probe, POST or SSE open.
-     * `reachable == false` zeroes the score and keeps the IP out of every later
-     * [getRandomNode] result for [UNREACHABLE_TTL_MS].
+     * Failure report for one IP (a connection error from a caller). Reachable reports change nothing: the
+     * pool refreshes latency through [BeamioEntryPool.reportOutcome] on its own sends.
      */
     fun scoreEntry(ip: String, reachable: Boolean, latencyMs: Int) {
-        val ipNorm = normalizeIp(ip) ?: return
-        if (!reachable) {
-            unreachableUntil[ipNorm] = System.currentTimeMillis() + UNREACHABLE_TTL_MS
-            entryScores[ipNorm] = 0
-            return
-        }
-        unreachableUntil.remove(ipNorm)
-        val speed = maxOf(1, 500 - minOf(maxOf(latencyMs, 0), 500))
-        val prev = maxOf(entryScores[ipNorm] ?: 80, 1)
-        entryScores[ipNorm] = minOf(2000, prev / 2 + speed)
+        if (!reachable) BeamioEntryPool.reportFailure(ip)
     }
 
     fun isMarkedUnreachable(ip: String): Boolean {
         val ipNorm = normalizeIp(ip) ?: return false
-        val until = unreachableUntil[ipNorm] ?: return false
-        if (until > System.currentTimeMillis()) return true
-        unreachableUntil.remove(ipNorm)
-        return false
+        return BeamioEntryPool.isIpUnreachable(ipNorm)
     }
 
     /**
-     * One roster node with a validated hostname that answered an HTTPS probe, weighted to higher
-     * scores. Unreachable IPs are scored out and are never returned.
+     * One roster node that the pool accepts (checked and not excluded). Warm entries are returned at once; the
+     * pool probes only when none is warm. Unreachable nodes are never returned.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun getRandomNode(
         nodes: List<BeamioChatPgpStore.SiNode>,
         excludeIps: Set<String>,
         probeTimeoutMs: Int = 2_000,
     ): BeamioChatPgpStore.SiNode? {
-        val blocked = excludeIps.mapNotNull { normalizeIp(it) }.toSet()
-        val now = System.currentTimeMillis()
-        unreachableUntil.entries.removeIf { it.value <= now }
-        val dead = unreachableUntil.keys.toSet()
-        val scores = entryScores.toMap()
-
-        val pool = ArrayList<BeamioChatPgpStore.SiNode>()
-        val seen = HashSet<String>()
-        for (node in nodes) {
-            val ip = normalizeIp(node.ip) ?: continue
-            if (ip in blocked || ip in dead || BeamioSiEndpoint.host(node.domain) == null || !seen.add(ip)) continue
-            pool.add(node.copy(ip = ip))
-        }
-
-        // Warm pool first: an entry checked in the background returns at once (no probe here).
-        if (pool.isNotEmpty()) {
-            val byIp = pool.associateBy { it.ip }
-            BeamioEntryPool.take(byIp.keys, emptySet())?.let { ip -> byIp[ip]?.let { return it } }
-            BeamioEntryPool.warmNow()
-        }
-        var probes = 0
-        while (pool.isNotEmpty() && probes < 6) {
-            val picked = weightedPick(pool, scores) ?: return null
-            probes++
-            val probe = probeNode(picked.domain, probeTimeoutMs)
-            if (probe.reachable) {
-                scoreEntry(picked.ip, reachable = true, latencyMs = probe.latencyMs)
-                return picked
-            }
-            scoreEntry(picked.ip, reachable = false, latencyMs = probe.latencyMs)
-            pool.removeAll { normalizeIp(it.ip) == picked.ip }
-        }
-        return null
+        val entry = BeamioEntryPool.acquireFrom(nodes, EntryAcquireRequest(excludeIps = excludeIps)).entry ?: return null
+        return nodes.firstOrNull { normalizeIp(it.ip) == entry.ip }?.copy(ip = entry.ip)
     }
 
     /**
-     * POST until one 2xx. Each attempt uses the selected entry's validated HTTPS hostname.
+     * POST until one 2xx. Each attempt picks a checked entry from the pool, or from [nodes] when the pool is cold,
+     * then sends to it through [sendToNode]. [hedgeAfterMs]: a second entry starts when the first has not answered in
+     * that time; the first 2xx wins (for call control, where a duplicate is harmless).
      *
-     * Entries come from the warm pool ([BeamioEntryPool]): checked recently, random,
-     * different from the last few sends. Only when the pool has nothing usable does
-     * an attempt probe a roster node first ([getRandomNode]). [hedgeAfterMs]: a second
-     * entry starts when the first has not answered in that time; the first 2xx wins
-     * (for call control, where a duplicate is harmless).
+     * [uncertainResend] false: when a send may have reached the node but its answer is lost, stop at once: no other
+     * protocol and no other node.
      */
     fun post(
         armor: String,
@@ -155,12 +101,23 @@ object BeamioSiCipherPost {
         hedgeAfterMs: Long? = null,
         /** Wait for an answer per attempt; no answer counts as a failure (next entry). */
         timeoutMs: Long = 12_000L,
+    ): Result = postInternal(armor, nodes, excludeIps, maxAttempts, hedgeAfterMs, timeoutMs, uncertainResend = true)
+
+    /** [post] with [uncertainResend] false: stop at a send that may have reached the node. Internal to the pool. */
+    internal fun postInternal(
+        armor: String,
+        nodes: List<BeamioChatPgpStore.SiNode>,
+        excludeIps: Set<String>,
+        maxAttempts: Int,
+        hedgeAfterMs: Long?,
+        timeoutMs: Long,
+        uncertainResend: Boolean,
     ): Result {
         val trimmed = armor.trim()
         if (!trimmed.contains("BEGIN PGP MESSAGE")) {
             return Result(false, 0, "", "not_pgp")
         }
-        val body = JSONObject().put("data", trimmed).toString()
+        val bodyBytes = JSONObject().put("data", trimmed).toString().toByteArray(Charsets.UTF_8)
         val blocked = excludeIps.mapNotNull { normalizeIp(it) }.toSet()
         val roster = nodes.mapNotNull { node ->
             val ip = normalizeIp(node.ip) ?: return@mapNotNull null
@@ -168,21 +125,18 @@ object BeamioSiCipherPost {
             node.copy(ip = ip)
         }
         if (roster.isEmpty()) return Result(false, 0, "", "no_si_roster")
-        val nodesByIp = roster.associateBy { it.ip }
-        val rosterIps = nodesByIp.keys
-        // A single named entry (e.g. armor wrapped to that entry's key) is never swapped.
-        val usePool = rosterIps.size > 1
 
         val lock = Object()
         val skip = (excludeIps + blocked).toMutableSet()
         var winner: Result? = null
+        var stopped = false
         var lastStatus = 0
         var lastErr = ""
         var lanesRunning = 0
         val attempts = maxAttempts.coerceAtLeast(1)
         val started = System.currentTimeMillis()
 
-        fun decided() = synchronized(lock) { winner != null }
+        fun decided() = synchronized(lock) { winner != null || stopped }
 
         fun lane(id: Int) {
             try {
@@ -191,41 +145,67 @@ object BeamioSiCipherPost {
                     val remaining = TOTAL_BUDGET_MS - (System.currentTimeMillis() - started)
                     if (remaining < 2_500) return
                     val skipNow = synchronized(lock) { skip.toSet() }
-                    var warm = false
-                    val entry = (if (usePool) BeamioEntryPool.take(rosterIps, skipNow)
-                        ?.let(nodesByIp::get)?.also { warm = true } else null)
-                        ?: getRandomNode(roster, skipNow, probeTimeoutMs = minOf(2_000L, remaining / 3).toInt())
+                    val picked = BeamioEntryPool.acquireFrom(roster, EntryAcquireRequest(excludeIps = skipNow)).entry
                         ?: return
-                    val ip = entry.ip
+                    val ip = picked.ip
                     synchronized(lock) { skip.add(ip) }
-                    val url = postUrl(entry.domain) ?: return@repeat
                     val left = TOTAL_BUDGET_MS - (System.currentTimeMillis() - started)
                     if (left < 1_500) return
                     val t0 = System.currentTimeMillis()
-                    val (status, text) = httpPost(url, body, minOf(timeoutMs, left - 500).toInt())
-                    val latency = (System.currentTimeMillis() - t0).toInt()
-                    synchronized(lock) { lastStatus = status }
-                    if (status in 200..299) {
-                        val capped = if (text.length > 48_000) text.substring(0, 48_000) else text
-                        if (!bodyOk(capped)) {
-                            // SI may answer HTTP 200 with `{ "ok": false, "error": … }`. Trust the body.
-                            Log.i(TAG, "http 2xx but body ok=false status=$status")
-                            scoreEntry(ip, reachable = true, latencyMs = 500)
-                            return@repeat
+                    val send = sendToNode(
+                        domain = picked.domain,
+                        plan = BeamioEntryPool.plan(picked.domain, picked.ip, singleAttempt = false),
+                        body = bodyBytes,
+                        uncertainResend = uncertainResend,
+                        readTimeoutMs = minOf(timeoutMs, left - 500).toInt(),
+                        budgetEndMs = started + TOTAL_BUDGET_MS,
+                        http = BeamioEntryPool.http(),
+                        urlOf = { transport -> targetUrl(transport, picked.ip, picked.domain) },
+                        sink = BeamioEntryPool.outcomeSink(),
+                        clock = { System.currentTimeMillis() },
+                    )
+                    if (send.stopped) {
+                        synchronized(lock) {
+                            stopped = true
+                            lastErr = "uncertain_no_resend"
+                            lock.notifyAll()
                         }
-                        scoreEntry(ip, reachable = true, latencyMs = latency)
-                        Log.i(TAG, "http ip ok status=$status latencyMs=$latency warm=${if (warm) "yes" else "no"} lane=$id")
-                        synchronized(lock) { if (winner == null) winner = Result(true, status, capped, "") }
                         return
                     }
-                    BeamioEntryPool.reportFailure(ip)
-                    if (status == 0) {
-                        synchronized(lock) { lastErr = "connect_failed" }
-                        scoreEntry(ip, reachable = false, latencyMs = latency)
-                    } else {
-                        synchronized(lock) { lastErr = "http_$status" }
-                        scoreEntry(ip, reachable = true, latencyMs = 500)
+                    val answer = send.answer
+                    if (answer == null) {
+                        synchronized(lock) {
+                            lastErr = when (send.failure) {
+                                EntryFailureKind.NOT_SENT -> "connect_failed"
+                                null -> "post_failed"
+                                else -> send.failure.name.lowercase()
+                            }
+                        }
+                        return@repeat
                     }
+                    val latency = (System.currentTimeMillis() - t0).toInt()
+                    synchronized(lock) { lastStatus = answer.status }
+                    if (answer.status in 200..299) {
+                        val capped = if (answer.text.length > 48_000) answer.text.substring(0, 48_000) else answer.text
+                        if (!bodyOk(capped)) {
+                            // SI may answer HTTP 200 with `{ "ok": false, "error": … }`. Trust the body.
+                            Log.i(TAG, "http 2xx but body ok=false status=${answer.status}")
+                            BeamioEntryPool.reportOutcome(
+                                EntryOutcomeReport(
+                                    picked.domain, send.transport ?: EntryTransport.HTTPS_DOMAIN,
+                                    ok = false, failureKind = EntryFailureKind.BUSINESS_ERROR,
+                                ),
+                            )
+                            return@repeat
+                        }
+                        Log.i(TAG, "si post ok status=${answer.status} latencyMs=$latency transport=${send.transport} lane=$id")
+                        synchronized(lock) {
+                            if (winner == null) winner = Result(true, answer.status, capped, "")
+                            lock.notifyAll()
+                        }
+                        return
+                    }
+                    synchronized(lock) { lastErr = "http_${answer.status}" }
                 }
             } finally {
                 synchronized(lock) {
@@ -236,7 +216,7 @@ object BeamioSiCipherPost {
         }
 
         synchronized(lock) { lanesRunning = 1 }
-        if (hedgeAfterMs != null && rosterIps.size > 1) {
+        if (hedgeAfterMs != null && roster.size > 1) {
             synchronized(lock) { lanesRunning = 2 }
             sseExecutor.execute {
                 try {
@@ -255,15 +235,21 @@ object BeamioSiCipherPost {
         }
         lane(0)
         synchronized(lock) {
-            while (winner == null && lanesRunning > 0) {
+            while (winner == null && !stopped && lanesRunning > 0) {
                 val left = TOTAL_BUDGET_MS - (System.currentTimeMillis() - started)
                 if (left <= 0) break
                 lock.wait(left)
             }
             winner?.let { return it }
-            Log.i(TAG, "http ip failed status=$lastStatus")
+            if (stopped) return Result(false, 0, "", lastErr)
+            Log.i(TAG, "si post failed status=$lastStatus")
             return Result(false, lastStatus, "", lastErr.ifEmpty { "post_failed" })
         }
+    }
+
+    private fun targetUrl(transport: EntryTransport, ip: String, domain: String): URL? = when (transport) {
+        EntryTransport.HTTP_IP -> httpIpUrl(ip, "/post")
+        EntryTransport.HTTPS_DOMAIN -> postUrl(domain)?.let { URL(it) }
     }
 
     // ---- SSE ---------------------------------------------------------------------
@@ -290,6 +276,9 @@ object BeamioSiCipherPost {
      * POST `{ data: armor }` and keep the connection open for SSE frames.
      * [onOpen] fires after a 2xx status; [onEvent] receives one payload per frame;
      * [onClosed] fires exactly once with a short reason (`server_closed`, `HTTP 502`, …).
+     *
+     * [url] is an HTTPS origin of the roster. Before a 2xx, a send that was not delivered (connect failure, redirect,
+     * intercepted answer) may move to the next transport of the same node; after a 2xx the stream is never switched.
      */
     fun postSse(
         url: String,
@@ -305,29 +294,77 @@ object BeamioSiCipherPost {
             var reason = "server_closed"
             var conn: HttpURLConnection? = null
             try {
-                val approved = BeamioSiEndpoint.openPost(url)
-                if (approved == null) {
+                val original = BeamioSiEndpoint.parsePostUrl(url)
+                val domain = original?.host?.let { BeamioSiEndpoint.host(it) }
+                if (original == null || domain == null) {
                     reason = "invalid_si_endpoint"
                     return@execute
                 }
-                conn = approved.apply {
-                    requestMethod = "POST"
-                    connectTimeout = connectTimeoutMs
-                    readTimeout = idleTimeoutMs
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json;charset=UTF-8")
-                    setRequestProperty("Accept", "text/event-stream")
-                    setRequestProperty("Connection", "keep-alive")
+                val targets = BeamioEntryPool.postTargets(domain).ifEmpty {
+                    listOf(EntryPostTarget(original, EntryTransport.HTTPS_DOMAIN))
                 }
-                handle.conn = conn
-                val body = JSONObject().put("data", armor).toString()
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-                val code = conn.responseCode
-                if (code !in 200..299 || conn.inputStream == null) {
-                    reason = "HTTP $code"
-                } else {
+                val bytes = JSONObject().put("data", armor).toString().toByteArray(Charsets.UTF_8)
+                val sink = BeamioEntryPool.outcomeSink()
+                var httpFailed = false
+                for ((index, target) in targets.withIndex()) {
+                    val last = index == targets.lastIndex
+                    val isHttp = target.transport == EntryTransport.HTTP_IP
+                    val started = System.currentTimeMillis()
+                    // HTTPS goes through the origin check of BeamioSiEndpoint.openPost; plain HTTP targets were validated by httpIpUrl.
+                    val current = (if (isHttp) target.url.openConnection() as HttpURLConnection
+                        else BeamioSiEndpoint.openPost(target.url.toString()))?.apply {
+                        requestMethod = "POST"
+                        connectTimeout = if (isHttp) EntryTransportRules.HTTP_CONNECT_MS else connectTimeoutMs
+                        readTimeout = idleTimeoutMs
+                        instanceFollowRedirects = false
+                        doOutput = true
+                        setFixedLengthStreamingMode(bytes.size)
+                        setRequestProperty("Content-Type", "application/json;charset=UTF-8")
+                        setRequestProperty("Accept", "text/event-stream")
+                        setRequestProperty("Connection", "keep-alive")
+                    } ?: run {
+                        reason = "invalid_si_endpoint"
+                        return@execute
+                    }
+                    conn = current
+                    handle.conn = current
+                    val (code, text) = sseHandshake(current, bytes, isHttp, connectTimeoutMs.toLong())
+                    val latency = (System.currentTimeMillis() - started).toInt()
+                    val step = sseStep(isHttp, code, current.contentType.orEmpty(), text)
+                    if (step is SseStep.Fallback) {
+                        // Not delivered, or unknown whether it was: the next address of the same node, if there is one.
+                        sink.outcome(domain, target.transport, false, latency, step.kind)
+                        if (isHttp) httpFailed = true
+                        current.disconnect()
+                        conn = null
+                        handle.conn = null
+                        if (last) {
+                            reason = when (step.kind) {
+                                EntryFailureKind.NOT_SENT -> "Failed to connect"
+                                EntryFailureKind.UNCERTAIN -> "sse_error"
+                                else -> "HTTP $code"
+                            }
+                            return@execute
+                        }
+                        continue
+                    }
+                    if (step is SseStep.Reject) {
+                        // The node's own answer: reported, and never a reason to try another address.
+                        sink.outcome(domain, target.transport, false, null, step.kind)
+                        reason = "HTTP $code"
+                        return@execute
+                    }
+                    sink.outcome(domain, target.transport, true, latency, null)
+                    if (httpFailed && !isHttp) sink.httpRescued(domain)
                     onOpen()
-                    val stream = BufferedInputStream(conn.inputStream)
+                    if (step == SseStep.OpenBody) {
+                        // A 2xx answer that is not an event stream is handed back as it is.
+                        val body = current.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        if (body.isNotEmpty()) onEvent(body)
+                        reason = "server_closed"
+                        return@execute
+                    }
+                    val stream = BufferedInputStream(current.inputStream)
                     val buf = ByteArray(4096)
                     val sse = StringBuilder()
                     while (!handle.cancelled) {
@@ -349,6 +386,7 @@ object BeamioSiCipherPost {
                         }
                     }
                     reason = if (handle.cancelled) "root_stop" else "server_closed"
+                    return@execute
                 }
             } catch (e: Exception) {
                 reason = if (handle.cancelled) "root_stop" else (e.message ?: "sse_error")
@@ -364,60 +402,61 @@ object BeamioSiCipherPost {
         return handle
     }
 
-    /** SI sends raw JSON frames; classic SSE `data:` lines are accepted too. */
-    private fun frameToPayload(block: String): String {
-        val dataLines = block.lineSequence()
-            .map { it.trimEnd() }
-            .filter { it.startsWith("data:") }
-            .map { it.removePrefix("data:").trimStart() }
-            .toList()
-        return (if (dataLines.isNotEmpty()) dataLines.joinToString("\n") else block).trim()
+    private val handshakeWatchdog: java.util.concurrent.ScheduledExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "conet-si-handshake").apply { isDaemon = true }
+        }
+    }
+
+    /**
+     * Connect, write, read the status. Returns the status, or a sentinel when no status came back.
+     * A plain-HTTP handshake with no status within [handshakeMs] is cut and counts as UNCERTAIN. A watchdog is used
+     * because a read timeout set before connecting does not reliably bound the handshake.
+     */
+    internal fun sseHandshake(conn: HttpURLConnection, bytes: ByteArray, isHttp: Boolean, handshakeMs: Long): Pair<Int, String> {
+        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = if (isHttp) {
+            handshakeWatchdog.schedule({
+                if (settled.compareAndSet(false, true)) {
+                    try {
+                        conn.disconnect()
+                    } catch (_: Exception) {
+                    }
+                }
+            }, handshakeMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } else {
+            null
+        }
+        try {
+            try {
+                conn.connect()
+            } catch (_: Exception) {
+                return (if (settled.compareAndSet(false, true)) SSE_NOT_SENT else SSE_UNCERTAIN) to ""
+            }
+            try {
+                conn.outputStream.use { it.write(bytes) }
+            } catch (_: Exception) {
+                return SSE_UNCERTAIN to ""
+            }
+            val code = try {
+                conn.responseCode
+            } catch (_: Exception) {
+                return SSE_UNCERTAIN to ""
+            }
+            // The status came first, or the watchdog cut the connection first.
+            if (!settled.compareAndSet(false, true)) return SSE_UNCERTAIN to ""
+            val text = if (code !in 200..299) {
+                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            } else {
+                ""
+            }
+            return code to text
+        } finally {
+            watchdog?.cancel(false)
+        }
     }
 
     // ---- internals ---------------------------------------------------------------
-
-    private fun weightedPick(
-        pool: List<BeamioChatPgpStore.SiNode>,
-        scores: Map<String, Int>,
-    ): BeamioChatPgpStore.SiNode? {
-        if (pool.isEmpty()) return null
-        val weights = pool.map { node ->
-            val ip = normalizeIp(node.ip) ?: return@map 1
-            maxOf(scores[ip] ?: 80, 1)
-        }
-        val total = weights.sum()
-        if (total <= 0) return pool.random()
-        var draw = Random.nextInt(total)
-        for (i in weights.indices) {
-            draw -= weights[i]
-            if (draw < 0) return pool[i]
-        }
-        return pool.last()
-    }
-
-    /** A redirect, a timeout and a connection error are ineligible for the warm pool. */
-    internal fun probeNode(domain: String, timeoutMs: Int): ProbeResult {
-        val url = BeamioSiEndpoint.probeUrl(domain) ?: return ProbeResult(false, 0)
-        val started = System.currentTimeMillis()
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "text/html")
-            }
-            val code = conn.responseCode
-            val latency = (System.currentTimeMillis() - started).toInt()
-            ProbeResult(reachable = code > 0 && code !in 300..399, latencyMs = latency)
-        } catch (e: Exception) {
-            Log.w(TAG, "http probe error ${e.javaClass.simpleName}: ${e.message?.take(160).orEmpty()}")
-            ProbeResult(reachable = false, latencyMs = timeoutMs)
-        } finally {
-            conn?.disconnect()
-        }
-    }
 
     /** Prefer JSON `ok` / `success` when present; empty or non-JSON 2xx → true. */
     private fun bodyOk(text: String): Boolean {
@@ -435,31 +474,40 @@ object BeamioSiCipherPost {
         }
     }
 
-    private fun httpPost(url: String, body: String, readTimeoutMs: Int): Pair<Int, String> {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (BeamioSiEndpoint.openPost(url) ?: return 0 to "").apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = readTimeoutMs
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-            }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.let {
-                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
-            }.orEmpty()
-            code to text
-        } catch (e: Exception) {
-            // diagnostic: the cause is logged by class and message only (no body, no key). Status 0 means no HTTP answer.
-            Log.w(TAG, "http post error ${e.javaClass.simpleName}: ${e.message?.take(160).orEmpty()}")
-            0 to ""
-        } finally {
-            conn?.disconnect()
-        }
+    /** SI sends raw JSON frames; classic SSE `data:` lines are accepted too. */
+    private fun frameToPayload(block: String): String {
+        val dataLines = block.lineSequence()
+            .map { it.trimEnd() }
+            .filter { it.startsWith("data:") }
+            .map { it.removePrefix("data:").trimStart() }
+            .toList()
+        return (if (dataLines.isNotEmpty()) dataLines.joinToString("\n") else block).trim()
     }
+}
 
-    internal data class ProbeResult(val reachable: Boolean, val latencyMs: Int)
+/** What one SSE handshake answer means (stub: red until the real rules land). */
+internal sealed class SseStep {
+    /** Stream of a 2xx text/event-stream answer. */
+    object Open : SseStep()
+    /** Plain 2xx body that is not an event stream: handed back as-is. */
+    object OpenBody : SseStep()
+    /** Try the next address of the same node; [kind] is reported first. */
+    data class Fallback(val kind: EntryFailureKind) : SseStep()
+    /** Final answer of the node; [kind] is reported and the listen stops. */
+    data class Reject(val kind: EntryFailureKind) : SseStep()
+}
+
+internal fun sseStep(isHttp: Boolean, code: Int, contentType: String, text: String): SseStep {
+    val type = contentType.lowercase(java.util.Locale.ROOT)
+    return when {
+        code == BeamioSiCipherPost.SSE_NOT_SENT -> SseStep.Fallback(EntryFailureKind.NOT_SENT)
+        code == BeamioSiCipherPost.SSE_UNCERTAIN -> SseStep.Fallback(EntryFailureKind.UNCERTAIN)
+        code in 300..399 -> SseStep.Fallback(EntryFailureKind.REDIRECT)
+        code in 200..299 && isHttp && type.startsWith("text/html") -> SseStep.Fallback(EntryFailureKind.INTERCEPTED)
+        code in 200..299 && type.startsWith("text/event-stream") -> SseStep.Open
+        code in 200..299 -> SseStep.OpenBody
+        isJson(text) -> SseStep.Reject(EntryFailureKind.BUSINESS_ERROR)
+        isHttp -> SseStep.Fallback(EntryFailureKind.INTERCEPTED)
+        else -> SseStep.Reject(EntryFailureKind.HTTP_ERROR)
+    }
 }

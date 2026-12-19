@@ -75,13 +75,16 @@ class PendingStartGuardTest {
      * 3656222d2a541eb9fed5f270dd86a2641ddb0ef16572b03e6636b04e3aa9ed88 to e1fab1743dd7dbec0ba8f7679b995fcafd663ae52e37fffb70da8a303eea60a2.
      * NoKey store-account resolution (2026-12-11): handleInit now shares the NoPageListenPolicy wallet gate; comment-stripped pin moved from
      * e1fab1743dd7dbec0ba8f7679b995fcafd663ae52e37fffb70da8a303eea60a2 to 1ea378eac639fd52ec47f83f8ff3b0ce258f7872f0a67a67391a0a4a955cf1ba.
+     * Page roster not stored as the selection table (2026-12-19): the page roster block in handleInit is removed,
+     * and the comment line that replaces it is part of this body; the pin moved from 1ea378eac639fd52ec47f83f8ff3b0ce258f7872f0a67a67391a0a4a955cf1ba
+     * to ab9571f91a6f9669493b22546a725c196fe4e51b7d73231fdd8050e14014fabf.
      */
     @Test
     fun theInitBodyIsPinnedBySha256() {
         val hex = java.security.MessageDigest.getInstance("SHA-256")
             .digest(fn("handleInit").toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        assertEquals("1ea378eac639fd52ec47f83f8ff3b0ce258f7872f0a67a67391a0a4a955cf1ba", hex)
+        assertEquals("ab9571f91a6f9669493b22546a725c196fe4e51b7d73231fdd8050e14014fabf", hex)
     }
 
     @Test

@@ -62,6 +62,20 @@ fun interface VoiceEntryNode {
 }
 
 /**
+ * Reports whether a domain's transport epoch moved since it was last seen. A first sighting only records.
+ * The voice picker drops a domain's delay samples when its transport changed.
+ */
+internal class EpochGate {
+    private val lock = Any()
+    private val seen = HashMap<String, Long>()
+
+    fun changed(domain: String, epoch: Long): Boolean = synchronized(lock) {
+        val previous = seen.put(domain, epoch)
+        previous != null && previous != epoch
+    }
+}
+
+/**
  * C1b dynamic band floor: max(2, ceil(callPostsPerSec / 15)).
  * Rate is the call-wide POST count in the last wall-clock second.
  */
@@ -163,6 +177,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     private val samples = HashMap<String, Int>()
     private val dropped = HashSet<String>()
     private val transportFailCounts = HashMap<String, Int>()
+    private val epochGate = EpochGate()
     private val coolUntilMs = HashMap<String, Long>()
     private val postTimesMs = HashMap<String, ArrayDeque<Long>>()
     /** Call-wide POST times for C1b dynamic band floor (last 1 s window). */
@@ -176,6 +191,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
     /** Entry for the next frame; never one in [exclude] (relay, mailboxes, already tried). */
     fun next(exclude: Set<String>, nowMs: Long? = null): N? = synchronized(lock) {
         val now = nowMs ?: System.currentTimeMillis()
+        nodes.forEach { syncTransportEpoch(it.domain()) }
         expireCooldowns(now)
         maybeEnterFullTableFallback(exclude, now)
         if (fullTableFallback) {
@@ -231,6 +247,7 @@ class VoiceEntryPool<N : VoiceEntryNode>(
         frameHadOtherSuccess: Boolean = false,
         nowMs: Long? = null,
     ) = synchronized(lock) {
+        syncTransportEpoch(domain)
         if (isBusinessFailure(gotResponse, httpStatus, businessError)) return
         if (ok) {
             applySuccess(domain, ms)
@@ -311,6 +328,17 @@ class VoiceEntryPool<N : VoiceEntryNode>(
             n
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * The transport used for [domain] changed (plain HTTP and HTTPS are not comparable): its latency samples start again.
+     * Internal to the SDK; no public call.
+     */
+    private fun syncTransportEpoch(domain: String) {
+        if (epochGate.changed(domain, BeamioEntryPool.transportEpoch(domain))) {
+            ewma.remove(domain)
+            samples.remove(domain)
         }
     }
 
