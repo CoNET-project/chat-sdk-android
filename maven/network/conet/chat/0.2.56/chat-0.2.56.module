@@ -1,0 +1,124 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "network.conet",
+    "module": "chat",
+    "version": "0.2.56",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.4.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.2.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "chat-0.2.56.aar",
+          "url": "chat-0.2.56.aar",
+          "size": 3513283,
+          "sha512": "a8d21aa333bee3b937f919ee58bd67eb4e99c0a90eec4d02c5d1daf0b0c33c3d1d221a6d5cea9ec7ce916622993c7c8a6136fbfe21056949ca1376db8f511eb3",
+          "sha256": "92e516081ed99ea483794e49680bcab26f441899e4424909f6cd621935cf6b50",
+          "sha1": "071a6f96e16ae0766f4e9ed1cd8250274d6cf89d",
+          "md5": "494d243a25e361c784f73f5be8fc6327"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.core",
+          "module": "core-ktx",
+          "version": {
+            "requires": "1.17.0"
+          }
+        },
+        {
+          "group": "org.bouncycastle",
+          "module": "bcprov-jdk18on",
+          "version": {
+            "requires": "1.87"
+          }
+        },
+        {
+          "group": "org.bouncycastle",
+          "module": "bcpg-jdk18on",
+          "version": {
+            "requires": "1.87"
+          }
+        },
+        {
+          "group": "androidx.security",
+          "module": "security-crypto",
+          "version": {
+            "requires": "1.1.0-alpha06"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.2.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "chat-0.2.56.aar",
+          "url": "chat-0.2.56.aar",
+          "size": 3513283,
+          "sha512": "a8d21aa333bee3b937f919ee58bd67eb4e99c0a90eec4d02c5d1daf0b0c33c3d1d221a6d5cea9ec7ce916622993c7c8a6136fbfe21056949ca1376db8f511eb3",
+          "sha256": "92e516081ed99ea483794e49680bcab26f441899e4424909f6cd621935cf6b50",
+          "sha1": "071a6f96e16ae0766f4e9ed1cd8250274d6cf89d",
+          "md5": "494d243a25e361c784f73f5be8fc6327"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "chat-0.2.56-sources.jar",
+          "url": "chat-0.2.56-sources.jar",
+          "size": 726864,
+          "sha512": "2b9b0011ccfa4f31d4f3f9374d454fcba4076a0dd5d54564d5d2483fa9574f737356a9dc722487913dfaea6a5be8a9601c1353d5c12514d96b8b10d004163888",
+          "sha256": "f79f1d4f0a85beaa5db7e5bb88e5372b77ce877330555ed67fa73d4aff942916",
+          "sha1": "fef4f2cc164b60a1cae1bcd0f6f85a48aa2fb897",
+          "md5": "5d7a39e41e6df776ec9d3597f61ffdeb"
+        }
+      ]
+    }
+  ]
+}
