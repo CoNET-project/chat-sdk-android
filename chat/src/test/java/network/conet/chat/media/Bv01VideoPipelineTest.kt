@@ -37,15 +37,7 @@ class Bv01VideoPipelineTest {
         assertArrayEquals(byteArrayOf(1, 2, 3, 4, 8, 9), i420)
     }
 
-    @Test fun scaleI420KeepsSizeAndSamplesNearestNeighbour() {
-        val src = ByteArray(4 * 4 + 2 * 2 * 2) { it.toByte() }
-        val out = VideoFrames.scaleI420(src, 4, 4, 2, 2)
-        assertEquals(4 + 1 + 1, out.size)
-        assertEquals(src[0], out[0])
-        assertEquals(src[2], out[1])
-    }
-
-    @Test fun senderDowngradesWhenKeyframeNeedsMoreThanFourFragmentsThenRequestsKeyframe() {
+    @Test fun senderDowngradesWhenKeyframeNeedsMoreThanFourFragmentsAndResendsInTheSameCall() {
         val forced = ArrayList<Boolean>()
         val sent = ArrayList<Pair<Int, Int>>()
         val sender = Bv01VideoSender(
@@ -55,10 +47,7 @@ class Bv01VideoPipelineTest {
         )
         val frame = ByteArray(640 * 480 * 3 / 2)
         sender.submitI420(frame, 640, 480, 0L)
-        assertEquals(480, sender.width)          // first keyframe too large, tier lowered
-        assertTrue(sent.isEmpty())               // oversize keyframe dropped, not sent
-        sender.submitI420(frame, 640, 480, 66L)
-        assertEquals(480 to 360, sent.first())   // forced keyframe at the lower tier goes out
+        assertEquals(480 to 360, sent.first())   // oversize keyframe resent at the lower tier in the same call
         assertEquals(true, forced.last())
     }
 

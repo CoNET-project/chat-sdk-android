@@ -93,7 +93,8 @@ class InboundOriginGuardTest {
     @Test
     fun eachRejectionExitForgetsTheArmorOnce() {
         val b = body("handleInbound")
-        assertEquals("forget at verify failure, unknown voice type and refusal", 3, count(b, "seenArmor.forget(armorHash)"))
+        // 4 since 0.2.55 (S1): a copy that could not be stored is forgotten so the mailbox redelivers it.
+        assertEquals("forget at verify failure, unknown voice type, refusal and store failure", 4, count(b, "seenArmor.forget(armorHash)"))
         assertTrue(
             "refusal forgets before it returns",
             b.contains("is InboundCallControl.Outcome.Refused -> { abortSendIdInFlight(); seenArmor.forget(armorHash); return@verifyEnvelope }"),
@@ -103,8 +104,19 @@ class InboundOriginGuardTest {
     @Test
     fun thePendingAckPathIsNotChanged() {
         // T15: a frame awaiting the app's confirmation is still handed over again as before.
+        // K2: and its stored copy is confirmed to the mailbox again, through the per-armorHash tracker (no second send in flight).
         val b = body("handleInbound")
-        assertTrue(b.contains("val pending = s.pendingAcks[armorHash] ?: return"))
+        assertTrue(b.contains("val pending = s.pendingAcks[armorHash]"))
         assertTrue(b.contains("emitInboundMessage(pending.plaintext, pending.from, armorHash, pending.viaDomain, pending.silentBusy)"))
+        assertTrue(b.contains("s.storedAck.confirm(armorHash)"))
+    }
+
+    // K8: the DUPLICATE ack goes through the stored-ack retry (no own send without retry); a listen handshake and a page re-attach retry now.
+    @Test fun duplicateAckHandshakeAndAttachUseTheStoredAckRetry() {
+        val dup = body("handleInbound")
+        assertFalse("the duplicate branch sends no ack of its own", dup.contains("gossip_delivery_ack"))
+        assertTrue(dup.contains("s.storedAck.confirm(armorHash)"))
+        assertTrue("a listen handshake retries now", body("listenStatus").contains("s.storedAck.retryNow()"))
+        assertTrue("a page re-attach retries now", body("finishInit").contains("s.storedAck.retryNow()"))
     }
 }

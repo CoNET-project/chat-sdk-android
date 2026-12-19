@@ -160,11 +160,20 @@ object BeamioConetChatModule {
         @Volatile var destroyed: Boolean = false
         /**
          * The app confirms each inbound message with `ackInbound` after it has
-         * stored it. Until then the mailbox keeps its offline copy, so a message
-         * is not lost when the page is starting, suspended or killed.
+         * handled it. The mailbox is confirmed as soon as the copy is stored
+         * (S1), so the local inbox holds the only copy until that confirmation.
          */
         @Volatile var deferAck: Boolean = false
         val pendingAcks = java.util.concurrent.ConcurrentHashMap<String, PendingAck>()
+
+        /** Mailbox confirmations of stored copies: one in flight or armed per armorHash, none after the session ends (K2). */
+        internal val storedAck: StoredAckRetry by lazy {
+            StoredAckRetry(
+                schedule = { delayMs, task -> ackRetryTimer.schedule(task, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS) },
+                onMain = { task -> main.post(task) },
+                post = { armorHash, done -> postStoredAck(this, armorHash, done) },
+            )
+        }
 
         /**
          * A no-page session created while its PGP material or roster was incomplete (r2 R2-3, R2-7). Its listen starts only from [armIfReady],
@@ -211,6 +220,7 @@ object BeamioConetChatModule {
         fun clearReceiptState() {
             receipts.clear()
             pendingAcks.clear()
+            storedAck.cancelAll()
             cancelWarm()
         }
 
@@ -1365,6 +1375,8 @@ object BeamioConetChatModule {
             if (attach) {
                 Log.i(TAG, "page attached to the running listen pending=${s.pendingAcks.size}")
                 if (listen.isRunning()) emitStatus("listening", "attached") else resumeListen()
+                // K8: a page that takes the running listen back retries its unconfirmed stored copies at once.
+                s.storedAck.retryNow()
                 checkOwnRoute(ctx, s, "page attach")
                 for ((hash, p) in s.pendingAcks.entries.toList()) {
                     emitInboundMessage(p.plaintext, p.from, hash, p.viaDomain, p.silentBusy)
@@ -1440,7 +1452,7 @@ object BeamioConetChatModule {
                             pauseOwed = true
                             postIdleCheck()
                         }
-                        listen.resume(ctx, existing, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(existing, p, h, v, a) })
+                        listen.resume(ctx, existing, onStatus = listenStatus(existing), onInbound = { p, h, v, a -> handleInbound(existing, p, h, v, a) })
                         return true
                     }
                 }
@@ -1923,7 +1935,7 @@ object BeamioConetChatModule {
                     s.noPagePending -> armIfReady(ctx, s)
                     !listen.isRunning() -> {
                         Log.i(TAG, "app in the foreground ($reason); listen resumed")
-                        listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
+                        listen.resume(ctx, s, onStatus = listenStatus(s), onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
                     }
                     !listenConnected -> {
                         Log.i(TAG, "app in the foreground ($reason); retrying the listen now")
@@ -4426,7 +4438,7 @@ object BeamioConetChatModule {
         // A pending session starts only through armIfReady, which clears the mark before it calls here (r2 R2-1 fallback).
         if (s.noPagePending) return
         ensureNetworkWatch(ctx)
-        listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
+        listen.start(ctx, s, onStatus = listenStatus(s), onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
         main.post {
             // Started while the app is in the background (page reload, call push):
             // it pauses again unless a call needs it.
@@ -4532,7 +4544,7 @@ object BeamioConetChatModule {
 
     private fun reopenListen(ctx: Context, s: Session) {
         if (!sessionOwnsWallet(s)) return
-        listen.start(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
+        listen.start(ctx, s, onStatus = listenStatus(s), onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
     }
 
     /**
@@ -4557,7 +4569,7 @@ object BeamioConetChatModule {
             if (quietMs < RESUME_STALE_MS) return
             Log.i(TAG, "resume: mailbox quiet ${quietMs / 1000}s; reopening the listen")
         }
-        listen.resume(ctx, s, onStatus = { st, d -> emitStatus(st, d) }, onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
+        listen.resume(ctx, s, onStatus = listenStatus(s), onInbound = { p, h, v, a -> handleInbound(s, p, h, v, a) })
     }
 
     /**
@@ -4617,6 +4629,12 @@ object BeamioConetChatModule {
     @Volatile
     private var listenConnected = false
 
+    /** K8: the status callback of a mailbox listen. A handshake retries this session's unconfirmed stored copies at once (listen thread). */
+    private fun listenStatus(s: Session): (String, String?) -> Unit = { st, d ->
+        emitStatus(st, d)
+        if (st == "listening" && d == "handshake") s.storedAck.retryNow()
+    }
+
     private fun emitStatus(status: String, detail: String?) {
         listenConnected = status == "listening"
         emitEvent(JSONObject().put("type", "event:status").put("payload", statusPayload(status, detail)))
@@ -4634,8 +4652,13 @@ object BeamioConetChatModule {
         if (armorHash.isNotEmpty() && !markSeen(armorHash)) {
             // Redelivered before the app confirmed it (page reloaded or was
             // suspended): hand it over again. The app deduplicates by sendId.
-            val pending = s.pendingAcks[armorHash] ?: return
-            emitInboundMessage(pending.plaintext, pending.from, armorHash, pending.viaDomain, pending.silentBusy)
+            val pending = s.pendingAcks[armorHash]
+            if (pending != null) {
+                emitInboundMessage(pending.plaintext, pending.from, armorHash, pending.viaDomain, pending.silentBusy)
+                // K2 (iOS acceptVerifiedInbound, known branch): a copy the local inbox already holds is confirmed to the mailbox again.
+                // StoredAckRetry keeps one confirmation in flight or armed per armorHash, so a repeat here sends nothing extra.
+                if (s.deferAck) s.storedAck.confirm(armorHash)
+            }
             return
         }
         verifyEnvelope(ctx, plaintext) { from ->
@@ -4669,11 +4692,9 @@ object BeamioConetChatModule {
                 when (InboundSendIdDedupeStore.begin(ctx, s.eoa, from, dedupeSendId)) {
                     InboundSendIdDedupe.Admit.DUPLICATE -> {
                         Log.i(TAG, "inbound duplicate sendId - not delivered again")
+                        // K8: the one confirmation of a duplicate goes through the stored-ack retry (no own send, no lost failure).
                         if (armorHash.isNotEmpty() && s.ownRouteArmoredPublicKey.contains("BEGIN PGP PUBLIC KEY")) {
-                            postSignedMailboxCommand(
-                                s, s.ownRouteArmoredPublicKey,
-                                JSONObject().put("command", "gossip_delivery_ack").put("armorHash", armorHash),
-                            ) { _, _ -> }
+                            s.storedAck.confirm(armorHash)
                         }
                         return@verifyEnvelope
                     }
@@ -4696,10 +4717,17 @@ object BeamioConetChatModule {
             fun deliverFrame(silentBusy: Boolean = false) {
                 try {
                     if (s.deferAck && armorHash.isNotEmpty()) {
-                        prunePendingAcks(s)
+                        // S1 (iOS 134): the copy is stored first. Only a stored copy is confirmed to the mailbox and handed to the page;
+                        // a copy that could not be stored is neither confirmed nor committed, so the mailbox redelivers it.
+                        val stored = armor.isNotEmpty() && BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)
+                        if (!stored) {
+                            Log.w(TAG, "inbound not stored - not confirmed")
+                            abortSendIdInFlight()
+                            seenArmor.forget(armorHash)
+                            return
+                        }
                         s.pendingAcks[armorHash] = PendingAck(plaintext, from, viaDomain, System.currentTimeMillis(), silentBusy)
-                        // On disk until the app confirms it: survives the page not running.
-                        if (armor.isNotEmpty()) BeamioConetChatInboxStore.put(ctx, armorHash, armor, viaDomain)
+                        s.storedAck.confirm(armorHash)
                         emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
                     } else {
                         emitInboundMessage(plaintext, from, armorHash, viaDomain, silentBusy)
@@ -4844,20 +4872,30 @@ object BeamioConetChatModule {
         BeamioConetChatInboxStore.remove(ctx, hashes)
         for (hash in hashes) {
             val pending = s.pendingAcks.remove(hash) ?: continue
-            emitDualReceipts(ctx, s, pending.plaintext, hash, pending.from)
+            // S1: the mailbox ACK went out when the copy was stored. The page's confirmation only sends the sender's receipt.
+            s.receipts.onAcked(pending.plaintext, hash, pending.from)
         }
     }
 
-    /** Unconfirmed for 10 minutes: forget it without ACK; the mailbox redelivers it later. */
-    private fun prunePendingAcks(s: Session) {
-        val cutoff = System.currentTimeMillis() - PENDING_ACK_TTL_MS
-        val expired = s.pendingAcks.entries.filter { it.value.at < cutoff }.map { it.key }
-        for (hash in expired) {
-            s.pendingAcks.remove(hash)
-            // Let the mailbox's redelivery through the dedupe again.
-            seenArmor.forget(hash)
+    /**
+     * S1: the mailbox ACK for one stored copy (`gossip_delivery_ack`). [done] gets true only for a 2xx answer whose body says ok:true
+     * (iOS InboundFrameRule.isConfirmed). Retries are scheduled by [StoredAckRetry], not here.
+     */
+    private fun postStoredAck(s: Session, armorHash: String, done: (Boolean) -> Unit) {
+        if (!s.ownRouteArmoredPublicKey.contains("BEGIN PGP PUBLIC KEY")) {
+            done(false)
+            return
         }
+        postSignedMailboxCommand(
+            s, s.ownRouteArmoredPublicKey,
+            JSONObject().put("command", "gossip_delivery_ack").put("armorHash", armorHash),
+        ) { ok, json -> done(ok && json?.optBoolean("ok", false) == true) }
     }
+
+    private val ackRetryTimer: java.util.concurrent.ScheduledExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "chat-ack-retry").apply { isDaemon = true } }
+    }
+
 
     /**
      * Recover the EIP-191 signer. A claimed `from` that differs from the signer is passed on for the app to flag:
@@ -5045,7 +5083,6 @@ object BeamioConetChatModule {
     }
 
     /** `true` the first time [armorHash] is seen (bounded, last 512). */
-    private const val PENDING_ACK_TTL_MS = 10 * 60 * 1000L
 
     private fun markSeen(armorHash: String): Boolean = seenArmor.markSeen(armorHash)
 

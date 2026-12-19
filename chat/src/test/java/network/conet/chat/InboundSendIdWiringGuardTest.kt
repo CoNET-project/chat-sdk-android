@@ -40,7 +40,8 @@ class InboundSendIdWiringGuardTest {
         val start = module.indexOf("when (InboundSendIdDedupeStore.begin(ctx, s.eoa, from, dedupeSendId))")
         val end = module.indexOf("return@verifyEnvelope", start)
         assertTrue(start > 0 && end > start)
-        assertTrue(module.substring(start, end).contains("\"gossip_delivery_ack\""))
+        // K8: the duplicate is still acked to the mailbox, through the stored-ack retry (no own send without retry).
+        assertTrue(module.substring(start, end).contains("s.storedAck.confirm(armorHash)"))
     }
 
     @Test

@@ -14,9 +14,11 @@ import java.io.IOException
  *
  * Holds only the OpenPGP armor as received (still encrypted to the user PGP
  * key) plus its hash; it is decrypted again when handed over. Lives in
- * `noBackupFilesDir` (never in backups). Entries leave on ACK, after [TTL_MS],
- * or past [MAX_ENTRIES] (oldest first); the mailbox keeps its own copy until the
- * ACK either way.
+ * `noBackupFilesDir` (never in backups). The mailbox is confirmed as soon as the
+ * copy is stored (plan S1), so from then on this file holds the only copy. An
+ * entry therefore leaves only when the page confirms it ([remove]). There is no
+ * time expiry. At [MAX_ENTRIES] a new copy is refused ([putAt] returns false and
+ * the mailbox is not confirmed); old entries are never dropped.
  *
  * An inbox file that exists but cannot be read or parsed is unknown, not empty:
  * reads throw [IOException], and no caller writes the file back in that state.
@@ -25,8 +27,8 @@ import java.io.IOException
 internal object BeamioConetChatInboxStore {
     private const val TAG = "BeamioConetChat"
     private const val FILE = "conet_chat_inbox_v1.json"
-    private const val MAX_ENTRIES = 500
-    private const val TTL_MS = 7L * 24 * 60 * 60 * 1000
+    /** Same cap as iOS (BeamioConetChatInboxStore). Reached only by a page that never confirms. */
+    private const val MAX_ENTRIES = 50_000
 
     data class Entry(val armorHash: String, val armor: String, val viaDomain: String, val at: Long)
 
@@ -48,11 +50,10 @@ internal object BeamioConetChatInboxStore {
         } catch (e: Exception) {
             throw IOException("inbox store unreadable", e)
         }
-        val now = System.currentTimeMillis()
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val e = Entry(o.optString("h"), o.optString("a"), o.optString("v"), o.optLong("t"))
-            e.takeIf { it.armorHash.isNotEmpty() && it.armor.contains("BEGIN PGP MESSAGE") && now - it.at < TTL_MS }
+            e.takeIf { it.armorHash.isNotEmpty() && it.armor.contains("BEGIN PGP MESSAGE") }
         }.toMutableList()
     }
 
@@ -63,7 +64,7 @@ internal object BeamioConetChatInboxStore {
      */
     internal fun writeEntries(f: File, entries: List<Entry>, replace: (File, File) -> Boolean = renameFile) {
         val arr = JSONArray()
-        for (e in entries.takeLast(MAX_ENTRIES)) {
+        for (e in entries) {
             arr.put(JSONObject().put("h", e.armorHash).put("a", e.armor).put("v", e.viaDomain).put("t", e.at))
         }
         val tmp = File(f.parentFile, f.name + ".tmp")
@@ -71,15 +72,30 @@ internal object BeamioConetChatInboxStore {
         if (!replace(tmp, f)) throw IOException("inbox store replace failed; previous file kept")
     }
 
-    internal fun putAt(f: File, armorHash: String, armor: String, viaDomain: String, replace: (File, File) -> Boolean = renameFile) {
+    /**
+     * True when the copy is on disk after the call (stored now, or already there). False when it could not be stored: the
+     * caller must then not confirm the message to the mailbox (plan S1).
+     */
+    internal fun putAt(
+        f: File,
+        armorHash: String,
+        armor: String,
+        viaDomain: String,
+        limit: Int = MAX_ENTRIES,
+        replace: (File, File) -> Boolean = renameFile,
+    ): Boolean {
         try {
             val all = readEntries(f)
-            if (all.any { it.armorHash == armorHash }) return
+            if (all.any { it.armorHash == armorHash }) return true
+            // At the cap the new copy is refused and nothing is dropped: the mailbox keeps it and is not confirmed.
+            if (all.size >= limit) return false
             all.add(Entry(armorHash, armor, viaDomain, System.currentTimeMillis()))
             writeEntries(f, all, replace)
+            return true
         } catch (e: IOException) {
             // Unknown or unwritable: the file is left as it is; the mailbox still holds the message until ACK.
             Log.e(TAG, "inbox store not updated; file kept")
+            return false
         }
     }
 
@@ -92,9 +108,10 @@ internal object BeamioConetChatInboxStore {
         }
     }
 
-    fun put(context: Context, armorHash: String, armor: String, viaDomain: String) {
-        if (armorHash.isEmpty() || !armor.contains("BEGIN PGP MESSAGE")) return
-        synchronized(lock) { putAt(file(context), armorHash, armor, viaDomain) }
+    /** True when the copy is stored (see [putAt]). An input that cannot be stored, or the inbox is full, is false. */
+    fun put(context: Context, armorHash: String, armor: String, viaDomain: String): Boolean {
+        if (armorHash.isEmpty() || !armor.contains("BEGIN PGP MESSAGE")) return false
+        return synchronized(lock) { putAt(file(context), armorHash, armor, viaDomain) }
     }
 
     fun remove(context: Context, armorHashes: Collection<String>) {

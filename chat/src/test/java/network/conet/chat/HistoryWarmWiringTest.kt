@@ -140,7 +140,7 @@ class HistoryWarmWiringTest {
     fun aSessionEndingCancelsItsPrewarm() {
         assertTrue(
             "clearReceiptState ends the prewarm too",
-            module.contains("fun clearReceiptState() {\n            receipts.clear()\n            pendingAcks.clear()\n            cancelWarm()"),
+            module.contains("fun clearReceiptState() {\n            receipts.clear()\n            pendingAcks.clear()\n            storedAck.cancelAll()\n            cancelWarm()"),
         )
     }
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.55
+
+- Android call media aligned with iOS 134. Video: the decoder reads byte buffers (NV12 or I420) with stride, slice height and crop instead of an ImageReader; the picture keeps its aspect ratio on a 640/480/320 long-edge ladder; scaling is bilinear; only an oversize keyframe lowers the tier and is resent in the same call; `reportBacklog()` no longer changes the tier; the H.264 encoder uses VBR at 400 kbps, Constrained Baseline level 3, real-time priority, low latency from API 30, no B-frames and a keyframe every 2 s, with the previous configuration as fallback; a decode failure stops the following non-keyframes and asks for a keyframe; a decoder that throws (creation, decode or release) is treated as a decode failure, released and rebuilt on the next keyframe, and the exception does not reach the receive thread; output in formats other than NV12 or I420 (vendor or flexible) is read as YUV_420_888 planes; colour range and matrix follow the decoder output format (limited BT.601 when unlabelled).
+- Inbound: a copy is confirmed to the mailbox once it is stored in the local inbox; a failed store is not confirmed and the mailbox keeps its copy. The local inbox keeps a copy until the page confirms it (no time expiry); it holds up to 50000 copies, and a copy beyond that is refused and not confirmed. A failed mailbox confirmation is retried after 30 s, doubling, capped at 600 s, one retry per message; a redelivered copy the inbox already holds is confirmed again. The page's `ackInbound` only sends the sender's delivery receipt.
+- Inbound retry: when the listen stream reports its handshake, and when a page takes the running listen back, unconfirmed stored copies are retried to the mailbox at once. A duplicate copy is confirmed through the same retry path.
+- Public API unchanged (`reportBacklog()` keeps its signature).
+- Bump the Android chat SDK version to 0.2.55.
+
 ## 0.2.54
 
 - Inbound ordinary messages with a sendId are deduplicated by (recipient account, verified sender, sendId). A record is committed only after the copy is stored or delivered and acked; a copy that fails part way, or is refused or left unjudged, releases its in-flight mark so a later copy is not blocked.

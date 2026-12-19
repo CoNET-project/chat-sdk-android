@@ -23,7 +23,22 @@ internal object VideoFrames {
         return out
     }
 
-    /** Nearest-neighbour scaling of an I420 frame. Sizes must be even. */
+    /**
+     * Target size for a long edge (iOS 134 BeamioVoiceBV01VideoSender.target): keeps the aspect ratio, rounds down to even numbers,
+     * never upscales. Integer arithmetic, so a long edge of 640 on a 641-wide picture does not land on 639 by rounding.
+     */
+    fun target(srcWidth: Int, srcHeight: Int, edge: Int): Pair<Int, Int> {
+        val long = maxOf(srcWidth, srcHeight)
+        if (long <= edge) return even(srcWidth) to even(srcHeight)
+        return even(srcWidth * edge / long) to even(srcHeight * edge / long)
+    }
+
+    private fun even(v: Int): Int = maxOf(2, v and 1.inv())
+
+    /**
+     * Bilinear scaling of an I420 frame (V3; replaces nearest neighbour). Luma and both chroma planes are sampled at
+     * centre-aligned positions, so a 2:1 reduction of a ramp gives the midpoints. Sizes must be even.
+     */
     fun scaleI420(src: ByteArray, sw: Int, sh: Int, dw: Int, dh: Int): ByteArray {
         if (sw == dw && sh == dh) return src
         val out = ByteArray(dw * dh + 2 * (dw / 2) * (dh / 2))
@@ -31,29 +46,61 @@ internal object VideoFrames {
         val sc = (sw / 2) * (sh / 2)
         val dy = dw * dh
         val dc = (dw / 2) * (dh / 2)
-        for (row in 0 until dh) {
-            val srow = row * sh / dh
-            for (col in 0 until dw) out[row * dw + col] = src[srow * sw + col * sw / dw]
-        }
-        for (plane in 0..1) {
-            val sBase = sy + plane * sc
-            val dBase = dy + plane * dc
-            for (row in 0 until dh / 2) {
-                val srow = row * (sh / 2) / (dh / 2)
-                for (col in 0 until dw / 2) {
-                    out[dBase + row * (dw / 2) + col] = src[sBase + srow * (sw / 2) + col * (sw / 2) / (dw / 2)]
-                }
+        scalePlane(src, 0, sw, sh, out, 0, dw, dh)
+        scalePlane(src, sy, sw / 2, sh / 2, out, dy, dw / 2, dh / 2)
+        scalePlane(src, sy + sc, sw / 2, sh / 2, out, dy + dc, dw / 2, dh / 2)
+        return out
+    }
+
+    private fun scalePlane(src: ByteArray, sOff: Int, sw: Int, sh: Int, dst: ByteArray, dOff: Int, dw: Int, dh: Int) {
+        val xi = IntArray(dw)
+        val xj = IntArray(dw)
+        val xw = IntArray(dw)
+        axis(sw, dw, xi, xj, xw)
+        val yi = IntArray(dh)
+        val yj = IntArray(dh)
+        val yw = IntArray(dh)
+        axis(sh, dh, yi, yj, yw)
+        for (y in 0 until dh) {
+            val r0 = sOff + yi[y] * sw
+            val r1 = sOff + yj[y] * sw
+            val wy = yw[y]
+            val rowBase = dOff + y * dw
+            for (x in 0 until dw) {
+                val a = src[r0 + xi[x]].toInt() and 0xFF
+                val b = src[r0 + xj[x]].toInt() and 0xFF
+                val c = src[r1 + xi[x]].toInt() and 0xFF
+                val d = src[r1 + xj[x]].toInt() and 0xFF
+                val wx = xw[x]
+                val top = a * (256 - wx) + b * wx
+                val bottom = c * (256 - wx) + d * wx
+                dst[rowBase + x] = ((top * (256 - wy) + bottom * wy + 32768) shr 16).toByte()
             }
         }
-        return out
+    }
+
+    /** Source index pair and 8-bit weight of the second sample for each destination index, centre-aligned. */
+    private fun axis(src: Int, dst: Int, i0: IntArray, i1: IntArray, w: IntArray) {
+        for (d in 0 until dst) {
+            var num = (2 * d + 1) * src - dst
+            if (num < 0) num = 0
+            val i = num / (2 * dst)
+            val frac = num - i * 2 * dst
+            i0[d] = minOf(i, src - 1)
+            i1[d] = minOf(i + 1, src - 1)
+            w[d] = frac * 256 / (2 * dst)
+        }
     }
 }
 
 /**
- * Send side (section 3A.2 and the device-agreed defaults): encodes one frame at a time at the current tier,
- * packetizes the whole frame, and emits its packets together. A keyframe that needs more than four fragments
- * or a [reportBacklog] call lowers the tier (640 to 480 to 320x240) and forces the next frame to be a keyframe.
- * Keyframes arrive on request through [requestKeyframe], limited to one per second.
+ * Send side (iOS 134 BeamioVoiceBV01VideoSender). Encodes one frame at a time at the current long-edge tier (640, 480, 320),
+ * packetizes the whole frame and emits its packets together. Only an oversize keyframe (more than four fragments) lowers the
+ * tier: the same keyframe is then encoded again at the smaller size inside the same call and sent as a keyframe. At the smallest
+ * tier an oversize keyframe is dropped and the next frame is forced to be a keyframe. An oversize delta frame is dropped without
+ * a tier change. Keyframes arrive on request through [requestKeyframe], limited to one per second.
+ *
+ * [reportBacklog] no longer changes the tier (the shell does not call it any more; iOS has no backlog downgrade).
  *
  * Runs on the caller's thread. It owns no audio resource and does not block the audio path.
  */
@@ -83,33 +130,46 @@ class Bv01VideoSender internal constructor(
     internal fun disableControl(callId: String, sessionId: String, from: String, atMs: Long): JSONObject =
         MediaControl.disable(callId, sessionId, from, atMs)
 
-    private var tier: Int = TIERS.indexOfFirst { it.first <= maxEdge }.let { if (it < 0) TIERS.lastIndex else it }
+    private var tier: Int = EDGES.indexOfFirst { it <= maxEdge }.let { if (it < 0) EDGES.lastIndex else it }
     private var encoder: FrameEncoder? = null
-    private var encoderTier: Int = -1
+    private var encoderWidth: Int = -1
+    private var encoderHeight: Int = -1
     private var frameId: Long = 0L
     private var forceNext: Boolean = true
+    private var lastWidth: Int = 0
+    private var lastHeight: Int = 0
 
-    /** Size of the current tier. */
-    internal val width: Int get() = TIERS[tier].first
-    internal val height: Int get() = TIERS[tier].second
+    /** Size of the last frame sent (0 before the first one). */
+    internal val width: Int get() = lastWidth
+    internal val height: Int get() = lastHeight
 
     fun submitNv21(nv21: ByteArray, srcWidth: Int, srcHeight: Int, captureMs: Long) {
         submitI420(VideoFrames.nv21ToI420(nv21, srcWidth, srcHeight), srcWidth, srcHeight, captureMs)
     }
 
     internal fun submitI420(i420: ByteArray, srcWidth: Int, srcHeight: Int, captureMs: Long) {
-        val (w, h) = TIERS[tier]
-        val scaled = VideoFrames.scaleI420(i420, srcWidth, srcHeight, w, h)
-        ensureEncoder(w, h)
-        val force = forceNext
-        forceNext = false
-        val units = encoder!!.encode(scaled, captureMs * 1000L, force)
-        for (unit in units) emit(unit, captureMs, w, h)
+        while (true) {
+            val (w, h) = VideoFrames.target(srcWidth, srcHeight, EDGES[tier])
+            val scaled = VideoFrames.scaleI420(i420, srcWidth, srcHeight, w, h)
+            ensureEncoder(w, h)
+            val force = forceNext
+            forceNext = false
+            val units = encoder!!.encode(scaled, captureMs * 1000L, force)
+            var resendSmaller = false
+            for (unit in units) {
+                if (emit(unit, captureMs, w, h)) {
+                    resendSmaller = true
+                    break
+                }
+            }
+            if (!resendSmaller) return
+        }
     }
 
-    /** Caller reports sustained backlog: lower one tier and send a keyframe next. */
+    /** Former backlog trigger. Kept for the shell's call shape; it no longer changes the tier. */
+    @Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant")
     fun reportBacklog() {
-        downgrade()
+        // Intentionally a no-op since 0.2.55 (iOS 134 has no backlog downgrade; the shell no longer calls it).
     }
 
     /** PLI from the peer. Returns true when a keyframe was scheduled, false when rate-limited. */
@@ -122,35 +182,52 @@ class Bv01VideoSender internal constructor(
     fun release() {
         encoder?.release()
         encoder = null
-        encoderTier = -1
+        encoderWidth = -1
+        encoderHeight = -1
     }
 
-    private fun emit(unit: EncodedUnit, captureMs: Long, w: Int, h: Int) {
+    /** Returns true when the caller must encode the same frame again at the next smaller tier. */
+    private fun emit(unit: EncodedUnit, captureMs: Long, w: Int, h: Int): Boolean {
+        // The SPS rule is H.264 only (K3): a VP8 keyframe carries no SPS and is not checked.
+        if (codec == Bv01.CODEC_H264 && unit.keyframe && AnnexB.config(unit.annexB)?.profile != Bv01EncoderParams.AVC_PROFILE_BASELINE_IDC) {
+            // iOS refuses an H.264 keyframe whose SPS is not Constrained Baseline (profile_idc 66) or has no SPS: it is not sent.
+            forceNext = true
+            return false
+        }
         val flags = if (unit.keyframe) Bv01.FLAG_KEYFRAME or Bv01.FLAG_CONFIG else 0
         val packets = Bv01.packetize(codec, flags, w, h, frameId, captureMs, unit.annexB, Bv01.MAX_FRAG_CNT)
         if (packets == null) {
-            // Only a keyframe can be this large in practice. Drop it and retry smaller.
-            downgrade()
-            return
+            forceNext = true
+            if (unit.keyframe && tier < EDGES.lastIndex) {
+                tier++
+                return true
+            }
+            // Smallest tier (keyframe) or an oversize delta frame: dropped, the tier stays.
+            return false
         }
         frameId = (frameId + 1) and 0xFFFFFFFFL
+        lastWidth = w
+        lastHeight = h
         onFrame(packets, unit.keyframe, w, h)
-    }
-
-    private fun downgrade() {
-        if (tier < TIERS.lastIndex) tier++
-        forceNext = true
+        return false
     }
 
     private fun ensureEncoder(w: Int, h: Int) {
-        if (encoder != null && encoderTier == tier) return
+        if (encoder != null && encoderWidth == w && encoderHeight == h) return
         encoder?.release()
         encoder = encoderFactory(Bv01.mimeFor(codec)!!, w, h, fps, bitrateBps)
-        encoderTier = tier
+        encoderWidth = w
+        encoderHeight = h
     }
 
     companion object {
-        /** Tier sizes (width, height): 640 edge, 480 edge, then 320x240. */
+        /** Long-edge ladder (iOS 134 edgeLadder): 640 by default, stepped down only after an oversize keyframe. */
+        internal val EDGES: List<Int> = listOf(640, 480, 320)
+
+        /**
+         * Public constant kept unchanged for API compatibility. Since 0.2.55 the sizes follow the long-edge ladder [EDGES] with the
+         * aspect ratio kept, so these fixed sizes are not used by the sender.
+         */
         val TIERS: List<Pair<Int, Int>> = listOf(640 to 480, 480 to 360, 320 to 240)
     }
 }
@@ -213,20 +290,22 @@ class Bv01VideoReceiver internal constructor(
     }
 
     fun release() {
-        decoder?.release()
+        val old = decoder
         decoder = null
         decoderKey = null
         decoderConfig = null
         gate.reset()
+        // K6: a release that throws is not passed on to the caller.
+        if (old != null) runCatching { old.release() }
     }
 
     private fun handle(step: Bv01Reassembler.Step, nowMs: Long) {
         if (step.gaps.isNotEmpty()) requestPli(nowMs)
         for (c in step.completed) {
             val keyframe = (c.flags and Bv01.FLAG_KEYFRAME) != 0
-            // A keyframe without a complete SPS and PPS is not decoded: wait for the next keyframe and ask for one.
-            val config = if (keyframe) AnnexB.config(c.payload) else null
-            if (keyframe && config == null) {
+            // An H.264 keyframe without a complete SPS and PPS is not decoded: wait for the next keyframe and ask for one (K3: VP8 has no SPS).
+            val config = if (keyframe && c.codec == Bv01.CODEC_H264) AnnexB.config(c.payload) else null
+            if (keyframe && c.codec == Bv01.CODEC_H264 && config == null) {
                 framesDropped++
                 gate.reset()
                 requestPli(nowMs)
@@ -237,8 +316,22 @@ class Bv01VideoReceiver internal constructor(
                 requestPli(nowMs)
                 continue
             }
-            val d = decoderFor(c.codec, c.width, c.height, config)
-            if (d.decode(c.payload, c.captureMs * 1000L)) framesDecoded++ else framesDropped++
+            // K6: a decoder that throws (creation or decode) is a decode failure: it is released once and dropped, so the next
+            // keyframe builds a new one. The exception does not leave the receive thread.
+            val decoded = try {
+                decoderFor(c.codec, c.width, c.height, config).decode(c.payload, c.captureMs * 1000L)
+            } catch (e: Exception) {
+                dropDecoder()
+                false
+            }
+            if (decoded) {
+                framesDecoded++
+            } else {
+                // Decode failure (V7): the following non-keyframes are not decoded; a keyframe resumes; ask for one now.
+                framesDropped++
+                gate.reset()
+                requestPli(nowMs)
+            }
         }
     }
 
@@ -247,12 +340,25 @@ class Bv01VideoReceiver internal constructor(
         val key = Triple(codec, width, height)
         val configChanged = config != null && config != decoderConfig
         if (decoder == null || decoderKey != key || configChanged) {
-            decoder?.release()
+            val old = decoder
+            decoder = null
+            decoderKey = null
+            if (old != null) runCatching { old.release() }
+            // A factory that throws leaves no decoder: the caller drops the frame and the next keyframe tries again.
             decoder = decoderFactory(Bv01.mimeFor(codec)!!, width, height)
             decoderKey = key
             decoderConfig = config ?: decoderConfig
         }
         return decoder!!
+    }
+
+    /** K6: forgets the current decoder and releases it once; a throwing release is not passed on. */
+    private fun dropDecoder() {
+        val old = decoder
+        decoder = null
+        decoderKey = null
+        decoderConfig = null
+        if (old != null) runCatching { old.release() }
     }
 
     private fun requestPli(nowMs: Long) {
