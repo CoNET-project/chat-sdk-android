@@ -2,6 +2,7 @@ package network.conet.chat
 
 import android.content.Context
 import android.util.Log
+import network.conet.chat.nativekey.AccountPointerEvents
 import network.conet.chat.nativekey.NativeWallet
 import network.conet.chat.nativekey.NativePgp
 import org.json.JSONArray
@@ -26,6 +27,8 @@ internal class BeamioConetChatListenSession {
     private var paused = false
     private var firstFailureLoggedGeneration = -1
     private var sseHandle: BeamioSiCipherPost.SseHandle? = null
+    /** The encrypted frames of the current generation. Set under [lock] and closed outside it. */
+    private var inboundFrames: InboundFrameQueue? = null
     /** Last frame from the mailbox that opened with this listen's stream key (ms). */
     @Volatile private var lastSealedFrameAtMs = 0L
 
@@ -44,6 +47,7 @@ internal class BeamioConetChatListenSession {
     fun pause() {
         synchronized(lock) { paused = true }
         stopCurrentSse()
+        closeInboundFrames()
         // A loop waiting to retry ends now instead of after its backoff.
         retryNow()
     }
@@ -71,9 +75,24 @@ internal class BeamioConetChatListenSession {
             generation
         }
         stopCurrentSse()
+        closeInboundFrames()
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        // The same conditions as at delivery: this listen, this session, and the wallet owner and epoch the session belongs to.
+        val inbound = InboundFrameQueue(
+            alive = { stillAlive(gen) && !session.destroyed && AccountPointerEvents.owns(session.eoa, session.walletGeneration) },
+            post = { main.post(it) },
+        )
+        val current = synchronized(lock) { (generation == gen).also { if (it) inboundFrames = inbound } }
+        if (!current) inbound.close()
         onStatus("connecting", null)
         val app = context.applicationContext
-        Thread({ listenLoop(app, session, gen, onStatus, onInbound) }, "conet-chat-listen")
+        Thread({
+            try {
+                listenLoop(app, session, gen, inbound, onStatus, onInbound)
+            } finally {
+                inbound.close()
+            }
+        }, "conet-chat-listen")
             .apply { isDaemon = true }
             .start()
     }
@@ -84,7 +103,14 @@ internal class BeamioConetChatListenSession {
             generation += 1
         }
         stopCurrentSse()
+        closeInboundFrames()
         retryNow()
+    }
+
+    /** Ends the decrypts of the current generation. Frames not delivered yet are dropped unacknowledged: the mailbox sends them to the next listen. */
+    private fun closeInboundFrames() {
+        val frames = synchronized(lock) { inboundFrames.also { inboundFrames = null } }
+        frames?.close()
     }
 
     private fun stopCurrentSse() {
@@ -103,6 +129,7 @@ internal class BeamioConetChatListenSession {
         app: Context,
         session: BeamioConetChatModule.Session,
         gen: Int,
+        inbound: InboundFrameQueue,
         onStatus: StatusHandler,
         onInbound: InboundHandler,
     ) {
@@ -111,7 +138,7 @@ internal class BeamioConetChatListenSession {
             var reopenNow = false
             val tryStarted = System.currentTimeMillis()
             try {
-                reopenNow = runOneListen(app, session, gen, onStatus, onInbound)
+                reopenNow = runOneListen(app, session, gen, inbound, onStatus, onInbound)
             } catch (e: Exception) {
                 if (stillAlive(gen)) {
                     val firstFailure = synchronized(lock) {
@@ -175,6 +202,7 @@ internal class BeamioConetChatListenSession {
         app: Context,
         session: BeamioConetChatModule.Session,
         gen: Int,
+        inbound: InboundFrameQueue,
         onStatus: StatusHandler,
         onInbound: InboundHandler,
     ): Boolean {
@@ -240,7 +268,7 @@ internal class BeamioConetChatListenSession {
             Log.i(TAG, "mailbox_listen entry=$entryIp domain=${entry.domain} route=${routeKeyId.ifEmpty { "?" }}")
             val started = System.currentTimeMillis()
             val err = try {
-                openSse(app, url, armored, streamKey, session, gen, entry.domain, onStatus, onInbound)
+                openSse(app, url, armored, streamKey, session, gen, inbound, entry.domain, onStatus, onInbound)
             } catch (e: Exception) {
                 throw SessionRouteRefresh.StageFailure(SessionRouteRefresh.FailureStage.SSE_OPEN, e)
             }
@@ -278,6 +306,7 @@ internal class BeamioConetChatListenSession {
         streamKey: ByteArray,
         session: BeamioConetChatModule.Session,
         gen: Int,
+        inbound: InboundFrameQueue,
         viaDomain: String,
         onStatus: StatusHandler,
         onInbound: InboundHandler,
@@ -299,7 +328,7 @@ internal class BeamioConetChatListenSession {
             onEvent = { payload ->
                 openStreamFrame(payload, streamKey)?.let { frame ->
                     lastSealedFrameAtMs = System.currentTimeMillis()
-                    handleSsePayload(app, frame, session, viaDomain, onStatus, onInbound)
+                    handleSsePayload(app, frame, session, inbound, viaDomain, onStatus, onInbound)
                 }
             },
             onClosed = { reason ->
@@ -334,10 +363,12 @@ internal class BeamioConetChatListenSession {
         return closeReason ?: "server_closed"
     }
 
+    /** Runs on the stream's read thread. The handshake and the heartbeat are handled here; a message only joins [inbound], so its decrypt delays no frame. */
     private fun handleSsePayload(
         app: Context,
         payload: String,
         session: BeamioConetChatModule.Session,
+        inbound: InboundFrameQueue,
         viaDomain: String,
         onStatus: StatusHandler,
         onInbound: InboundHandler,
@@ -366,8 +397,10 @@ internal class BeamioConetChatListenSession {
         val armored = findInboundArmor(trimmed)
         if (armored == null || !armored.contains("BEGIN PGP MESSAGE")) return
 
-        decryptArmor(app, session, armored, onFailure = { restartAfterDecryptFailure() }) { line, hash ->
-            onInbound(line, hash, viaDomain, armored)
+        inbound.submit({ decryptOutcome(app, session, armored) }) { outcome ->
+            acceptOutcome(outcome, armored, onFailure = { restartAfterDecryptFailure() }) { line, hash ->
+                onInbound(line, hash, viaDomain, armored)
+            }
         }
     }
 
@@ -447,35 +480,47 @@ internal class BeamioConetChatListenSession {
             onFailure: (() -> Unit)? = null,
             onLine: (line: String, armorHash: String) -> Unit,
         ) {
-            // Native decryption inside the wallet boundary (§36-B): the vault holds the PGP key and its passphrase, and
-            // only the plaintext comes back. The callback runs on the main thread, as it did from the WebView host.
-            // An unreadable store is a failed decrypt (unknown, retried by the listen), never an uncaught exception on the listen thread (25.52Y.84).
-            val outcome = try {
-                NativeWallet.decryptInbound(app, armored, session.eoa)
-            } catch (_: Exception) {
-                network.conet.chat.nativekey.NativePgp.Outcome.fail("store_unreadable")
-            }
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                val text = outcome.value
-                if (outcome.ok && text != null) {
-                    var line = normalizeInboundPlaintext(text)
-                    if (line.isBlank()) return@post
-                    val armorHash = NativePgp.armorHash(armored)
-                    try {
-                        val env = JSONObject(line)
-                        env.put("_beamioPgpArmorHash", armorHash)
-                        line = env.toString()
-                    } catch (_: Exception) {
-                    }
-                    onLine(line, armorHash)
-                } else if (outcome.code == "not_recipient") {
-                    Log.w(TAG, "inbound PGP not for this listen key")
-                } else {
-                    Log.w(TAG, "inbound decrypt failed: ${outcome.code}")
-                    onFailure?.invoke()
+            val outcome = decryptOutcome(app, session, armored)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { acceptOutcome(outcome, armored, onFailure, onLine) }
+        }
+
+        /**
+         * Native decryption inside the wallet boundary (§36-B): the vault holds the PGP key and its passphrase, and only the plaintext comes back.
+         * An unreadable store is a failed decrypt (unknown, retried by the listen), never an uncaught exception on the calling thread (25.52Y.84).
+         */
+        private fun decryptOutcome(app: Context, session: BeamioConetChatModule.Session, armored: String): NativePgp.Outcome = try {
+            NativeWallet.decryptInbound(app, armored, session.eoa)
+        } catch (_: Exception) {
+            NativePgp.Outcome.fail("store_unreadable")
+        }
+
+        /** On the main thread: the plaintext goes to [onLine] as a chat line; a failure other than a foreign recipient goes to [onFailure]. */
+        private fun acceptOutcome(
+            outcome: NativePgp.Outcome,
+            armored: String,
+            onFailure: (() -> Unit)?,
+            onLine: (line: String, armorHash: String) -> Unit,
+        ) {
+            val text = outcome.value
+            if (outcome.ok && text != null) {
+                var line = normalizeInboundPlaintext(text)
+                if (line.isBlank()) return
+                val armorHash = NativePgp.armorHash(armored)
+                try {
+                    val env = JSONObject(line)
+                    env.put("_beamioPgpArmorHash", armorHash)
+                    line = env.toString()
+                } catch (_: Exception) {
                 }
+                onLine(line, armorHash)
+            } else if (outcome.code == "not_recipient") {
+                Log.w(TAG, "inbound PGP not for this listen key")
+            } else {
+                Log.w(TAG, "inbound decrypt failed: ${outcome.code}")
+                onFailure?.invoke()
             }
         }
+
         private const val MAX_ENTRY_ATTEMPTS = 4
 
         internal fun mailboxIps(session: BeamioConetChatModule.Session): Set<String> {
@@ -582,4 +627,70 @@ internal class BeamioConetChatListenSession {
 internal object ListenGate {
     fun alive(running: Boolean, generation: Int, gen: Int, paused: Boolean): Boolean =
         running && generation == gen && !paused
+}
+
+/**
+ * The encrypted frames of one listen generation, decrypted one at a time in arrival order on one thread, apart from the thread that reads the
+ * stream. [alive] tells whether the generation, its session and its wallet owner are still current. It is asked before a decrypt, after it, and on
+ * the main thread ([post]) just before the delivery; a frame refused at any of these points is dropped.
+ *
+ * A dropped frame was never acknowledged, as the acknowledgement follows the delivery: the mailbox keeps it and sends it to the next listen. The same
+ * holds for every frame not delivered yet at [close].
+ *
+ * The queue is bounded. When it is full, [submit] holds the read thread until there is room, so no frame is lost; the frames behind it, a heartbeat
+ * included, wait in the socket. The decrypting thread never waits for the read thread, and a close or the end of the generation releases it.
+ */
+internal class InboundFrameQueue(
+    private val alive: () -> Boolean,
+    private val post: (() -> Unit) -> Unit,
+    private val capacity: Int = 64,
+) {
+    private val lock = Object()
+    private val frames = ArrayDeque<() -> Unit>()
+    private var worker: Thread? = null
+    @Volatile private var closed = false
+
+    private fun current(): Boolean = !closed && alive()
+
+    /** Adds one frame; waits for room. False when the generation ended: the frame was not taken. */
+    fun <T> submit(decrypt: () -> T, deliver: (T) -> Unit): Boolean = synchronized(lock) {
+        while (frames.size >= capacity && current()) lock.wait(RECHECK_MS)
+        if (!current()) return false
+        frames.addLast { process(decrypt, deliver) }
+        if (worker == null) worker = Thread({ drain() }, "conet-chat-inbound").apply { isDaemon = true; start() }
+        lock.notifyAll()
+        true
+    }
+
+    /** Drops the waiting frames, releases a waiting [submit] and ends the thread, after the decrypt it may be in. */
+    fun close() {
+        synchronized(lock) {
+            closed = true
+            frames.clear()
+            lock.notifyAll()
+        }
+    }
+
+    private fun drain() {
+        while (true) {
+            val frame = synchronized(lock) {
+                while (!closed && frames.isEmpty()) lock.wait()
+                if (closed) return
+                frames.removeFirst().also { lock.notifyAll() }
+            }
+            frame()
+        }
+    }
+
+    private fun <T> process(decrypt: () -> T, deliver: (T) -> Unit) {
+        if (!current()) return
+        val result = decrypt()
+        if (!current()) return
+        post { if (current()) deliver(result) }
+    }
+
+    private companion object {
+        /** A full queue also looks at [alive] this often, for an owner change that closes nothing. */
+        const val RECHECK_MS = 250L
+    }
 }
