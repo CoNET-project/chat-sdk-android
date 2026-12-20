@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.59
+
+- BV01 video, encoder input: each frame is written through the planes of the codec's input Image, with the row stride and pixel stride the codec reports. A codec without an input Image is written as I420 or NV12 from its input format; an unknown layout is an encode failure. This removes wrong colours and torn pictures on encoders whose layout is not packed I420.
+- BV01 video, times: encoder presentation times start at 0 and always increase. The BV01 header still carries the capture time, taken from the frame the encoded unit belongs to.
+- BV01 video, output: after a frame is queued its output is awaited for at most 20 ms in total. One submit passes on at most four packets; further units wait for the next submit, and a dropped unit takes no frame id.
+- Public API: no change.
+
 ## 0.2.58
 
 - Chat file upload: a `kind` of `"voice"` is accepted on `chatFileUpload` when the page has declared `chat.voiceUpload.v1` at hello. Voice runs on its own lane, separate from PDF and video. Signing stays inside the SDK and only signs the account's own address.
