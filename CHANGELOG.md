@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.60
+
+- Answering a call and the media of a running call are faster: the stored PGP public keys, routes and node list are kept in memory instead of being decrypted on every read. A change is used at once, and private keys are never kept.
+- Public API: no change.
+
 ## 0.2.59
 
 - BV01 video, encoder input: each frame is written through the planes of the codec's input Image, with the row stride and pixel stride the codec reports. A codec without an input Image is written as I420 or NV12 from its input format; an unknown layout is an encode failure. This removes wrong colours and torn pictures on encoders whose layout is not packed I420.

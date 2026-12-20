@@ -6,7 +6,7 @@ Native CoNET Chat module for Android apps. Implements the same `WorkerCommand` /
 
 | Item | Value |
 |---|---|
-| **Maven coordinates** | `network.conet:chat:0.2.59` |
+| **Maven coordinates** | `network.conet:chat:0.2.60` |
 | **Namespace** | `network.conet.chat` |
 | **minSdk** | 24 |
 | **Entry point** | `BeamioConetChatModule.handleCommand(context, body, emit)` |
