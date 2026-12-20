@@ -1984,6 +1984,8 @@ object BeamioConetChatModule {
         pgpMigrateWorker.execute {
             // A clear drops every cached public identity before it acts (the file signature would also catch it).
             network.conet.chat.nativekey.PublicIdentitySnapshot.invalidateAll()
+            // The same for the PGP store's public material in memory. Its files are kept.
+            BeamioChatPgpStore.invalidateCache()
             // (1a), 25.52PY.8 第 1 项: the C.3 check runs when an account exists. `unregister` checks N and M (§25.52I.8). Anything but `ok`
             // removes nothing.
             // (1a) to (1c) and (2) to (8), PY.8 and PY.12: the refusals come before any write (identityClear). A storage error is a code, never

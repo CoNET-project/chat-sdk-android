@@ -8,6 +8,9 @@ import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.Collections
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Permanent store for the user **PGP** key, the mailbox route public key and the
@@ -17,6 +20,9 @@ import java.io.IOException
  * Never stores the EOA private key, the mnemonic, or the PGP private key. The PGP private key lives in the native
  * vault (`nativekey.NativePgpVault`, spec §25.22.2). Only [legacyPrivateArmor] still reads an older copy, once, for
  * migration. Backed by EncryptedSharedPreferences.
+ *
+ * Opening an encrypted file and decoding it costs many Keystore operations, so the opened files and the decoded public material are kept in
+ * memory ([Cache]). Every write of this object drops the decoded material. A private key is read from the file each time and never kept.
  */
 object BeamioChatPgpStore {
     private const val PREFS = "beamio_chat_pgp_v1"
@@ -67,55 +73,54 @@ object BeamioChatPgpStore {
             get() = routePublicKeyArmor.contains("BEGIN PGP PUBLIC KEY")
     }
 
-    /** True when [prefs] is the encrypted store (the PGP private key goes only there). */
-    @Volatile
-    private var lastPrefsSecure = true
+    private class Held(val app: Context, val cache: Cache)
 
-    private fun prefs(context: Context) = try {
-        val masterKey = MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context.applicationContext,
-            PREFS,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        ).also { lastPrefsSecure = true }
-    } catch (error: Exception) {
-        // Roster and public keys only: the private key is never written here.
-        Log.w(TAG, "EncryptedSharedPreferences unavailable: ${error.javaClass.simpleName}")
-        lastPrefsSecure = false
-        context.applicationContext.getSharedPreferences(PREFS_PLAIN, Context.MODE_PRIVATE)
+    @Volatile
+    private var held: Held? = null
+
+    /** The one [Cache] of the process. */
+    private fun cache(context: Context): Cache {
+        val app = context.applicationContext
+        held?.let { if (it.app === app) return it.cache }
+        return synchronized(this) {
+            held?.takeIf { it.app === app }?.cache ?: Cache(
+                openSecure = { name ->
+                    EncryptedSharedPreferences.create(
+                        app,
+                        name,
+                        MasterKey.Builder(app).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+                    )
+                },
+                openPlain = { name -> app.getSharedPreferences(name, Context.MODE_PRIVATE) },
+            ).also { held = Held(app, it) }
+        }
     }
 
+    /** Forgets everything kept in memory. Nothing on disk changes; the next read opens the files again. */
+    internal fun invalidateCache() {
+        held?.cache?.invalidate()
+    }
 
     /**
      * The EOA named by the legacy record L, for the account cleanup (25.52Y.91, `L` only of an old account). Null when there is no record;
      * throws when the store cannot be read.
      */
     internal fun legacyOwnerEoa(context: Context): String? =
-        prefs(context).getString(KEY_EOA, "").orEmpty().trim().lowercase().ifEmpty { null }
-
-
+        cache(context).open().prefs.getString(KEY_EOA, "").orEmpty().trim().lowercase().ifEmpty { null }
 
     /** Legacy copy of the PGP private key (written before the vault held it). Read once, for migration only. */
     fun legacyPrivateArmor(context: Context): String =
-        prefs(context).getString(KEY_PRIVATE, "").orEmpty()
+        cache(context).open().prefs.getString(KEY_PRIVATE, "").orEmpty()
 
     /**
      * The legacy armor for the adoption (2026-11-20, F2 fix): the secure store only. A store that cannot be opened or read is null (unknown),
-     * never "" (absent): the plain fallback of [prefs] holds no private armor, so it must not answer absence. "" means the store was read and
-     * holds no armor.
+     * never "" (absent): the plain fallback holds no private armor, so it must not answer absence. "" means the store was read and
+     * holds no armor. The store is opened for this read alone.
      */
     fun legacyPrivateArmorStrict(context: Context): String? = try {
-        EncryptedSharedPreferences.create(
-            context.applicationContext,
-            PREFS,
-            MasterKey.Builder(context.applicationContext).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        ).getString(KEY_PRIVATE, "").orEmpty()
+        cache(context).strictPrivateArmor()
     } catch (_: Exception) {
         null
     }
@@ -130,7 +135,7 @@ object BeamioChatPgpStore {
      * the original stays in place.
      */
     internal fun legacyCopy(context: Context, currentEoa: String?): LegacyCopy? {
-        val p = prefs(context)
+        val p = cache(context).open().prefs
         val privateArmor = p.getString(KEY_PRIVATE, "").orEmpty()
         if (privateArmor.isEmpty()) return null
         val owner = p.getString(KEY_EOA, "").orEmpty().trim().lowercase()
@@ -156,7 +161,7 @@ object BeamioChatPgpStore {
      * not empty, so no caller may write it back as an empty list.
      */
     @Throws(IOException::class)
-    fun load(context: Context): Secrets? = loadFrom(prefs(context))
+    fun load(context: Context): Secrets? = cache(context).secrets()
 
     @Throws(IOException::class)
     internal fun loadFrom(p: SharedPreferences): Secrets =
@@ -190,7 +195,7 @@ object BeamioChatPgpStore {
         }
     }
 
-    fun save(context: Context, secrets: Secrets): Boolean = saveInto(prefs(context), lastPrefsSecure, secrets)
+    fun save(context: Context, secrets: Secrets): Boolean = cache(context).save(secrets)
 
     internal fun saveInto(store: SharedPreferences, secure: Boolean, secrets: Secrets): Boolean {
         if (!secure) {
@@ -243,13 +248,12 @@ object BeamioChatPgpStore {
         }
     }
 
-    fun upsertFromWeb(context: Context, body: JSONObject): Boolean {
-        val p = prefs(context)
-        return upsertInto(p, lastPrefsSecure, body) { account -> groupPrefs(context, account) }
-    }
+    fun upsertFromWeb(context: Context, body: JSONObject): Boolean = cache(context).upsert(body)
 
     /** The account form of an EOA: lower-case `0x` and 40 hex digits. Only this form names a group file. */
     private val ACCOUNT_RE = Regex("^0x[0-9a-f]{40}$")
+
+    private fun accountOf(body: JSONObject): String = body.optString("eoa", "").trim().lowercase()
 
     /**
      * The name suffix of an account's group files. It comes from the account digest the chat history store uses, so one account's public key
@@ -258,24 +262,6 @@ object BeamioChatPgpStore {
      */
     internal fun groupSuffix(eoa: String): String =
         "." + ChatHistoryFileNames.localDigestOf(ChatHistoryFileNames.localName(eoa))
-
-    /** The group file of [eoa] for the public and route material (encrypted; the plain fallback holds no private key either). */
-    private fun groupPrefs(context: Context, eoa: String): SharedPreferences {
-        val suffix = groupSuffix(eoa)
-        return try {
-            EncryptedSharedPreferences.create(
-                context.applicationContext,
-                PREFS + suffix,
-                MasterKey.Builder(context.applicationContext).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-            ).also { lastPrefsSecure = true }
-        } catch (error: Exception) {
-            Log.w(TAG, "group store unavailable: ${error.javaClass.simpleName}")
-            lastPrefsSecure = false
-            context.applicationContext.getSharedPreferences(PREFS_PLAIN + suffix, Context.MODE_PRIVATE)
-        }
-    }
 
     /**
      * The stored material of account [eoa]: its public and route armor come from its own group only, and the legacy record is never copied into
@@ -286,7 +272,7 @@ object BeamioChatPgpStore {
     internal fun loadForAccount(context: Context, eoa: String): Secrets? {
         val account = eoa.trim().lowercase()
         if (!ACCOUNT_RE.matches(account)) return null
-        return accountSecretsFrom(prefs(context)) { groupPrefs(context, account) }
+        return cache(context).accountSecrets(account)
     }
 
     /**
@@ -312,24 +298,16 @@ object BeamioChatPgpStore {
     internal fun loadRouteForAccount(context: Context, eoa: String): String {
         val account = eoa.trim().lowercase()
         if (!ACCOUNT_RE.matches(account)) return ""
-        return routeFromGroup(groupPrefs(context, account))
+        return cache(context).groupRoute(account)
     }
 
     /** Read-only callee lookup: returns the account's group public route only, or null (fail closed). */
-    fun publicRouteForCallee(context: Context, account: String): String? {
-        return try {
-            val canonical = account.trim().lowercase()
-            if (account != canonical || !ACCOUNT_RE.matches(canonical)) return null
-            // Stored active account must match the canonical account immediately before and after the group read.
-            if (load(context)?.eoa?.trim()?.lowercase() != canonical) return null
-            val route: String = loadRouteForAccount(context, canonical)
-            if (load(context)?.eoa?.trim()?.lowercase() != canonical) return null
-            if (!route.contains("BEGIN PGP PUBLIC KEY")) return null
-            route
-        } catch (e: Exception) {
-            null
-        }
+    fun publicRouteForCallee(context: Context, account: String): String? = try {
+        cache(context).calleeRoute(account)
+    } catch (_: Exception) {
+        null
     }
+
     /** The route read of [loadRouteForAccount] over the account's group: read only, nothing is written. Internal, for the JVM read-path test. */
     internal fun routeFromGroup(group: SharedPreferences): String =
         group.getString(KEY_ROUTE, "").orEmpty()
@@ -365,7 +343,7 @@ object BeamioChatPgpStore {
             }
             else -> prev.entryDomains
         }
-        val account = body.optString("eoa", "").trim().lowercase()
+        val account = accountOf(body)
         if (!ACCOUNT_RE.matches(account)) {
             Log.w(TAG, "upsert refused: no account for the public material")
             return false
@@ -414,20 +392,18 @@ object BeamioChatPgpStore {
     }
 
     fun loadSiNodes(context: Context): List<SiNode> =
-        decodeSiNodes(prefs(context).getString(KEY_SI_NODES, null))
+        cache(context).siNodes()
 
     fun loadMailboxIp(context: Context): String =
-        prefs(context).getString(KEY_MAILBOX_IP, "").orEmpty()
+        cache(context).mailboxIp()
 
     fun loadRoutePublicArmor(context: Context): String =
-        prefs(context).getString(KEY_ROUTE, "").orEmpty()
+        cache(context).legacyRoute()
 
     /** Chain refresh writer. Does not require a user PGP private key. */
     fun storeChainRoster(context: Context, nodes: List<SiNode>, mailboxIp: String?): Boolean {
         if (nodes.isEmpty()) return false
-        val edit = prefs(context).edit().putString(KEY_SI_NODES, encodeSiNodes(nodes))
-        if (!mailboxIp.isNullOrBlank()) edit.putString(KEY_MAILBOX_IP, mailboxIp)
-        val ok = edit.commit()
+        val ok = cache(context).storeRoster(nodes, mailboxIp)
         if (ok) rosterGen.incrementAndGet()
         return ok
     }
@@ -505,5 +481,185 @@ object BeamioChatPgpStore {
             )
         }
         return arr.toString()
+    }
+
+    /**
+     * The opened files and the decoded public material, over the functions that open a file by name. All reads and writes of the store go
+     * through here.
+     *
+     * A decoded value is kept only when it was read from encrypted files and no write or [invalidate] happened since the read began
+     * ([generation]); otherwise the read starts again, so it returns one consistent state of the files and never an older one. Reads wait
+     * while a write runs. No lock is held while a file is decoded, and no caller code runs under a lock. A failed read is not kept.
+     */
+    internal class Cache(
+        private val openSecure: (name: String) -> SharedPreferences,
+        private val openPlain: (name: String) -> SharedPreferences,
+    ) {
+        /** An opened file. [secure] tells whether it is the encrypted file or the plain fallback. */
+        class Store(val prefs: SharedPreferences, val secure: Boolean)
+
+        /** The files one read uses; [allSecure] is false after a plain fallback. */
+        private inner class Files {
+            var allSecure = true
+                private set
+
+            fun open(suffix: String = ""): SharedPreferences {
+                val store = this@Cache.open(suffix)
+                if (!store.secure) allSecure = false
+                return store.prefs
+            }
+        }
+
+        /** Guards [stores]. Held while a file is opened, so that one file is not opened twice at the same time. */
+        private val openLock = Any()
+        private val stores = HashMap<String, Store>()
+
+        /** Held for the whole of a write; the writes run one after the other. */
+        private val writeLock = ReentrantLock()
+
+        /** Guards the three fields below. Held for moments only. */
+        private val stateLock = Any()
+        private val snapshots = HashMap<String, Any>()
+        private var generation = 0L
+        private var writing = false
+
+        /**
+         * The legacy file, or the group file with the given [suffix]. Only an encrypted file is kept. The plain fallback holds roster and public
+         * keys only, never a private key, and the next call tries the encrypted file again.
+         */
+        fun open(suffix: String = ""): Store = synchronized(openLock) {
+            stores[suffix] ?: try {
+                Store(openSecure(PREFS + suffix), secure = true).also { stores[suffix] = it }
+            } catch (error: Exception) {
+                Log.w(TAG, "EncryptedSharedPreferences unavailable: ${error.javaClass.simpleName}")
+                Store(openPlain(PREFS_PLAIN + suffix), secure = false)
+            }
+        }
+
+        fun invalidate() {
+            synchronized(openLock) { stores.clear() }
+            synchronized(stateLock) { dropSnapshots() }
+        }
+
+        /** The caller holds [stateLock]. */
+        private fun dropSnapshots() {
+            generation++
+            snapshots.clear()
+        }
+
+        private fun <T : Any> read(key: String, decode: (Files) -> T): T {
+            while (true) {
+                var seen = -1L
+                synchronized(stateLock) {
+                    if (!writing) {
+                        @Suppress("UNCHECKED_CAST")
+                        snapshots[key]?.let { return it as T }
+                        seen = generation
+                    }
+                }
+                if (seen < 0L) {
+                    check(!writeLock.isHeldByCurrentThread) { "read inside a write" }
+                    writeLock.withLock { }
+                    continue
+                }
+                val files = Files()
+                val value = try {
+                    decode(files)
+                } catch (error: RuntimeException) {
+                    // The opened file may be at fault: the next read opens it again.
+                    invalidate()
+                    throw error
+                }
+                synchronized(stateLock) {
+                    if (generation == seen) {
+                        if (files.allSecure) snapshots[key] = value
+                        return value
+                    }
+                }
+            }
+        }
+
+        /** Runs [block] as one write. The decoded material is dropped before and after it, also when it fails or throws. */
+        private fun <T> write(block: () -> T): T = writeLock.withLock {
+            setWriting(true)
+            try {
+                block()
+            } finally {
+                setWriting(false)
+            }
+        }
+
+        private fun setWriting(active: Boolean) = synchronized(stateLock) {
+            writing = active
+            dropSnapshots()
+        }
+
+        /** One account's material is never kept under another account's key. */
+        private fun groupKey(kind: String, account: String): String = "$kind:$account"
+
+        private fun <T> fixed(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
+
+        private fun fixed(s: Secrets): Secrets = s.copy(entryDomains = fixed(s.entryDomains), siNodes = fixed(s.siNodes))
+
+        @Throws(IOException::class)
+        fun secrets(): Secrets = read("secrets") { fixed(loadFrom(it.open())) }
+
+        fun siNodes(): List<SiNode> = read("siNodes") { fixed(decodeSiNodes(it.open().getString(KEY_SI_NODES, null))) }
+
+        fun mailboxIp(): String = read("mailboxIp") { it.open().getString(KEY_MAILBOX_IP, "").orEmpty() }
+
+        fun legacyRoute(): String = read("legacyRoute") { it.open().getString(KEY_ROUTE, "").orEmpty() }
+
+        /** [account] is in the [ACCOUNT_RE] form, here and in [groupRoute]. */
+        @Throws(IOException::class)
+        fun accountSecrets(account: String): Secrets = read(groupKey("account", account)) { files ->
+            fixed(accountSecretsFrom(files.open()) { files.open(groupSuffix(account)) })
+        }
+
+        fun groupRoute(account: String): String =
+            read(groupKey("route", account)) { routeFromGroup(it.open(groupSuffix(account))) }
+
+        /** See [publicRouteForCallee]. */
+        fun calleeRoute(account: String): String? {
+            return try {
+                val canonical = account.trim().lowercase()
+                if (account != canonical || !ACCOUNT_RE.matches(canonical)) return null
+                // Stored active account must match the canonical account immediately before and after the group read.
+                if (secrets().eoa.trim().lowercase() != canonical) return null
+                val route = groupRoute(canonical)
+                if (secrets().eoa.trim().lowercase() != canonical) return null
+                if (!route.contains("BEGIN PGP PUBLIC KEY")) return null
+                route
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /** See [legacyPrivateArmorStrict]. Neither the kept file nor the plain fallback answers here. */
+        fun strictPrivateArmor(): String? = try {
+            openSecure(PREFS).getString(KEY_PRIVATE, "").orEmpty()
+        } catch (_: Exception) {
+            null
+        }
+
+        fun save(secrets: Secrets): Boolean = write {
+            val store = open()
+            saveInto(store.prefs, store.secure, secrets)
+        }
+
+        /** Writes the account's group and the legacy record as one write. Both must be encrypted files, otherwise neither is written. */
+        fun upsert(body: JSONObject): Boolean = write {
+            val legacy = open()
+            val account = accountOf(body)
+            val group = if (ACCOUNT_RE.matches(account)) open(groupSuffix(account)) else null
+            // Without an account the upsert is refused before it asks for a group.
+            upsertInto(legacy.prefs, legacy.secure && group?.secure != false, body) { group!!.prefs }
+        }
+
+        fun storeRoster(nodes: List<SiNode>, mailboxIp: String?): Boolean = write {
+            val edit = open().prefs.edit().putString(KEY_SI_NODES, encodeSiNodes(nodes))
+            if (!mailboxIp.isNullOrBlank()) edit.putString(KEY_MAILBOX_IP, mailboxIp)
+            edit.commit()
+        }
     }
 }
