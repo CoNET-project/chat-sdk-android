@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.58
+
+- Chat file upload: a `kind` of `"voice"` is accepted on `chatFileUpload` when the page has declared `chat.voiceUpload.v1` at hello. Voice runs on its own lane, separate from PDF and video. Signing stays inside the SDK and only signs the account's own address.
+- Public API: no change.
+
 ## 0.2.57
 
 - Entry pool: a plain-HTTP answer is judged by its body. A 2xx answer whose body starts with markup is treated as interception; any other 2xx answer is the node's own reply, whatever its Content-Type. Such a reply is not sent again over HTTPS and does not count against the node.

@@ -438,11 +438,7 @@ object BeamioConetChatModule {
 
     fun handleImageUpload(context: Context, body: JSONObject, page: ChatImageDocument, emit: (JSONObject)->Unit) {
         // chatImageUpload and chatFileUpload each run on their own lane of the document: separate tickets, reqId sets and engines.
-        val lane = when (body.opt("type")) {
-            ChatImageUpload.NAME -> page
-            ChatImageUpload.FILE_NAME -> page.fileLane
-            else -> null
-        }
+        val lane = page.laneFor(body.opt("type"), body.opt("kind"))
         if (lane != null && lane.active()) handleCommand(context,body,ImageSink(lane,emit))
     }
 

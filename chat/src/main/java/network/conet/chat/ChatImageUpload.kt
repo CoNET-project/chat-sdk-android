@@ -11,8 +11,11 @@ import java.util.Base64
 internal class ChatImageUpload(private val directory: File, private val name: String = NAME) : AutoCloseable {
  companion object {
   const val NAME="chatImageUpload"; const val CAPABILITY="chat.imageUpload.v1"
-  // chatFileUpload (chat.fileUpload.v1): the same wire and engine as the image command, plus a kind field (pdf or video only).
+  // chatFileUpload (chat.fileUpload.v1): the same wire and engine as the image command, plus a kind field (pdf, video or voice).
+  // kind "voice" is accepted only on the voice lane (chat.voiceUpload.v1 declared at hello); the lane is chosen by ChatImageDocument.laneFor.
   const val FILE_NAME="chatFileUpload"; const val FILE_CAPABILITY="chat.fileUpload.v1"
+  // chat.voiceUpload.v1: recognition only (not a command). Declared right after FILE_CAPABILITY; the page sends kind "voice" only when hello declares it.
+  const val VOICE_CAPABILITY="chat.voiceUpload.v1"
   private const val CHUNK=32768
   private const val MAX_TOTAL=240L*1024*1024
   private const val MAX_SAFE=9007199254740991L
@@ -20,8 +23,8 @@ internal class ChatImageUpload(private val directory: File, private val name: St
   private val HEAD="data:application/octet-stream;base64,".toByteArray(Charsets.US_ASCII)
   private val COMMON=setOf("type","op","uploadId","owner","peer","total","digest","reqId")
   private val FILE_COMMON=COMMON+setOf("kind")
-  private val FILE_KINDS=setOf("pdf","video")
-  /** The kind of a file command body, or null when it is missing or not one of pdf and video. */
+  private val FILE_KINDS=setOf("pdf","video","voice")
+  /** The kind of a file command body, or null when it is missing or not one of pdf, video and voice. */
   fun fileKind(body:JSONObject):String? = (body.opt("kind") as? String)?.takeIf{it in FILE_KINDS}
   fun isCancel(body:JSONObject, name:String=NAME):Boolean {
    val common=if(name==FILE_NAME) FILE_COMMON else COMMON
@@ -239,6 +242,15 @@ class ChatImageDocument internal constructor(private val documentCurrent:()->Boo
  // The chatFileUpload lane of the same document: its own tickets, reqId set and engine. Null on the file lane itself.
  internal val fileLane: ChatImageDocument? =
   if(name==ChatImageUpload.NAME) ChatImageDocument(documentCurrent, ChatImageUpload.FILE_NAME) else null
+ // The chatFileUpload kind "voice" lane of the same document: separate tickets, reqId set and engine from the PDF and video lane.
+ internal val voiceLane: ChatImageDocument? =
+  if(name==ChatImageUpload.NAME) ChatImageDocument(documentCurrent, ChatImageUpload.FILE_NAME) else null
+ // Chooses the lane of a command body: exactly the string "voice" goes to the voice lane; every other file kind, missing or wrong, stays on the file lane and is refused there.
+ internal fun laneFor(type:Any?, kind:Any?): ChatImageDocument? = when(type){
+  ChatImageUpload.NAME -> this
+  ChatImageUpload.FILE_NAME -> if(kind=="voice") voiceLane else fileLane
+  else -> null
+ }
  private val worker=java.util.concurrent.Executors.newSingleThreadExecutor()
  private val seen=HashSet<Long>()
  private var transfer:ChatImageUpload?=null
@@ -252,6 +264,7 @@ class ChatImageDocument internal constructor(private val documentCurrent:()->Boo
   worker.execute{transfer?.close();transfer=null}
   worker.shutdown()
   fileLane?.invalidate()
+  voiceLane?.invalidate()
  }
  @Synchronized internal fun process(directory:File,body:JSONObject,account:String,current:()->Boolean,
                                    sign:()->String,reply:(JSONObject?)->Unit){

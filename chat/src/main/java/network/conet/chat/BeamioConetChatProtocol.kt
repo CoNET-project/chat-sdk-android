@@ -18,7 +18,7 @@ object BeamioConetChatProtocol {
 
     /** Version of this library (keep equal to `chat/build.gradle.kts` `version`). */
     /** The artifact version (spec 25.52Y.45); it must equal chat/build.gradle.kts `version` in the same commit (a test checks it). */
-    const val SDK_VERSION = "0.2.57"
+    const val SDK_VERSION = "0.2.58"
 
     /**
      * The inbound-generation capability. Not implemented in this build: the module sends no `inboundGeneration`
@@ -43,7 +43,7 @@ object BeamioConetChatProtocol {
         "presence.query",
         "mailbox.command",
         "send.mailboxWrap",
-        MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY, ChatImageUpload.FILE_CAPABILITY,
+        MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY, ChatImageUpload.FILE_CAPABILITY, ChatImageUpload.VOICE_CAPABILITY,
         "history.local.v1",
         "history.page.v1",
         "layout.cache.v1",

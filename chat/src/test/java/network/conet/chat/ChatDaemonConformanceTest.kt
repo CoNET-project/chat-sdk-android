@@ -45,7 +45,7 @@ class ChatDaemonConformanceTest {
         // so they are inserted into the vector list right after send.mailboxWrap, where CAPABILITIES declares them.
         val vectorNames = strings(android.getJSONArray("capabilities")).toMutableList()
         // chat.fileUpload.v1 (SDK 0.2.53 onward) is declared by every build next to chat.imageUpload.v1 and is not in the spec copy either.
-        vectorNames.addAll(vectorNames.indexOf("send.mailboxWrap") + 1, listOf(MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY, ChatImageUpload.FILE_CAPABILITY))
+        vectorNames.addAll(vectorNames.indexOf("send.mailboxWrap") + 1, listOf(MailboxProbe.CAPABILITY, ChatImageUpload.CAPABILITY, ChatImageUpload.FILE_CAPABILITY, ChatImageUpload.VOICE_CAPABILITY))
         val expected = vectorNames + listOf(network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY, BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) +
             listOf("wallet.credential.v1")
         assertEquals(expected, strings(result.getJSONArray("capabilities")))
@@ -59,7 +59,7 @@ class ChatDaemonConformanceTest {
             if (cap == network.conet.chat.nativekey.FirstIdentityEvents.CAPABILITY) continue
             if (cap == BeamioConetChatProtocol.VOICE_CALL_V4_CAPABILITY) continue
             // r10b (coordinator c): not in the spec copy; declared by every build.
-            if (cap == MailboxProbe.CAPABILITY || cap == ChatImageUpload.CAPABILITY || cap == ChatImageUpload.FILE_CAPABILITY) continue
+            if (cap == MailboxProbe.CAPABILITY || cap == ChatImageUpload.CAPABILITY || cap == ChatImageUpload.FILE_CAPABILITY || cap == ChatImageUpload.VOICE_CAPABILITY) continue
             assertTrue("$cap is not a spec capability", cap in all)
         }
         // spec 25.52Y.45: hello.sdkVersion is this build's artifact version, not a vector literal. A suffixed artifact (the QA suffix property was removed in strip-qa B2)
