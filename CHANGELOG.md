@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.61
+
+- Receiving is faster when many messages arrive at once: the active account's opened decryption key is kept in memory for the next message and dropped on any key, account or identity change. The recovery phrase, the passphrase and the private key text are not kept, and nothing is written. Messages are decrypted in order, apart from the thread that reads the mailbox stream.
+- An authentic call signal that has already expired is confirmed to the mailbox, which no longer sends it again. It is still not stored, shown or handed over.
+- Public API: no change.
+
 ## 0.2.60
 
 - Answering a call and the media of a running call are faster: the stored PGP public keys, routes and node list are kept in memory instead of being decrypted on every read. A change is used at once, and private keys are never kept.
