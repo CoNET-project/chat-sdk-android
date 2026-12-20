@@ -22,7 +22,7 @@ import kotlin.concurrent.withLock
  * migration. Backed by EncryptedSharedPreferences.
  *
  * Opening an encrypted file and decoding it costs many Keystore operations, so the opened files and the decoded public material are kept in
- * memory ([Cache]). Every write of this object drops the decoded material. A private key is read from the file each time and never kept.
+ * memory ([Cache]). Every write of this object drops the decoded material. A private key is read from the opened file each time and never kept.
  */
 object BeamioChatPgpStore {
     private const val PREFS = "beamio_chat_pgp_v1"
@@ -117,7 +117,7 @@ object BeamioChatPgpStore {
     /**
      * The legacy armor for the adoption (2026-11-20, F2 fix): the secure store only. A store that cannot be opened or read is null (unknown),
      * never "" (absent): the plain fallback holds no private armor, so it must not answer absence. "" means the store was read and
-     * holds no armor. The store is opened for this read alone.
+     * holds no armor. The value is read from the opened store on every call and is never kept.
      */
     fun legacyPrivateArmorStrict(context: Context): String? = try {
         cache(context).strictPrivateArmor()
@@ -528,12 +528,17 @@ object BeamioChatPgpStore {
          * keys only, never a private key, and the next call tries the encrypted file again.
          */
         fun open(suffix: String = ""): Store = synchronized(openLock) {
-            stores[suffix] ?: try {
-                Store(openSecure(PREFS + suffix), secure = true).also { stores[suffix] = it }
+            try {
+                openEncrypted(suffix)
             } catch (error: Exception) {
                 Log.w(TAG, "EncryptedSharedPreferences unavailable: ${error.javaClass.simpleName}")
                 Store(openPlain(PREFS_PLAIN + suffix), secure = false)
             }
+        }
+
+        /** The encrypted file only, opened at most once; throws when it does not open. */
+        private fun openEncrypted(suffix: String): Store = synchronized(openLock) {
+            stores[suffix] ?: Store(openSecure(PREFS + suffix), secure = true).also { stores[suffix] = it }
         }
 
         fun invalidate() {
@@ -635,10 +640,15 @@ object BeamioChatPgpStore {
             }
         }
 
-        /** See [legacyPrivateArmorStrict]. Neither the kept file nor the plain fallback answers here. */
+        /**
+         * See [legacyPrivateArmorStrict]. The encrypted file is opened once and its value is read on every call: opening it costs Keystore operations,
+         * reading it does not. Neither the value nor its absence is kept, and the plain fallback never answers. After a failure the answer is unknown
+         * and the next call opens the file again.
+         */
         fun strictPrivateArmor(): String? = try {
-            openSecure(PREFS).getString(KEY_PRIVATE, "").orEmpty()
+            openEncrypted("").prefs.getString(KEY_PRIVATE, "").orEmpty()
         } catch (_: Exception) {
+            synchronized(openLock) { stores.remove("") }
             null
         }
 

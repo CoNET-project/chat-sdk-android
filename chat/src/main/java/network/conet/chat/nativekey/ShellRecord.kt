@@ -1931,6 +1931,7 @@ internal object AccountPointerEvents {
         if (currentEoa?.equals(normalized, ignoreCase = true) == true) return walletGeneration.get()
         currentEoa = normalized
         val next = walletGeneration.incrementAndGet()
+        InboundKeyCache.invalidate()
         try {
             onChange?.invoke()
             lastFailure = null
@@ -1951,6 +1952,8 @@ internal object AccountPointerEvents {
     fun notifyChanged(eoa: String? = null) {
         currentEoa = eoa?.lowercase()
         walletGeneration.incrementAndGet()
+        // The opened decryption key belongs to the owner and epoch that just ended.
+        InboundKeyCache.invalidate()
         try {
             onChange?.invoke()
             lastFailure = null

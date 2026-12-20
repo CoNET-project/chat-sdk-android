@@ -1986,6 +1986,8 @@ object BeamioConetChatModule {
             network.conet.chat.nativekey.PublicIdentitySnapshot.invalidateAll()
             // The same for the PGP store's public material in memory. Its files are kept.
             BeamioChatPgpStore.invalidateCache()
+            // And for the opened decryption key, before the clear acts.
+            network.conet.chat.nativekey.InboundKeyCache.invalidate()
             // (1a), 25.52PY.8 第 1 项: the C.3 check runs when an account exists. `unregister` checks N and M (§25.52I.8). Anything but `ok`
             // removes nothing.
             // (1a) to (1c) and (2) to (8), PY.8 and PY.12: the refusals come before any write (identityClear). A storage error is a code, never
@@ -3583,8 +3585,8 @@ object BeamioConetChatModule {
     }
 
     /**
-     * `uiLockState {locked}` (v42 §46.1): the page reports a UI lock. The SDK accepts the report and does not act on it (the UI owns
-     * the lock). A non-boolean or missing field is bad_request. The native session is not touched.
+     * `uiLockState {locked}` (v42 §46.1): the page reports a UI lock. The SDK accepts the report and acts on it only as [uiLockState] does
+     * (the UI owns the lock). A non-boolean or missing field is bad_request. The native session is not touched.
      */
     private fun uiLockStateCommand(body: JSONObject) {
         val reqId = echoId(body)
@@ -3693,11 +3695,13 @@ object BeamioConetChatModule {
         }
 
     /**
-     * Shared with the bridge command uiLockState (v42 §46.1): the page's UI lock. The SDK keeps no UI reading and does not act on the report: the UI owns
-     * the lock, the passcode and the chat access. The report is accepted; nothing is cleared or refused here.
+     * Shared with the bridge command uiLockState (v42 §46.1): the page's UI lock. The SDK keeps no UI reading: the UI owns the lock, the passcode and
+     * the chat access. A UI lock does not clear the native session, the listen or the stored keys. It drops only the opened decryption key in memory;
+     * a locked account still receives calls, so the next inbound message opens the stored record again.
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun uiLockState(locked: Boolean) = Unit
+    fun uiLockState(locked: Boolean) {
+        if (locked) network.conet.chat.nativekey.InboundKeyCache.invalidate()
+    }
 
     /** Native call: the incoming-call registration (addenda 13, 14). Refuses a malformed callId or EOA; returns true when registered. */
     fun incomingCallBind(callId: String, eoa: String): Boolean = network.conet.chat.passcode.IncomingCalls.registry.incomingCallBind(callId, eoa)

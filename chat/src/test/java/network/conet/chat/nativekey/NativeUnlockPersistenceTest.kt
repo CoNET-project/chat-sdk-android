@@ -80,14 +80,23 @@ class NativeUnlockPersistenceTest {
         assertTrue(module.contains("nativeEoa != idEoa.lowercase()"))
     }
 
-    /** the SDK keeps no UI-lock reading. The uiLockState handler delegates to a shared function that acts on nothing. */
+    /**
+     * The SDK keeps no UI-lock reading, and a UI lock does not clear the native session. The uiLockState handler delegates to a shared function whose
+     * only act is to drop the opened decryption key in memory: not the session, not its signer, not the listen, not a stored record.
+     */
     @Test
-    fun theUiLockStateHandlerHasNoEffectInTheSdk() {
+    fun aUiLockReportDropsOnlyTheOpenedDecryptionKey() {
         val handler = module.substringAfter("    private fun uiLockStateCommand(body: JSONObject) {").substringBefore("\n    }\n")
         assertFalse("uiLockState must not call passcodeUnlockSucceeded", handler.contains("passcodeUnlockSucceeded"))
         assertTrue("the bridge handler delegates to the shared uiLockState", handler.contains("uiLockState(locked)"))
-        val shared = module.substringAfter("    fun uiLockState(locked: Boolean) = Unit").substringBefore("\n")
-        assertTrue("the shared uiLockState is a no-op", shared.isEmpty())
+        val shared = module.substringAfter("    fun uiLockState(locked: Boolean) {\n").substringBefore("\n    }\n").trim()
+        assertEquals("the shared uiLockState has one act", "if (locked) network.conet.chat.nativekey.InboundKeyCache.invalidate()", shared)
+        val cache = File("src/main/java/network/conet/chat/nativekey/InboundKeyCache.kt").readText(Charsets.UTF_8)
+        val act = cache.substringAfter("    fun invalidate() {\n").substringBefore("\n    }\n")
+        assertTrue("the act is in the cache", act.contains("entry = null"))
+        for (name in listOf("NativeSessionState", "SignBroker", "SessionKeyHolder", "listen", "session", "files", "forget(", "delete(", "NativeWallet", "VoiceChannelKeys")) {
+            assertFalse("a UI lock must not touch $name", act.contains(name))
+        }
         assertFalse("the SDK holds no UI-unlock state", module.contains("UiUnlockState"))
     }
 

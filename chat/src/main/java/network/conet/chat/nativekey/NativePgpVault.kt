@@ -167,11 +167,21 @@ internal class NativePgpVault(
     fun put(eoa: String, privateArmor: String, passphrase: String, overwrite: Boolean = false): Put {
         // A write to the active slot drops the cached public identity before anything is touched and after it ends, so no reader sees an old one.
         if (slot == Slot.ACTIVE) PublicIdentitySnapshot.invalidate(account)
+        dropOpenedKey()
         try {
             return putLocked(eoa, privateArmor, passphrase, overwrite)
         } finally {
             if (slot == Slot.ACTIVE) PublicIdentitySnapshot.invalidate(account)
+            dropOpenedKey()
         }
+    }
+
+    /**
+     * Drops the opened decryption key before and after every write or removal of the active record; the second call also covers the rollback of a
+     * failed write. The other slots keep no opened key.
+     */
+    private fun dropOpenedKey() {
+        if (slot == Slot.ACTIVE) InboundKeyCache.invalidate()
     }
 
     private fun putLocked(eoa: String, privateArmor: String, passphrase: String, overwrite: Boolean): Put {
@@ -224,28 +234,58 @@ internal class NativePgpVault(
      * `no_pgp_key`, `pgp_locked`, and the codes of [NativePgp.decryptMessage].
      */
     @Synchronized
-    fun decryptInbound(armoredMessage: String): NativePgp.Outcome {
-        val unlocked = unlock() ?: return refusal()
-        return try {
-            val secret = NativePgp.parseSecret(unlocked.armorText())
-                ?: return NativePgp.Outcome.fail("bad_pgp_key")
-            NativePgp.decryptMessage(secret, unlocked.passphraseText(), armoredMessage)
-        } finally {
-            unlocked.close()
-        }
-    }
+    fun decryptInbound(armoredMessage: String): NativePgp.Outcome =
+        withInboundKey({ NativePgp.Outcome.fail(it) }) { secret, passphrase -> NativePgp.decryptMessage(secret, passphrase, armoredMessage) }
 
     /**
      * The same decrypt as [decryptInbound], but returns the literal's format and bytes, so the caller can check the
      * UTF-8 rule (spec 25.34.2, step 6). Refusals: `no_pgp_key`, `pgp_locked`, and the codes of [NativePgp.decryptLiteral].
      */
     @Synchronized
-    fun decryptInboundLiteral(armoredMessage: String): NativePgp.LiteralResult {
-        val unlocked = unlock() ?: return NativePgp.LiteralResult.fail(refusal().code)
+    fun decryptInboundLiteral(armoredMessage: String): NativePgp.LiteralResult =
+        withInboundKey({ NativePgp.LiteralResult.fail(it) }) { secret, passphrase -> NativePgp.decryptLiteral(secret, passphrase, armoredMessage) }
+
+    /**
+     * Runs [decrypt] with this record's key and its passphrase. The record and its marker are read and checked on every call, before the key held by
+     * [InboundKeyCache] may be used. With no usable held key the record is opened, and the key is offered to the cache.
+     */
+    private fun <T> withInboundKey(refuse: (String) -> T, decrypt: (NativePgp.Secret, String) -> T): T {
+        while (true) {
+            val admitted = admit() ?: return refuse(refusal().code)
+            val claim = if (slot == Slot.ACTIVE) InboundKeyCache.claim(account, admitted.signature) else InboundKeyCache.Claim.NotKept
+            when (claim) {
+                is InboundKeyCache.Claim.Held -> return decrypt(claim.secret, "")
+                is InboundKeyCache.Claim.Open -> {
+                    var ready: NativePgp.Secret? = null
+                    try {
+                        return openAndDecrypt(admitted.record, refuse, decrypt) { ready = it }
+                    } finally {
+                        InboundKeyCache.settle(claim, ready, ::fileSignature)
+                    }
+                }
+                InboundKeyCache.Claim.Again -> Unit
+                InboundKeyCache.Claim.NotKept -> return openAndDecrypt(admitted.record, refuse, decrypt, null)
+            }
+        }
+    }
+
+    /** One open of [record] for one message. [keep] receives the key once its encryption keys are unlocked; a key that does not unlock is refused as before. */
+    private fun <T> openAndDecrypt(
+        record: Parsed,
+        refuse: (String) -> T,
+        decrypt: (NativePgp.Secret, String) -> T,
+        keep: ((NativePgp.Secret) -> Unit)?,
+    ): T {
+        val unlocked = open(record) ?: return refuse(refusal().code)
         return try {
-            val secret = NativePgp.parseSecret(unlocked.armorText())
-                ?: return NativePgp.LiteralResult.fail("bad_pgp_key")
-            NativePgp.decryptLiteral(secret, unlocked.passphraseText(), armoredMessage)
+            val secret = NativePgp.parseSecret(unlocked.armorText()) ?: return refuse("bad_pgp_key")
+            val ready = keep?.let { InboundKeyCache.unlocked(secret, unlocked.passphraseText()) }
+            if (ready == null) {
+                decrypt(secret, unlocked.passphraseText())
+            } else {
+                keep?.invoke(ready)
+                decrypt(ready, "")
+            }
         } finally {
             unlocked.close()
         }
@@ -298,9 +338,11 @@ internal class NativePgpVault(
     @Synchronized
     fun forget(): Boolean {
         if (slot == Slot.ACTIVE) PublicIdentitySnapshot.invalidate(account)
+        dropOpenedKey()
         val markGone = eraseChecked(files, mark)
         val recGone = eraseChecked(files, rec)
         if (slot == Slot.ACTIVE) PublicIdentitySnapshot.invalidate(account)
+        dropOpenedKey()
         return markGone && recGone
     }
 
@@ -384,13 +426,18 @@ internal class NativePgpVault(
         return NativePgp.Outcome.fail(code)
     }
 
-    private fun unlock(): Unlocked? {
+    private fun unlock(): Unlocked? = admit()?.let { open(it.record) }
+
+    /** A record that passed every check that needs no Keystore, with the signature of the files it was read from. */
+    private class Admitted(val record: Parsed, val signature: String)
+
+    private fun admit(): Admitted? {
         val r = files.read(rec) ?: return null
         val m = files.read(mark) ?: return null
         if (!m.contentEquals(digestHex(r).toByteArray(Charsets.US_ASCII))) return null
         val parsed = parseRecord(r) ?: return null
         if (parsed.eoa != account) return null
-        return open(parsed)
+        return Admitted(parsed, fileSignatureOf(r, m))
     }
 
     private class Parsed(val eoa: String, val sealed: ByteArray)

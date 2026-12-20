@@ -387,16 +387,32 @@ class PgpStoreCacheTest {
     }
 
     @Test
-    fun theStrictPrivateReadIsUnknownWhenTheFileDoesNotOpen() {
+    fun theStrictPrivateReadOpensTheFileOnce() {
         val f = seeded()
-        f.cache.secrets()
-        f.broken.add(LEGACY)
-        assertNull("an opened file kept from before does not answer", f.cache.strictPrivateArmor())
-        f.cache.invalidate()
+        repeat(20) { assertEquals("", f.cache.strictPrivateArmor()) }
         f.cache.mailboxIp()
-        assertNull("nor does the plain fallback", f.cache.strictPrivateArmor())
+        assertEquals("the file is shared with the other reads", 1, f.opens.get())
+        f.legacy.values["userPgpPrivateArmor"] = privateMarker
+        assertEquals("an absent key is not remembered", privateMarker, f.cache.strictPrivateArmor())
+        f.cache.invalidate()
+        assertEquals(privateMarker, f.cache.strictPrivateArmor())
+        assertEquals("an invalidate opens it again", 2, f.opens.get())
+    }
+
+    @Test
+    fun theStrictPrivateReadIsUnknownWhenTheFileDoesNotOpenOrRead() {
+        val f = seeded()
+        f.broken.add(LEGACY)
+        assertNull(f.cache.strictPrivateArmor())
+        f.cache.mailboxIp()
+        assertNull("the plain fallback does not answer", f.cache.strictPrivateArmor())
         f.broken.clear()
+        assertEquals("a failure is not remembered", "", f.cache.strictPrivateArmor())
+        val opens = f.opens.get()
+        f.legacy.readError = IllegalStateException("synthetic read failure")
+        assertNull("a value that does not decrypt is unknown, not absent", f.cache.strictPrivateArmor())
         assertEquals("", f.cache.strictPrivateArmor())
+        assertEquals("the failed file is opened again", opens + 1, f.opens.get())
     }
 
     // ---- invalidate ----
