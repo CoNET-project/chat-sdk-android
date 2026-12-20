@@ -11,7 +11,7 @@ import org.json.JSONObject
  */
 internal object InboundCallControl {
     sealed class Outcome {
-        /** The admission refused the frame as a whole ([code] names the reason): it is not stored, not acknowledged and not delivered. */
+        /** The admission refused the frame as a whole ([code] names the reason): it is not stored and not delivered. See [confirmsExpired]. */
         class Refused(val code: String) : Outcome()
 
         /** The frame goes on as an ordinary line; [reason] names why no control was delivered. */
@@ -79,5 +79,64 @@ internal object InboundCallControl {
                 if (approved) Outcome.Deliver(v.type, v.callId, v.sessionId, v.from) else Outcome.Ordinary("not_approved")
             }
         }
+    }
+
+    /**
+     * Whether a frame that [decide] refused is confirmed to the mailbox (delivery ack only), which would otherwise redeliver it for ever: a call
+     * signal whose signed expiry has passed, and which is authentic and well formed. This judgement is apart from the admission and only reads
+     * the frame: whether the call is retained, answered or ended, who its recorded peer is, the refusal code and the replay guard play no part.
+     * [signer] is the verified EIP-191 signer. A [replay] of the stored inbox, an unknown [armorHash] or a missing own route is never confirmed.
+     */
+    fun confirmsExpired(
+        plaintext: String,
+        signer: String,
+        armorHash: String,
+        replay: Boolean,
+        ownRouteArmoredPublicKey: String,
+        localEoa: String,
+        nowMs: Long,
+    ): Boolean {
+        if (replay || armorHash.isBlank() || !ownRouteArmoredPublicKey.contains("BEGIN PGP PUBLIC KEY")) return false
+        return runCatching { isExpiredSignal(plaintext, signer.lowercase(), localEoa, nowMs) }.getOrDefault(false)
+    }
+
+    /** The six signals are judged with the wire rules that need no call, at their own `createdAt`; then the expiry must have passed at [nowMs]. */
+    private fun isExpiredSignal(plaintext: String, signerLc: String, localEoa: String, nowMs: Long): Boolean {
+        val sig = CallControlGate.signedSignal(plaintext) ?: return false
+        val signal = JSONObject(sig.signalJson ?: return false)
+        val envelope = JSONObject(plaintext)
+        if ((envelope.opt("signMessage") as? String).isNullOrBlank()) return false
+        if (signerLc.isEmpty() || (envelope.opt("from") as? String)?.lowercase() != signerLc) return false
+        if ((signal.opt("from") as? String)?.lowercase() != signerLc) return false
+        val createdAt = wholeMillis(signal, "createdAt") ?: return false
+        val expiresAt = wholeMillis(signal, "expiresAt") ?: return false
+        // At expiresAt itself the signal is still valid.
+        if (createdAt > expiresAt || expiresAt >= nowMs) return false
+        // An accept has no timestamp. On the others a timestamp ahead of the clock contradicts an expiry that has passed.
+        if (sig.type != "voice_call_accept_v1" && (wholeMillis(signal, "timestamp") ?: return false) > nowMs) return false
+        if (!isSignalEnvelope(envelope, signal)) return false
+        return when (sig.type) {
+            "voice_call_ringing_v1", "voice_call_reject_v1", "voice_call_timeout_v1", "voice_end_v1" ->
+                VoiceV4PreconnectGuard.valid(signal, signerLc, localEoa, createdAt)
+            "voice_call_accept_v1" -> VoiceV4Wire.acceptShape(signal, localEoa, createdAt)
+            "voice_call_offer_v1" -> VoiceV4Wire.verifyOfferWireFailureCode(signal, localEoa, createdAt) == null
+            else -> false
+        }
+    }
+
+    /** The signed text is the signal itself, not an object around it, and no unsigned field holds a signal. */
+    private fun isSignalEnvelope(envelope: JSONObject, signal: JSONObject): Boolean {
+        val tokens = org.json.JSONTokener(envelope.opt("text") as? String ?: return false)
+        val text = tokens.nextValue() as? JSONObject ?: return false
+        if (tokens.nextClean() != '\u0000' || text.toString() != signal.toString()) return false
+        val sibling = JSONObject(envelope.toString())
+        sibling.remove("text")
+        return BeamioConetChatCallSignal.classify(sibling.toString()) == null
+    }
+
+    private fun wholeMillis(signal: JSONObject, key: String): Long? = when (val v = signal.opt(key)) {
+        is Int -> v.toLong()
+        is Long -> v
+        else -> null
     }
 }

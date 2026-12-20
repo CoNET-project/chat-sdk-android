@@ -4743,7 +4743,14 @@ object BeamioConetChatModule {
                 }
             }
             when (val d = InboundCallControl.decide(plaintext, from, armorHash, controlReplays, s.eoa, System.currentTimeMillis())) {
-                is InboundCallControl.Outcome.Refused -> { abortSendIdInFlight(); seenArmor.forget(armorHash); return@verifyEnvelope }
+                is InboundCallControl.Outcome.Refused -> {
+                    // An authentic signal past its signed expiry is confirmed to the mailbox, which would redeliver it for ever. Nothing else changes.
+                    val now = System.currentTimeMillis()
+                    if (InboundCallControl.confirmsExpired(plaintext, from, armorHash, replay, s.ownRouteArmoredPublicKey, s.eoa, now)) {
+                        s.storedAck.confirm(armorHash)
+                    }
+                    abortSendIdInFlight(); seenArmor.forget(armorHash); return@verifyEnvelope
+                }
                 is InboundCallControl.Outcome.Deliver -> if (d.type == "voice_call_offer_v1") {
                     // The caller key judgement follows the admitted offer. Until its verdict the frame is neither delivered nor receipted.
                     // A verdict that does not pass ends the call inside the flow (and the shell is told); nothing reaches the page.

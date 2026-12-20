@@ -97,8 +97,34 @@ class InboundOriginGuardTest {
         assertEquals("forget at verify failure, unknown voice type, refusal and store failure", 4, count(b, "seenArmor.forget(armorHash)"))
         assertTrue(
             "refusal forgets before it returns",
-            b.contains("is InboundCallControl.Outcome.Refused -> { abortSendIdInFlight(); seenArmor.forget(armorHash); return@verifyEnvelope }"),
+            refusedBranch().contains("abortSendIdInFlight(); seenArmor.forget(armorHash); return@verifyEnvelope"),
         )
+    }
+
+    /** The text of the refusal branch in handleInbound. */
+    private fun refusedBranch(): String {
+        val b = body("handleInbound")
+        val start = b.indexOf("is InboundCallControl.Outcome.Refused -> {")
+        val end = b.indexOf("is InboundCallControl.Outcome.Deliver ->", start)
+        assertTrue("refusal branch found", start in 0 until end)
+        return b.substring(start, end)
+    }
+
+    /** The refusal branch confirms only under the expiry rule, through the per-armorHash tracker, and it still delivers nothing. */
+    @Test
+    fun aRefusalConfirmsToTheMailboxOnlyUnderTheExpiryRule() {
+        val r = refusedBranch()
+        assertTrue(
+            "the confirmation is guarded by the expiry rule",
+            Regex(
+                "if \\(InboundCallControl\\.confirmsExpired\\(plaintext, from, armorHash, replay, s\\.ownRouteArmoredPublicKey, s\\.eoa, now\\)\\) " +
+                    "\\{\\s*s\\.storedAck\\.confirm\\(armorHash\\)\\s*\\}",
+            ).containsMatchIn(r),
+        )
+        assertEquals("one confirmation", 1, count(r, "storedAck.confirm("))
+        for (other in listOf("deliverFrame(", "emitInboundMessage(", "emitDualReceipts(", "InboxStore", "DedupeStore.commit", "callControlObserver", "pendingAcks", "CallKeyNotes")) {
+            assertFalse("the refusal branch does not use $other", r.contains(other))
+        }
     }
 
     @Test
