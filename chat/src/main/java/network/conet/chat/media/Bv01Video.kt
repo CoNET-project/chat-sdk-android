@@ -100,6 +100,11 @@ internal object VideoFrames {
  * tier an oversize keyframe is dropped and the next frame is forced to be a keyframe. An oversize delta frame is dropped without
  * a tier change. Keyframes arrive on request through [requestKeyframe], limited to one per second.
  *
+ * An encoder may return a frame late, so one call can yield no unit or several. One call passes at most [MAX_PACKETS_PER_SUBMIT] packets
+ * to [onFrame]; further units wait, unnumbered, for the next call. A frame id is taken only when the unit is passed on, so a dropped
+ * unit leaves no gap in the ids. After a drop only units from before it and then the next keyframe are sent, because the units in
+ * between refer to the missing one.
+ *
  * [reportBacklog] no longer changes the tier (the shell does not call it any more; iOS has no backlog downgrade).
  *
  * Runs on the caller's thread. It owns no audio resource and does not block the audio path.
@@ -139,6 +144,15 @@ class Bv01VideoSender internal constructor(
     private var lastWidth: Int = 0
     private var lastHeight: Int = 0
 
+    /** An encoded unit that passed the checks and has no frame id yet. All of them come from the current encoder. */
+    private class Waiting(val unit: EncodedUnit, val captureMs: Long)
+
+    private val waiting = ArrayDeque<Waiting>()
+    private val clock = EncoderClock(fps)
+
+    /** True from a new encoder or a dropped unit until the next usable keyframe. */
+    private var needKeyframe: Boolean = true
+
     /** Size of the last frame sent (0 before the first one). */
     internal val width: Int get() = lastWidth
     internal val height: Int get() = lastHeight
@@ -152,18 +166,11 @@ class Bv01VideoSender internal constructor(
             val (w, h) = VideoFrames.target(srcWidth, srcHeight, EDGES[tier])
             val scaled = VideoFrames.scaleI420(i420, srcWidth, srcHeight, w, h)
             ensureEncoder(w, h)
-            val force = forceNext
+            val units = encoder!!.encode(scaled, clock.next(captureMs), forceNext)
             forceNext = false
-            val units = encoder!!.encode(scaled, captureMs * 1000L, force)
-            var resendSmaller = false
-            for (unit in units) {
-                if (emit(unit, captureMs, w, h)) {
-                    resendSmaller = true
-                    break
-                }
-            }
-            if (!resendSmaller) return
+            if (units.none { admit(it) }) break
         }
+        sendWaiting()
     }
 
     /** Former backlog trigger. Kept for the shell's call shape; it no longer changes the tier. */
@@ -180,24 +187,35 @@ class Bv01VideoSender internal constructor(
     }
 
     fun release() {
-        encoder?.release()
+        val old = encoder
         encoder = null
         encoderWidth = -1
         encoderHeight = -1
+        waiting.clear()
+        clock.reset()
+        needKeyframe = true
+        old?.release()
     }
 
-    /** Returns true when the caller must encode the same frame again at the next smaller tier. */
-    private fun emit(unit: EncodedUnit, captureMs: Long, w: Int, h: Int): Boolean {
-        // The SPS rule is H.264 only (K3): a VP8 keyframe carries no SPS and is not checked.
-        if (codec == Bv01.CODEC_H264 && unit.keyframe && AnnexB.config(unit.annexB)?.profile != Bv01EncoderParams.AVC_PROFILE_BASELINE_IDC) {
-            // iOS refuses an H.264 keyframe whose SPS is not Constrained Baseline (profile_idc 66) or has no SPS: it is not sent.
-            forceNext = true
+    /**
+     * Checks one encoder unit and puts it in line. Returns true when the caller must encode the same frame again at the next smaller
+     * tier; the units after this one then belong to an encoder that is about to be replaced.
+     */
+    private fun admit(unit: EncodedUnit): Boolean {
+        if (unit.keyframe) {
+            // Nothing after a keyframe refers to the units before it.
+            waiting.clear()
+            // The SPS rule is H.264 only (K3): a VP8 keyframe carries no SPS and is not checked.
+            if (codec == Bv01.CODEC_H264 && AnnexB.config(unit.annexB)?.profile != Bv01EncoderParams.AVC_PROFILE_BASELINE_IDC) {
+                // iOS refuses an H.264 keyframe whose SPS is not Constrained Baseline (profile_idc 66) or has no SPS: it is not sent.
+                dropped()
+                return false
+            }
+        } else if (needKeyframe) {
             return false
         }
-        val flags = if (unit.keyframe) Bv01.FLAG_KEYFRAME or Bv01.FLAG_CONFIG else 0
-        val packets = Bv01.packetize(codec, flags, w, h, frameId, captureMs, unit.annexB, Bv01.MAX_FRAG_CNT)
-        if (packets == null) {
-            forceNext = true
+        if (fragments(unit) > Bv01.MAX_FRAG_CNT) {
+            dropped()
             if (unit.keyframe && tier < EDGES.lastIndex) {
                 tier++
                 return true
@@ -205,16 +223,44 @@ class Bv01VideoSender internal constructor(
             // Smallest tier (keyframe) or an oversize delta frame: dropped, the tier stays.
             return false
         }
-        frameId = (frameId + 1) and 0xFFFFFFFFL
-        lastWidth = w
-        lastHeight = h
-        onFrame(packets, unit.keyframe, w, h)
+        needKeyframe = false
+        waiting.addLast(Waiting(unit, clock.captureMsOf(unit.ptsUs)))
         return false
     }
 
+    /** Numbers and passes on the units in line, in order, while their packets fit into this call. */
+    private fun sendWaiting() {
+        var room = MAX_PACKETS_PER_SUBMIT
+        val w = encoderWidth
+        val h = encoderHeight
+        while (waiting.isNotEmpty() && fragments(waiting.first().unit) <= room) {
+            val next = waiting.removeFirst()
+            val keyframe = next.unit.keyframe
+            val flags = if (keyframe) Bv01.FLAG_KEYFRAME or Bv01.FLAG_CONFIG else 0
+            val packets = Bv01.packetize(codec, flags, w, h, frameId, next.captureMs, next.unit.annexB, Bv01.MAX_FRAG_CNT)!!
+            room -= packets.size
+            frameId = (frameId + 1) and 0xFFFFFFFFL
+            lastWidth = w
+            lastHeight = h
+            onFrame(packets, keyframe, w, h)
+        }
+        while (waiting.size > MAX_WAITING_UNITS) {
+            waiting.removeLast()
+            dropped()
+        }
+    }
+
+    /** A unit is lost before it got a frame id: the next frame is encoded as a keyframe, and later units wait for that keyframe. */
+    private fun dropped() {
+        forceNext = true
+        needKeyframe = true
+    }
+
+    private fun fragments(unit: EncodedUnit): Int = (unit.annexB.size + Bv01.MAX_FRAG_PAYLOAD - 1) / Bv01.MAX_FRAG_PAYLOAD
+
     private fun ensureEncoder(w: Int, h: Int) {
         if (encoder != null && encoderWidth == w && encoderHeight == h) return
-        encoder?.release()
+        release()
         encoder = encoderFactory(Bv01.mimeFor(codec)!!, w, h, fps, bitrateBps)
         encoderWidth = w
         encoderHeight = h
@@ -223,6 +269,12 @@ class Bv01VideoSender internal constructor(
     companion object {
         /** Long-edge ladder (iOS 134 edgeLadder): 640 by default, stepped down only after an oversize keyframe. */
         internal val EDGES: List<Int> = listOf(640, 480, 320)
+
+        /** Packets one submit may pass on: the most one whole frame can need, and what the caller reserves per frame. */
+        private const val MAX_PACKETS_PER_SUBMIT: Int = Bv01.MAX_FRAG_CNT
+
+        /** Units that may wait for the next submit. */
+        private const val MAX_WAITING_UNITS: Int = 2
 
         /**
          * Public constant kept unchanged for API compatibility. Since 0.2.55 the sizes follow the long-edge ladder [EDGES] with the

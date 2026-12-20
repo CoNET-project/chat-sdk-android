@@ -1,5 +1,6 @@
 package network.conet.chat.media
 
+import android.graphics.ImageFormat
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -31,8 +32,10 @@ internal interface FrameDecoder {
  *
  * Parameters come from [Bv01EncoderParams] (iOS 134 values). If the configuration is refused, the codec is reset and
  * configured again with the configuration used before 0.2.55, so a refused setting never leaves the call without video.
+ *
+ * The flexible colour format does not say how the planes are laid out, so each frame is written through the planes of the input Image.
  */
-internal class VideoEncoder(mime: String, width: Int, height: Int, fps: Int, bitrateBps: Int, keyIntervalSec: Int = 2) : FrameEncoder {
+internal class VideoEncoder(mime: String, private val width: Int, private val height: Int, fps: Int, bitrateBps: Int, keyIntervalSec: Int = 2) : FrameEncoder {
     private val codec: MediaCodec = MediaCodec.createEncoderByType(mime)
     private var configNal: ByteArray? = null
     val codecName: String = codec.codecInfo.name
@@ -78,41 +81,73 @@ internal class VideoEncoder(mime: String, width: Int, height: Int, fps: Int, bit
             codec.setParameters(params)
         }
         val inIdx = codec.dequeueInputBuffer(TIMEOUT_US)
-        if (inIdx >= 0) {
-            val buf: ByteBuffer = codec.getInputBuffer(inIdx)!!
-            buf.clear()
-            buf.put(i420)
-            codec.queueInputBuffer(inIdx, 0, i420.size, ptsUs, 0)
-        }
-        return drain()
+        if (inIdx < 0) return drain(null)
+        codec.queueInputBuffer(inIdx, 0, fillInput(inIdx, i420), ptsUs, 0)
+        return drain(ptsUs)
     }
+
+    /** Writes the frame in the codec's own layout and returns the number of bytes to queue. An unknown layout throws. */
+    private fun fillInput(index: Int, i420: ByteArray): Int {
+        // Asking for the Image invalidates the byte buffer of this index and the other way round, so the capacity is read first.
+        val capacity = codec.getInputBuffer(index)!!.capacity()
+        val image = codec.getInputImage(index)
+        if (image != null) {
+            fillImage(image, i420)
+            // The Image does not tell where its planes lie in the buffer; the whole buffer always covers them.
+            return capacity
+        }
+        val buf: ByteBuffer = codec.getInputBuffer(index)!!
+        buf.clear()
+        val fmt = codec.inputFormat
+        val layout = EncoderInput.byteLayout(
+            buf, intOr(fmt, "color-format", -1), width, height, intOr(fmt, "stride", 0), intOr(fmt, "slice-height", 0),
+        )
+        EncoderInput.writeI420(i420, width, height, layout.y, layout.u, layout.v)
+        return layout.sizeBytes
+    }
+
+    private fun fillImage(image: Image, i420: ByteArray) {
+        val planes = image.planes
+        require(image.format == ImageFormat.YUV_420_888 && planes.size == 3) { "input image format ${image.format}" }
+        val crop = image.cropRect
+        require(crop.width() >= width && crop.height() >= height) { "input image crop $crop" }
+        require(crop.left % 2 == 0 && crop.top % 2 == 0) { "input image crop $crop" }
+        fun plane(i: Int, shift: Int): EncoderPlane =
+            EncoderInput.imagePlane(planes[i].buffer, planes[i].rowStride, planes[i].pixelStride, crop.left shr shift, crop.top shr shift)
+        EncoderInput.writeI420(i420, width, height, plane(0, 0), plane(1, 1), plane(2, 1))
+    }
+
+    private fun intOr(fmt: MediaFormat, key: String, default: Int): Int = if (fmt.containsKey(key)) fmt.getInteger(key) else default
 
     override fun release() {
         runCatching { codec.stop() }
         codec.release()
     }
 
-    private fun drain(): List<EncodedUnit> {
-        val out = ArrayList<EncodedUnit>()
+    /** [awaitPtsUs] is the time of the frame just queued, or null when no input buffer was free. */
+    private fun drain(awaitPtsUs: Long?): List<EncodedUnit> {
         val info = MediaCodec.BufferInfo()
-        while (true) {
-            val idx = codec.dequeueOutputBuffer(info, 0)
-            if (idx < 0) break
-            val buf = codec.getOutputBuffer(idx)!!
-            val bytes = ByteArray(info.size)
-            buf.position(info.offset)
-            buf.get(bytes)
-            codec.releaseOutputBuffer(idx, false)
-            if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                configNal = bytes
-                continue
-            }
-            val keyframe = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-            val config = configNal
-            val unit = if (keyframe && config != null && !hasSps(bytes)) config + bytes else bytes
-            out.add(EncodedUnit(unit, keyframe, info.presentationTimeUs))
+        return EncoderDrain.collect(awaitPtsUs, System::nanoTime) { timeoutUs -> poll(info, timeoutUs) }
+    }
+
+    private fun poll(info: MediaCodec.BufferInfo, timeoutUs: Long): EncoderPoll {
+        val idx = codec.dequeueOutputBuffer(info, timeoutUs)
+        if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) return EncoderPoll.Empty
+        if (idx < 0) return EncoderPoll.NoFrame
+        val buf = codec.getOutputBuffer(idx)!!
+        val bytes = ByteArray(info.size)
+        buf.position(info.offset)
+        buf.get(bytes)
+        codec.releaseOutputBuffer(idx, false)
+        if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+            configNal = bytes
+            return EncoderPoll.NoFrame
         }
-        return out
+        if (bytes.isEmpty()) return EncoderPoll.NoFrame
+        val keyframe = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+        val config = configNal
+        val unit = if (keyframe && config != null && !hasSps(bytes)) config + bytes else bytes
+        return EncoderPoll.Frame(EncodedUnit(unit, keyframe, info.presentationTimeUs))
     }
 
     private fun hasSps(annexB: ByteArray): Boolean {
