@@ -302,6 +302,7 @@ class RecoveryWiringTest {
         // Any receiver, any argument names, counted by line: a new three-argument put anywhere, or a copy or edit of a listed one, changes this list.
         val allowed = listOf(
             "BeamioConetChatModule.kt" to "return when (NativeWallet.pgpFor(ctx, eoa).put(eoa, armor, passphrase)) {", // init field (a key in the init payload is refused first)
+            "Bv01EncoderIo.kt" to "dst.put(src, from, cols)", // writes a pixel row into the encoder input buffer; a bulk copy of video samples, not a key
             "PgpRestoreMachine.kt" to "dev.old.put(dev.account, armor, \"\")", // old backup before a replacement (its result is not examined; it only fed the removed counter)
             "PgpRestoreMachine.kt" to "if (dev.active.put(dev.account, key.armorText(), \"\") == NativePgpVault.Put.OK) return true", // a new key after its registration
             "PgpRestoreMachine.kt" to "val putResult = verifiedKey?.let { VerifiedPgpActivation.write(dev.active, it) } ?: dev.active.put(dev.account, armor, \"\")", // gate null: older fixtures only
