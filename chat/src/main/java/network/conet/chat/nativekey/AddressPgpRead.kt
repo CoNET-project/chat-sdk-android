@@ -3,6 +3,7 @@ package network.conet.chat.nativekey
 import network.conet.chat.ConetChatCryptoUtil
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Callable
@@ -14,6 +15,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONException
 
 /**
  * Read-only access to AddressPGP (spec 25.36, P-IMP-PGP): the public record `_pgpKeys(address)` and the encrypted backup
@@ -200,7 +202,7 @@ internal object AddressPgpRead {
         val future = try {
             attemptPool.submit(Callable { body() })
         } catch (_: RejectedExecutionException) {
-            throw IllegalStateException(SOURCE_UNAVAILABLE)
+            throw PoolRefused()
         }
         return try {
             future.get(capMs, TimeUnit.MILLISECONDS)
@@ -218,9 +220,9 @@ internal object AddressPgpRead {
     internal fun parseRpcReply(reply: JSONObject, requestId: Long): Any {
         if (reply.opt("jsonrpc") != "2.0" || !reply.has("id") || reply.opt("id") !is Number ||
             reply.opt("id").toString() != requestId.toString() || reply.has("result") == reply.has("error"))
-            error(SOURCE_UNAVAILABLE)
-        if (reply.has("error")) error(SOURCE_UNAVAILABLE)
-        return reply.opt("result")?.takeUnless { it === JSONObject.NULL } ?: error(SOURCE_UNAVAILABLE)
+            throw RpcReplyError()
+        if (reply.has("error")) throw RpcReplyError()
+        return reply.opt("result")?.takeUnless { it === JSONObject.NULL } ?: throw RpcReplyError()
     }
 
     private fun wordAsInt(b: ByteArray, at: Int): Int? {
@@ -270,6 +272,15 @@ internal class HttpStatusException(val code: Int, val retryAfterMs: Long?) : Ill
 
 /** A request that ran past its cap. It is a timeout class failure: the next attempt does not wait for the DNS negative cache. */
 internal class AttemptTimeout : IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+
+/** A JSON-RPC error, a missing or mismatched result, or a non-JSON body: an endpoint's transport class failure (plan r2 §2.1). */
+internal class RpcReplyError : IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+
+/** The bounded pool refused a request: a local internal failure, never the endpoint's (plan r2 §2.1). */
+internal class PoolRefused : IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+
+/** An answer whose shape no read can use: retried, but not a transport failure (plan r2 §2.1). */
+internal class BadShape : IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
 
 /**
  * The time table of one read (plan 2.1, r2 and confirmations r1–r3). [primaryCaps] is the cap of each primary attempt, the last value repeats;
@@ -326,6 +337,9 @@ internal class ReadRetryPolicy(
         const val MAX_PRIMARY_TIMEOUTS = 2
         private val HEX_RESULT = setOf("eth_chainId", "eth_blockNumber", "eth_call")
 
+        private fun Exception.isTransport(): Boolean =
+            this is AttemptTimeout || this is IOException || this is HttpStatusException || this is RpcReplyError || this is JSONException
+
         private fun Exception.isTimeout(): Boolean =
             this is AttemptTimeout || this is java.net.SocketTimeoutException || cause is java.net.SocketTimeoutException
     }
@@ -338,6 +352,15 @@ internal class ReadRetryPolicy(
     /** True when an answer had a shape no read can use (not a 0x string). Read by the judgement; never a result. */
     @Volatile var sawBadShape = false
         private set
+
+    /** True when some failure of this judgement was not transport class (an internal error, or a refused pool). Read with [onlyTransportFailures]. */
+    @Volatile private var sawNonTransport = false
+
+    /**
+     * True when every failure of this judgement was transport class and no answer had a bad shape (plan r2 §2.1). The offline release needs it:
+     * an internal error or a bad answer keeps the verdict unconfirmed.
+     */
+    fun onlyTransportFailures(): Boolean = !sawNonTransport && !sawBadShape
 
     /** The transport the judgement reads through. Thread-safe: the phases of one judgement call it in parallel. */
     fun rpc(): AddressPgpRead.Rpc = AddressPgpRead.Rpc { method, params -> call(method, params) }
@@ -367,6 +390,7 @@ internal class ReadRetryPolicy(
                 try {
                     return remember(key, attempt(primary, method, params, cap))
                 } catch (e: Exception) {
+                    if (!e.isTransport()) sawNonTransport = true
                     previousTimedOut = e.isTimeout()
                     if (previousTimedOut) timeouts++ else if (firstFail == null) firstFail = nowMs()
                     lastError = e
@@ -382,6 +406,7 @@ internal class ReadRetryPolicy(
             try {
                 return remember(key, attempt(second, method, params, cap))
             } catch (e: Exception) {
+                if (!e.isTransport()) sawNonTransport = true
                 lastError = e
                 if (k == schedule.secondaryAttempts - 1) break
                 val retryAfter = (e as? HttpStatusException)?.retryAfterMs
@@ -398,7 +423,7 @@ internal class ReadRetryPolicy(
         val value = runBounded(cap) { rpc.call(method, params) }
         if (method in HEX_RESULT && !(value is String && value.startsWith("0x"))) {
             sawBadShape = true
-            throw IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+            throw BadShape()
         }
         return value
     }

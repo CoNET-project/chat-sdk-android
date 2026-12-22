@@ -92,8 +92,8 @@ object VoiceOfferDecrypt {
                     }
                 },
                 judge = {
-                    // The caller key judgement starts once the offer is verified. The flow tells the shell the verdict, and a verdict that does not
-                    // pass ends the call; the accept gate refuses until a pass.
+                    // The caller key judgement starts once the offer is verified. The flow tells the shell the verdict. A deny verdict ends the call;
+                    // an unconfirmed verdict does not end it (it is held and may be re-judged once). The accept gate refuses until a pass.
                     val expiresAt = CallKeyJudgeFlow.keepUntil(createdAt, (verified.offer.opt("expiresAt") as? Number)?.toLong(), nowMs)
                     createdAt?.let { at ->
                         CallKeyNotes.offerSeen(app, localEoa, verified.callId, verified.sessionId, at, nowMs, epoch) {
@@ -102,7 +102,7 @@ object VoiceOfferDecrypt {
                     }
                     CallKeyJudgeFlow.shared.request(
                         localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
-                        CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa, epoch),
+                        CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa, epoch, offlineIdentityVerified = true),
                         onFirst = { v ->
                             CallKeyNotes.onFirstVerdict(
                                 app, localEoa, verified.callId, verified.sessionId, verified.from, createdAt, epoch, v, nowMs,

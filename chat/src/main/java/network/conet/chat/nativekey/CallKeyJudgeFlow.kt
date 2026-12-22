@@ -15,11 +15,12 @@ import java.util.concurrent.TimeUnit
 /**
  * The caller key judgement of incoming calls, run once per (account, callId, sessionId). Nothing blocks: a caller passes a continuation and returns.
  *
- *  - A verdict is kept until the offer's expiry. Every later request of the same call gets that verdict; the judgement does not run again.
+ *  - A pass or deny verdict is kept until the offer's expiry. Every later request of the same call gets that verdict; the judgement does not run again.
+ *    An unconfirmed verdict is held, not kept (PLAN-H46-r2 5.1): it may be re-judged once (cold pull or accept).
  *  - The first verdict recorded for a key stands. A judgement still running at [boundMs] is recorded as [CallerKeyJudge.Verdict.UNCONFIRMED]; a
  *    late result is discarded (first verdict wins).
- *  - A verdict that does not pass ends the call locally ([VoiceV4CallStage.markEnded]), and [observer] is told the first verdict of the key, pass or
- *    not, so the shell can close its call window on a refusal.
+ *  - A deny verdict ([CallerKeyJudge.Verdict.DENY_MISMATCH]) ends the call locally ([VoiceV4CallStage.markEnded]). An unconfirmed verdict does not end
+ *    it. [observer] is told the first verdict of the key, pass, deny or unconfirmed, so the shell can close its call window on a refusal.
  */
 /**
  * One judgement's work: it gets the read budget and the commit point. [commit] moves the round from open to committed; it is false once the round is
@@ -87,8 +88,12 @@ internal class CallKeyJudgeFlow(
             callerEoa: String,
             localEoa: String,
             epoch: Long,
+            offlineIdentityVerified: Boolean = false,
         ): JudgeWork =
-            incomingWorkWith(CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)), callerEoa, localEoa, epoch)
+            incomingWorkWith(
+                CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)), callerEoa, localEoa, epoch,
+                offlineIdentityVerified = offlineIdentityVerified,
+            )
 
         /**
          * The judgement with its store, chain configuration and transport given. The route is the caller's own route on the chain, read by the
@@ -101,6 +106,7 @@ internal class CallKeyJudgeFlow(
             epoch: Long,
             config: AddressPgpConfig = AddressPgpConfig.judgement,
             rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
+            offlineIdentityVerified: Boolean = false,
         ): JudgeWork = { budgetMs, commit ->
             val caller = callerEoa.lowercase()
             if (!EOA.matches(caller)) {
@@ -113,6 +119,7 @@ internal class CallKeyJudgeFlow(
                     epoch = epoch,
                     budgetMs = budgetMs,
                     commit = commit,
+                    offlineIdentityVerified = offlineIdentityVerified,
                 )
             }
         }

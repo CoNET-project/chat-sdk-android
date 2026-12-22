@@ -38,6 +38,9 @@ internal object CallerKeyJudge {
     private const val SCHEME = "openpgp:"
     private val HEX = Regex("^[0-9a-f]+$")
 
+    /** A stored pin's fingerprint: `openpgp:` and lower-case hex (the form the judgement writes). */
+    private val OFFLINE_FP = Regex("^openpgp:[0-9a-f]+$")
+
     /** The whitelisted AddressPGP contract on CoNET L1, in lower case. */
     private const val WHITELIST = "0x684b0ac760cee9c9b85de36d69746420648cf9e2"
 
@@ -73,17 +76,24 @@ internal object CallerKeyJudge {
         commit: () -> Boolean = { true },
         parallel: Boolean = true,
         routeSink: ((BeamioOwnRouteCheck.ChainRoute.Ok) -> Unit)? = null,
+        offlineIdentityVerified: Boolean = false,
     ): Verdict {
         val caller = callerEoa.lowercase()
         val primaryEndpoint = config.endpoints.firstOrNull() ?: return Verdict.UNCONFIRMED
         // One read policy for the whole judgement (CoNET RPC rules 1–3). The reject path uses its own 8-second table (r2 §2.2).
         val schedule = if (quick) ReadSchedule.REJECT else ReadSchedule.JUDGEMENT.copy(budgetMs = budgetMs)
-        val rpc = ReadRetryPolicy(primaryEndpoint, config.endpoints.getOrNull(1), rpcFor, schedule, clockMs, sleepMs).rpc()
+        val policy = ReadRetryPolicy(primaryEndpoint, config.endpoints.getOrNull(1), rpcFor, schedule, clockMs, sleepMs)
+        val rpc = policy.rpc()
         // Phase 1: the chain id and the block, in parallel.
         val (chainReply, blockReply) = JudgementReads.both(parallel,
             { rpc.call("eth_chainId", JSONArray()) as? String },
             { rpc.call("eth_blockNumber", JSONArray()) as? String },
         )
+        // Offline release (PLAN-H46-r2 §4.1, CONFIRM r5): no endpoint answered at all, every failure was transport class, and the shell verified the
+        // offer's identity. Then the caller's pin decides; nothing is written. Any answer, bad shape or internal error stays unconfirmed.
+        if (chainReply == null && blockReply == null) {
+            return if (offlineIdentityVerified && policy.onlyTransportFailures()) offlinePass(store, localEoa, caller) else Verdict.UNCONFIRMED
+        }
         if (chainReply?.removePrefix("0x")?.toLongOrNull(16) != AddressPgpChain.CONET_CHAIN_ID) return Verdict.UNCONFIRMED
         val block = blockReply?.takeIf { it.startsWith("0x") }?.removePrefix("0x")?.toLongOrNull(16) ?: return Verdict.UNCONFIRMED
         val tag = "0x" + block.toString(16)
@@ -146,6 +156,17 @@ internal object CallerKeyJudge {
         )
         store.writeIfCurrent(account, nowMs, epoch)
         return if (stored == null) Verdict.PASS_FIRST_CONTACT else Verdict.PASS_CHANGED
+    }
+
+    /**
+     * The offline pass: the caller's pin in this account names a usable key on chain 224422. Only a read of the pin: no write, no pin update.
+     * A missing, unreadable, malformed or other-chain pin is unconfirmed.
+     */
+    private fun offlinePass(store: CallKeyStore, localEoa: String, caller: String): Verdict {
+        val account = (store.read(localEoa) as? CallKeyStore.Read.Ok)?.account ?: return Verdict.UNCONFIRMED
+        val stored = account.contacts[caller] ?: return Verdict.UNCONFIRMED
+        if (!OFFLINE_FP.matches(stored.fp) || stored.chainId != AddressPgpChain.CONET_CHAIN_ID) return Verdict.UNCONFIRMED
+        return Verdict.PASS_SAME
     }
 
     /**
