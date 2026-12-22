@@ -262,4 +262,26 @@ class CallerKeyJudgeTest {
         assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, work(11_000L) { true })
         assertTrue("record and route are both read", reads[0] >= 2)
     }
+    /**
+     * The round closes at the bound while the chain read is still running, and the read returns a valid record after the deadline. The
+     * round's commit then refuses: nothing is written and the verdict is unconfirmed (plan 3.2). The same read with the round still open
+     * passes and pins the key. The clock is a fake one that moves past the judgement's budget after the read has returned.
+     */
+    @Test fun aValidRecordReadAfterTheDeadlineWritesNoPin() {
+        var fakeNow = now
+        var deadlinePassed = false
+        val late = CallerKeyJudge.judge(
+            caller, local, now, store(), rpcFor = { soloRpc() }, epoch = CallKeyStore.epochOf(local),
+            clockMs = { fakeNow },
+            afterRead = { chain -> fakeNow = now + ReadSchedule.JUDGEMENT.budgetMs + 1L; deadlinePassed = true; chain },
+            commit = { !deadlinePassed },
+        )
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, late)
+        assertNull("no pin is written for a round that closed", pinOf())
+        assertTrue(store().read(local) is CallKeyStore.Read.Missing)
+
+        // The control: the same record read while the round is open passes and pins the primary.
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, judge(soloRpc()))
+        assertNotNull(pinOf())
+    }
 }
