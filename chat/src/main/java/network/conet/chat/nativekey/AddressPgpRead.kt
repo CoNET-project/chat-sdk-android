@@ -85,7 +85,10 @@ internal object AddressPgpRead {
      */
     private inline fun <T> step(@Suppress("UNUSED_PARAMETER") name: String, block: () -> T): T = block()
 
-    fun snapshot(rpc: Rpc, contract: String, eoa: String): Result<Snapshot> = runCatching {
+    /**
+     * [withBackup] false skips `getEncryptedPrivateKey()`: a judgement needs the record only (CoNET RPC rule 4), and the backup is then "".
+     */
+    fun snapshot(rpc: Rpc, contract: String, eoa: String, withBackup: Boolean = true): Result<Snapshot> = runCatching {
         val tag = step("blockNumber") { rpc.call("eth_blockNumber", JSONArray()) as? String ?: error(SOURCE_UNAVAILABLE) }
         val recordHex = step("record") {
             rpc.call(
@@ -93,7 +96,7 @@ internal object AddressPgpRead {
                 JSONArray().put(JSONObject().put("to", contract).put("data", encodeCall(SIG_PGP_KEYS, eoa))).put(tag),
             ) as? String ?: error(SOURCE_UNAVAILABLE)
         }
-        val backupHex = step("backup") {
+        val backupHex = if (!withBackup) null else step("backup") {
             rpc.call(
                 "eth_call",
                 JSONArray()
@@ -102,7 +105,7 @@ internal object AddressPgpRead {
             ) as? String ?: error(SOURCE_UNAVAILABLE)
         }
         val record = decodeRecord(recordHex) ?: error(SOURCE_UNAVAILABLE)
-        val backup = decodeString(backupHex) ?: error(SOURCE_UNAVAILABLE)
+        val backup = if (backupHex == null) "" else decodeString(backupHex) ?: error(SOURCE_UNAVAILABLE)
         Snapshot(tag.removePrefix("0x").toLong(16), record, backup)
     }.fold(
         onSuccess = { Result.success(it) },
@@ -163,7 +166,8 @@ internal object AddressPgpRead {
                 conn.setRequestProperty("Content-Type", "application/json")
                 val body = JSONObject().put("jsonrpc", "2.0").put("id", requestId).put("method", method).put("params", params)
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode !in 200..299) error("http ${conn.responseCode}")
+                val code = conn.responseCode
+                if (code !in 200..299) throw HttpStatusException(code, parseRetryAfterMs(conn.getHeaderField("Retry-After")))
                 val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 return parseRpcReply(JSONObject(text), requestId)
             } finally {
@@ -173,6 +177,10 @@ internal object AddressPgpRead {
     }
 
     private val nextRpcId = AtomicLong(System.currentTimeMillis())
+
+    /** The `Retry-After` header in seconds, as milliseconds. Null when absent or not a number of seconds (an HTTP date is not used). */
+    internal fun parseRetryAfterMs(value: String?): Long? =
+        value?.trim()?.toLongOrNull()?.takeIf { it >= 0L }?.let { it * 1_000L }
 
     internal fun parseRpcReply(reply: JSONObject, requestId: Long): Any {
         if (reply.opt("jsonrpc") != "2.0" || !reply.has("id") || reply.opt("id") !is Number ||
@@ -221,5 +229,98 @@ internal object AddressPgpRead {
         val h = hex.removePrefix("0x")
         if (h.length % 2 != 0 || !Regex("[0-9a-fA-F]*").matches(h)) return null
         return ByteArray(h.length / 2) { h.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    }
+}
+
+/** A non-2xx answer from an endpoint, with its `Retry-After` in milliseconds when the header gave a number of seconds. */
+internal class HttpStatusException(val code: Int, val retryAfterMs: Long?) : IllegalStateException("http $code")
+
+/**
+ * The read policy of one caller-key judgement (CoNET RPC rules 1–4). The primary endpoint is tried at 0, 1.2 and 2.3 seconds after the first
+ * failure of a call (the DNS negative cache is about 2 seconds). Then the secondary is tried with a backoff: `Retry-After` when it gives a number of
+ * seconds (capped at 3 s, at least 1 s), else 1 s and 2 s, each with a random jitter. A failure of the primary makes the rest of the judgement go to
+ * the secondary directly. The whole judgement has one [budgetMs]; each attempt's timeout is cut to half of what is left, so connect and read fit.
+ * A JSON-RPC answer that is a result is never retried. The chain id is read once and reused. Clock and sleep are injected; tests do not wait.
+ */
+internal class ReadRetryPolicy(
+    private val primary: RegistryEndpoint,
+    private val secondary: RegistryEndpoint?,
+    private val rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
+    private val budgetMs: Long = BUDGET_MS,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val sleepMs: (Long) -> Unit = { Thread.sleep(it) },
+    private val jitterMs: () -> Long = { (Math.random() * JITTER_MS).toLong() },
+) {
+    companion object {
+        /** The whole judgement's budget: 10 seconds (the 10–12 second range of the order). */
+        const val BUDGET_MS = 10_000L
+
+        /** Primary attempts, as offsets from the first call's start. */
+        val PRIMARY_OFFSETS_MS = longArrayOf(0L, 1_200L, 2_300L)
+
+        const val SECONDARY_ATTEMPTS = 3
+        const val RETRY_AFTER_MIN_MS = 1_000L
+        const val RETRY_AFTER_CAP_MS = 3_000L
+        const val JITTER_MS = 250L
+        const val MIN_LEFT_MS = 1_000L
+        private const val CHAIN_ID = "eth_chainId"
+    }
+
+    private val start = nowMs()
+    private val deadline = start + budgetMs
+    private var primaryDown = false
+    private var chainId: String? = null
+
+    /** The transport the judgement reads through. One instance is one judgement. */
+    fun rpc(): AddressPgpRead.Rpc = AddressPgpRead.Rpc { method, params -> call(method, params) }
+
+    private fun call(method: String, params: JSONArray): Any? {
+        if (method == CHAIN_ID) chainId?.let { return it }
+        var lastError: Exception = IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+        if (!primaryDown) {
+            val callStart = nowMs()
+            for (offset in PRIMARY_OFFSETS_MS) {
+                val at = callStart + offset
+                if (at >= deadline) break
+                sleepUntil(at)
+                try {
+                    return remember(method, attempt(primary, method, params))
+                } catch (e: Exception) {
+                    lastError = e
+                }
+            }
+            primaryDown = true
+        }
+        val second = secondary ?: throw lastError
+        for (k in 0 until SECONDARY_ATTEMPTS) {
+            if (nowMs() >= deadline) break
+            try {
+                return remember(method, attempt(second, method, params))
+            } catch (e: Exception) {
+                lastError = e
+                val retryAfter = (e as? HttpStatusException)?.retryAfterMs
+                val wait = if (retryAfter != null) retryAfter.coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_CAP_MS) else (1_000L shl k) + jitterMs()
+                if (k == SECONDARY_ATTEMPTS - 1 || nowMs() + wait >= deadline) break
+                sleepMs(wait)
+            }
+        }
+        throw lastError
+    }
+
+    private fun attempt(ep: RegistryEndpoint, method: String, params: JSONArray): Any? {
+        val left = deadline - nowMs()
+        if (left < MIN_LEFT_MS) throw IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+        val timed = RegistryEndpoint(ep.url, minOf(ep.timeoutMs.toLong(), left / 2).toInt())
+        return rpcFor(timed).call(method, params)
+    }
+
+    private fun remember(method: String, value: Any?): Any? {
+        if (method == CHAIN_ID && value is String) chainId = value
+        return value
+    }
+
+    private fun sleepUntil(at: Long) {
+        val d = at - nowMs()
+        if (d > 0L) sleepMs(d)
     }
 }

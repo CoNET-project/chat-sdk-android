@@ -11,12 +11,14 @@ import org.json.JSONObject
 internal class AddressPgpConfig(val contract: String, val endpoints: List<RegistryEndpoint>) {
     companion object {
         /**
-         * §25.36.5: `0x684b0ac760cEE9c9b85de36d69746420648Cf9e2` on CoNET L1 (224422). One official `rpc1` endpoint.
+         * §25.36.5: `0x684b0ac760cEE9c9b85de36d69746420648Cf9e2` on CoNET L1 (224422). The primary `rpc1` endpoint, then the secondary
+         * `publicrpc` (CoNET RPC rule 1). The single-endpoint reads use the primary only; the caller-key judgement uses both ([ReadRetryPolicy]).
          */
         val default: AddressPgpConfig = AddressPgpConfig(
             contract = "0x684b0ac760cEE9c9b85de36d69746420648Cf9e2",
             endpoints = listOf(
                 RegistryEndpoint("https://rpc1.conet.network", 12_000),
+                RegistryEndpoint("https://publicrpc.conet.network", 12_000),
             ),
         )
     }
@@ -287,14 +289,31 @@ internal class AddressPgpChain internal constructor(
             eoa: String,
             config: AddressPgpConfig = AddressPgpConfig.default,
             rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
+        ): AddressPgpChain = readSingleWith(eoa, config, rpcFor, withBackup = true)
+
+        /**
+         * [readSingle] without the backup: the record only, so `getEncryptedPrivateKey()` is never called. The caller-key judgement uses it, since a
+         * judgement does not read the backup (CoNET RPC rule 4). The backup of such a chain is "".
+         */
+        internal fun readSingleRecordOnly(
+            eoa: String,
+            config: AddressPgpConfig = AddressPgpConfig.default,
+            rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
+        ): AddressPgpChain = readSingleWith(eoa, config, rpcFor, withBackup = false)
+
+        private fun readSingleWith(
+            eoa: String,
+            config: AddressPgpConfig,
+            rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
+            withBackup: Boolean,
         ): AddressPgpChain {
             val ep = config.endpoints.firstOrNull() ?: return unknownChain("endpoints")
             val rpc = try { rpcFor(ep) } catch (e: Exception) { return unknownChain("rpc_a") }
             if (chainIdOf(rpc) != CONET_CHAIN_ID) return unknownChain("chainid_a")
-            val snap = try { AddressPgpRead.snapshot(rpc, config.contract, eoa).getOrNull() } catch (e: Exception) { null } ?: return unknownChain("snapshot_a")
+            val snap = try { AddressPgpRead.snapshot(rpc, config.contract, eoa, withBackup).getOrNull() } catch (e: Exception) { null } ?: return unknownChain("snapshot_a")
             val parsed = !snap.record.exists || RegisteredArmor.identityOf(snap.record.publicKeyArmored) != null
-            return AddressPgpChain(parsed, backupOk = true, record = snap.record, backup = snap.backupText,
-                reread = { readSingle(eoa, config, rpcFor) }, block = snap.block,
+            return AddressPgpChain(parsed, backupOk = withBackup, record = snap.record, backup = snap.backupText,
+                reread = { readSingleWith(eoa, config, rpcFor, withBackup) }, block = snap.block,
                 account = eoa.lowercase(), contract = config.contract.lowercase(), source = RegisteredPgpKey.Source.SINGLE,
                 answered = true, readSrc = ReadSource(CONET_CHAIN_ID, config.contract.lowercase(), eoa.lowercase()),
                 failure = if (parsed) null else "armor_parse")

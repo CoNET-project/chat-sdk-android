@@ -64,13 +64,19 @@ internal object CallerKeyJudge {
         rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
         epoch: Long,
         afterRead: (AddressPgpChain) -> AddressPgpChain = { it },
+        clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+        sleepMs: (Long) -> Unit = { Thread.sleep(it) },
     ): Verdict {
         val caller = callerEoa.lowercase()
-        val chain = afterRead(AddressPgpChain.readSingle(caller, config, rpcFor))
+        val primaryEndpoint = config.endpoints.firstOrNull() ?: return Verdict.UNCONFIRMED
+        // One read policy for the whole judgement: primary retries, then the secondary, one budget (CoNET RPC rules 1–3).
+        val policy = ReadRetryPolicy(primaryEndpoint, config.endpoints.getOrNull(1), rpcFor, nowMs = clockMs, sleepMs = sleepMs).rpc()
+        val judgedRpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc = { _ -> policy }
+        val chain = afterRead(AddressPgpChain.readSingleRecordOnly(caller, config, judgedRpcFor))
         if (!chain.answeredRecord()) return Verdict.UNCONFIRMED
         val key = (chain.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return Verdict.DENY_MISMATCH
         val block = chain.headBlock() ?: return Verdict.UNCONFIRMED
-        if (routeOf(config, rpcFor, caller, block) !is BeamioOwnRouteCheck.ChainRoute.Ok) return Verdict.UNCONFIRMED
+        if (routeOf(config, judgedRpcFor, caller, block) !is BeamioOwnRouteCheck.ChainRoute.Ok) return Verdict.UNCONFIRMED
         val primary = SCHEME + key.fingerprint.lowercase()
         val account = when (val r = store.read(localEoa)) {
             is CallKeyStore.Read.Ok -> r.account
