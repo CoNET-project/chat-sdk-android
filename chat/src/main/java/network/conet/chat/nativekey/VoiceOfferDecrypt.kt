@@ -110,6 +110,7 @@ object VoiceOfferDecrypt {
                                 network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
                             }
                         },
+                        recheck = true,
                     ) { }
                 },
             )

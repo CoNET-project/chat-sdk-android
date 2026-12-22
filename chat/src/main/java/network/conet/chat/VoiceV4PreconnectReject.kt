@@ -225,6 +225,7 @@ internal object VoiceV4PreconnectReject {
         }
         if (!EOA.matches(from)) return null
         var chain: AddressPgpChain? = null
+        var routeOk: BeamioOwnRouteCheck.ChainRoute.Ok? = null
         val verdict = CallerKeyJudge.judge(
             from, local, nowMs, deps.store,
             config = deps.config,
@@ -236,7 +237,10 @@ internal object VoiceV4PreconnectReject {
             },
             // A reject is a hang-up class read: one quick attempt per endpoint, no waiting (plan 2.1).
             quick = true,
+            routeSink = { routeOk = it },
         )
+        // An unconfirmed verdict is never cached (r2 §5.1): the next preparation judges again.
+        if (verdict == CallerKeyJudge.Verdict.UNCONFIRMED) return null
         val expiresAt = offer.optLong("expiresAt")
         if (!verdict.passed) {
             deps.cache.put(callId, Judged(local, from, sessionId, expiresAt, verdict, null, null, null))
@@ -244,9 +248,7 @@ internal object VoiceV4PreconnectReject {
         }
         val read = chain ?: return null
         val key = (read.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return null
-        val block = read.headBlock() ?: return null
-        val route = (CallerKeyJudge.routeOf(deps.config, deps.rpcFor, from, block) as? BeamioOwnRouteCheck.ChainRoute.Ok)
-            ?.routeArmor ?: return null
+        val route = routeOk?.routeArmor ?: return null
         val judged = Judged(local, from, sessionId, expiresAt, verdict, key.publicArmor, route, PIN_SCHEME + key.fingerprint.lowercase())
         deps.cache.put(callId, judged)
         return judged

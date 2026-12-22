@@ -72,6 +72,7 @@ internal object CallerKeyJudge {
         budgetMs: Long = ReadSchedule.JUDGEMENT.budgetMs,
         commit: () -> Boolean = { true },
         parallel: Boolean = true,
+        routeSink: ((BeamioOwnRouteCheck.ChainRoute.Ok) -> Unit)? = null,
     ): Verdict {
         val caller = callerEoa.lowercase()
         val primaryEndpoint = config.endpoints.firstOrNull() ?: return Verdict.UNCONFIRMED
@@ -107,6 +108,7 @@ internal object CallerKeyJudge {
             null
         }
         if (route !is BeamioOwnRouteCheck.ChainRoute.Ok) return Verdict.UNCONFIRMED
+        routeSink?.invoke(route)
         val primary = SCHEME + key.fingerprint.lowercase()
         val account = when (val r = store.read(localEoa)) {
             is CallKeyStore.Read.Ok -> r.account

@@ -48,7 +48,8 @@ object VoiceV4AcceptFactory {
         try {
             if (!eoa.matches(calleeEoa)) return fail("account")
             // The caller key judgement of this call must have passed (pass_*); until then nothing is accepted, whatever the page sent.
-            if (!CallKeyJudgeFlow.shared.passed(calleeEoa, offer.optString("callId"), offer.optString("sessionId"), nowMs)) {
+            val mainThread = try { android.os.Looper.getMainLooper().thread == Thread.currentThread() } catch (_: Throwable) { false }
+            if (!CallKeyJudgeFlow.shared.passedOrRecheckedForAccept(calleeEoa, offer.optString("callId"), offer.optString("sessionId"), nowMs, mainThread)) {
                 return fail("not_approved")
             }
             val offerFailure = if (verifier == null) VoiceV4Wire.verifyOffer(offer, calleeEoa, nowMs)

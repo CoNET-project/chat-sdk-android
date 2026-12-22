@@ -3,6 +3,7 @@ package network.conet.chat.nativekey
 import android.content.Context
 import network.conet.chat.VoiceV4CallStage
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,6 +46,9 @@ internal class CallKeyJudgeFlow(
          * abandoned as UNCONFIRMED and never runs. Queue wait is not a verdict of the call and does not count against [BOUND_MS].
          */
         const val QUEUE_CAP_MS = 21_000L
+
+        /** The accept re-check of an unconfirmed verdict, in all, on the accept thread (CONFIRM r4 item 2). Internal: no public parameter. */
+        const val ACCEPT_RECHECK_MS = 4_000L
 
         /** The replay window of an offer, 20 minutes: the same length as the iOS replay window (1200 seconds). */
         const val REPLAY_WINDOW_MS = 1_200_000L
@@ -131,9 +135,22 @@ internal class CallKeyJudgeFlow(
     }
     private class Settled(val verdict: CallerKeyJudge.Verdict, val expiresAt: Long)
 
+    /**
+     * An unconfirmed verdict, held and not cached (r2 §5.1). [coldUsed] and [acceptUsed] say whether the cold pull's one re-judgement and the accept's
+     * one re-check are spent; [work] is what a re-check runs.
+     */
+    private class Unconfirmed(
+        val from: String,
+        val expiresAt: Long,
+        var coldUsed: Boolean,
+        var acceptUsed: Boolean,
+        val work: JudgeWork?,
+    )
+
     private val lock = Any()
     private val settled = LinkedHashMap<String, Settled>()
     private val waiting = HashMap<String, MutableList<(CallerKeyJudge.Verdict) -> Unit>>()
+    private val unconfirmed = LinkedHashMap<String, Unconfirmed>()
 
     /** The keys whose judgement was abandoned (queue cap, or the bound): a late result of these records nothing and writes no pin. Capped. */
     private val abandonedKeys = LinkedHashSet<String>()
@@ -198,6 +215,7 @@ internal class CallKeyJudgeFlow(
     fun request(
         localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, nowMs: Long,
         work: JudgeWork, onFirst: ((CallerKeyJudge.Verdict) -> Unit)? = null,
+        recheck: Boolean = false,
         onDone: (CallerKeyJudge.Verdict) -> Unit,
     ) {
         val key = keyOf(localEoa, callId, sessionId)
@@ -211,19 +229,30 @@ internal class CallKeyJudgeFlow(
                 known = s.verdict
             } else {
                 settled.remove(key)
-                val list = waiting[key]
-                if (list != null) {
-                    list.add(onDone)
+                var u = unconfirmed[key]
+                if (u != null && nowMs > u.expiresAt) {
+                    unconfirmed.remove(key)
+                    u = null
+                }
+                if (u != null && !(recheck && !u.coldUsed)) {
+                    // Held without a read: the cold pull's re-judgement is spent, or this request is not a cold pull (r2 §5.2).
+                    known = CallerKeyJudge.Verdict.UNCONFIRMED
                 } else {
-                    waiting[key] = mutableListOf(onDone)
-                    start = true
-                    gen = generation[eoa] ?: 0L
+                    val list = waiting[key]
+                    if (list != null) {
+                        list.add(onDone)
+                    } else {
+                        waiting[key] = mutableListOf(onDone)
+                        start = true
+                        gen = generation[eoa] ?: 0L
+                        if (u != null) u.coldUsed = true
+                    }
                 }
             }
         }
         known?.let { onDone(it); return }
         if (!start) return
-        val pending = Pending(eoa, gen, callId, sessionId, from, expiresAt, onFirst)
+        val pending = Pending(eoa, gen, callId, sessionId, from, expiresAt, onFirst, work)
         // Queue cap: a judgement not started by then is abandoned and never runs. Queue wait is not counted against the bound below.
         timer.schedule({
             if (pending.claimed.compareAndSet(false, true)) {
@@ -268,13 +297,19 @@ internal class CallKeyJudgeFlow(
     fun wasAbandoned(localEoa: String, callId: String, sessionId: String): Boolean =
         synchronized(lock) { keyOf(localEoa, callId, sessionId) in abandonedKeys }
 
-    /** Records [verdict] for the key when it is the first; the recorded verdict stands for every later result. Waiters get the recorded one. */
+    /**
+     * Records [verdict] for the key when it is the first; the recorded verdict stands for every later result. Waiters get the recorded one.
+     * An unconfirmed verdict is not recorded as settled: it is held (r2 §5.1) and does not end the call. A re-judgement that repeats an unconfirmed
+     * verdict is silent: the observer and the first-verdict callback see only a change.
+     */
     private fun settle(key: String, pending: Pending, verdict: CallerKeyJudge.Verdict) {
         var first = false
         var final = verdict
+        var reJudged = false
         var waiters: List<(CallerKeyJudge.Verdict) -> Unit> = emptyList()
         synchronized(lock) {
             val existing = settled[key]
+            val prev = unconfirmed.remove(key)
             if (existing != null) {
                 final = existing.verdict
             } else if ((generation[pending.eoa] ?: 0L) != pending.gen) {
@@ -282,18 +317,78 @@ internal class CallKeyJudgeFlow(
                 final = CallerKeyJudge.Verdict.UNCONFIRMED
             } else {
                 first = true
-                settled[key] = Settled(verdict, pending.expiresAt)
-                while (settled.size > MAX_SETTLED) settled.remove(settled.keys.first())
+                reJudged = prev != null
+                if (verdict == CallerKeyJudge.Verdict.UNCONFIRMED) {
+                    unconfirmed[key] = Unconfirmed(
+                        pending.from, pending.expiresAt, prev?.coldUsed ?: false, prev?.acceptUsed ?: false, pending.work ?: prev?.work,
+                    )
+                    while (unconfirmed.size > MAX_SETTLED) unconfirmed.remove(unconfirmed.keys.first())
+                } else {
+                    settled[key] = Settled(verdict, pending.expiresAt)
+                    while (settled.size > MAX_SETTLED) settled.remove(settled.keys.first())
+                }
             }
             waiters = waiting.remove(key).orEmpty()
         }
         // Each callback runs under its own guard: a failure in one does not stop the others, and the waiters still get the recorded verdict.
         if (first) {
-            if (!final.passed) guarded("markEnded") { VoiceV4CallStage.markEnded(pending.callId, pending.sessionId) }
-            guarded("observer") { synchronized(lock) { deliverLocked(pending.eoa, pending.callId, pending.sessionId, pending.from, final.wire) } }
-            guarded("onFirst") { pending.onFirst?.invoke(final) }
+            val repeated = reJudged && final == CallerKeyJudge.Verdict.UNCONFIRMED
+            if (!final.passed && final != CallerKeyJudge.Verdict.UNCONFIRMED) {
+                guarded("markEnded") { VoiceV4CallStage.markEnded(pending.callId, pending.sessionId) }
+            }
+            if (!repeated) guarded("observer") { synchronized(lock) { deliverLocked(pending.eoa, pending.callId, pending.sessionId, pending.from, final.wire) } }
+            if (!reJudged) guarded("onFirst") { pending.onFirst?.invoke(final) }
         }
         for (waiter in waiters) guarded("waiter") { waiter(final) }
+    }
+
+    /**
+     * The accept gate (r2 §5.2, CONFIRM r4 item 2): a passing verdict is the answer. Otherwise, when the verdict is unconfirmed and its one accept
+     * re-check is unused, the re-check runs on this thread, within [ACCEPT_RECHECK_MS] in all; an in-flight judgement is waited for within the same
+     * time. Never on the main thread. Internal: no public parameter.
+     */
+    fun passedOrRecheckedForAccept(localEoa: String, callId: String, sessionId: String, nowMs: Long, mainThread: Boolean): Boolean {
+        if (passed(localEoa, callId, sessionId, nowMs)) return true
+        if (mainThread) return false
+        val key = keyOf(localEoa, callId, sessionId)
+        val eoa = localEoa.lowercase()
+        val limit = clock() + ACCEPT_RECHECK_MS
+        val inFlight = CountDownLatch(1)
+        var rec: Unconfirmed? = null
+        var gen = 0L
+        var waitFor = false
+        synchronized(lock) {
+            val list = waiting[key]
+            if (list != null) {
+                list.add { inFlight.countDown() }
+                waitFor = true
+            } else {
+                val u = unconfirmed[key]
+                if (u == null || u.acceptUsed || nowMs > u.expiresAt || u.work == null) return false
+                u.acceptUsed = true
+                rec = u
+                gen = generation[eoa] ?: 0L
+                waiting[key] = mutableListOf()
+            }
+        }
+        if (waitFor) {
+            inFlight.await(maxOf(0L, limit - clock()), TimeUnit.MILLISECONDS)
+            return passed(localEoa, callId, sessionId, nowMs)
+        }
+        val u = rec ?: return false
+        val work = u.work ?: return false
+        val pending = Pending(eoa, gen, callId, sessionId, u.from, u.expiresAt, null, work)
+        val verdict = try {
+            work(maxOf(0L, limit - clock())) { synchronized(lock) { (generation[eoa] ?: 0L) == gen } }
+        } catch (_: Exception) {
+            CallerKeyJudge.Verdict.UNCONFIRMED
+        }
+        try {
+            settle(key, pending, verdict)
+        } catch (e: Exception) {
+            GuardFailureLog.warn("accept re-check settle failed", e)
+        }
+        return passed(localEoa, callId, sessionId, nowMs)
     }
 
     /** Runs one callback of a settle; a failure is logged by its class name and does not reach the caller. [Error]s are not caught. */
@@ -333,6 +428,7 @@ internal class CallKeyJudgeFlow(
             generation[eoa] = (generation[eoa] ?: 0L) + 1
             settled.keys.removeAll { it.startsWith("$eoa|") }
             held.values.removeAll { it.eoa == eoa }
+            unconfirmed.keys.removeAll { it.startsWith("$eoa|") }
         }
     }
 
