@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.62
+
+- Incoming calls: the caller's key is judged in two parallel reads on fixed time tables. The judgement of an incoming offer has 11 s, and the accept gate's re-check has at most 4 s; the reject path has 8 s. The chain reads retry a fast failure at 1.2 s and 2.3 s, and a timeout at once.
+- Incoming calls: an unconfirmed key is held, not kept, and does not end the call. The first verdict reaches the shell at once. The cold pull re-judges it once, and the accept gate re-checks it once. A deny verdict ends the call and is kept until the offer's replay window ends (20 minutes from its creation, or its expiry if later).
+- Incoming calls: when no chain endpoint answers (only transport failures) and the offer's identity is verified, a caller whose pin is valid for this account passes without any write. Nothing is written or updated; a valid on-chain mismatch is still a deny.
+- Public API: no change.
+
 ## 0.2.61
 
 - Receiving is faster when many messages arrive at once: the active account's opened decryption key is kept in memory for the next message and dropped on any key, account or identity change. The recovery phrase, the passphrase and the private key text are not kept, and nothing is written. Messages are decrypted in order, apart from the thread that reads the mailbox stream.
