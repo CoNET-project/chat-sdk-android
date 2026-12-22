@@ -33,24 +33,24 @@ class CallbackGuardTest {
         val gate = CountDownLatch(1)
         flow.request(
             local, callId, sessionId, from, now + 60_000L, now,
-            {
+            { _, _ ->
                 gate.await(5, TimeUnit.SECONDS)
                 CallerKeyJudge.Verdict.UNCONFIRMED
             },
             onFirst,
-            starterDone,
+            onDone = starterDone,
         )
         flow.request(
             local, callId, sessionId, from, now + 60_000L, now,
-            { CallerKeyJudge.Verdict.UNCONFIRMED },
+            { _, _ -> CallerKeyJudge.Verdict.UNCONFIRMED },
             null,
-            laterDone,
+            onDone = laterDone,
         )
         flow.request(
             local, callId, sessionId, from, now + 60_000L, now,
-            { CallerKeyJudge.Verdict.UNCONFIRMED },
+            { _, _ -> CallerKeyJudge.Verdict.UNCONFIRMED },
             null,
-            laterDone,
+            onDone = laterDone,
         )
         gate.countDown()
     }

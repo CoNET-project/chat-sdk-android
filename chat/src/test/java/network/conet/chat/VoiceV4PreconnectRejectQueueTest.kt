@@ -146,7 +146,7 @@ class VoiceV4PreconnectRejectQueueTest {
         val started = CountDownLatch(1)
         val t0 = System.nanoTime()
         // A slow incoming judgement holds the call-key flow's judging thread for holdMs. It records nothing, so only the thread is held.
-        CallKeyJudgeFlow.shared.request(local, callId, sessionId, "0x" + "c3".repeat(20), now + 60_000L, now, {
+        CallKeyJudgeFlow.shared.request(local, callId, sessionId, "0x" + "c3".repeat(20), now + 60_000L, now, { _, _ ->
             started.countDown()
             Thread.sleep(holdMs)
             CallerKeyJudge.Verdict.UNCONFIRMED
@@ -233,7 +233,7 @@ class VoiceV4PreconnectRejectQueueTest {
             local, "after-${UUID.randomUUID()}", "after-session-${UUID.randomUUID()}", "0x" + "c4".repeat(20),
             now + 60_000L,
             now,
-            {
+            { _, _ ->
                 nextOn.set(Thread.currentThread())
                 CallerKeyJudge.Verdict.UNCONFIRMED
             },
@@ -256,7 +256,7 @@ class VoiceV4PreconnectRejectQueueTest {
             local, "callback-${UUID.randomUUID()}", "callback-session-${UUID.randomUUID()}", from,
             now + 60_000L,
             now,
-            {
+            { _, _ ->
                 firstOn.set(Thread.currentThread())
                 CallerKeyJudge.Verdict.UNCONFIRMED
             },
@@ -265,7 +265,7 @@ class VoiceV4PreconnectRejectQueueTest {
             local, "callback-next-${UUID.randomUUID()}", "callback-next-session-${UUID.randomUUID()}", from,
             now + 60_000L,
             now,
-            {
+            { _, _ ->
                 nextOn.set(Thread.currentThread())
                 CallerKeyJudge.Verdict.UNCONFIRMED
             },
@@ -307,7 +307,7 @@ class VoiceV4PreconnectRejectQueueTest {
             local, "after-fail-${UUID.randomUUID()}", "after-fail-session-${UUID.randomUUID()}", "0x" + "c6".repeat(20),
             now + 60_000L,
             now,
-            { CallerKeyJudge.Verdict.UNCONFIRMED },
+            { _, _ -> CallerKeyJudge.Verdict.UNCONFIRMED },
         ) { after.countDown() }
         assertTrue("the judgement queued behind the failure completes", after.await(5, TimeUnit.SECONDS))
         assertNotNull("the armoring ran", produced.get())

@@ -76,7 +76,7 @@ class CallKeyJudgeSerialTest {
             val xDone = CountDownLatch(1)
             CallKeyJudgeFlow.shared.request(
                 local, "cx$round", "sx$round", callerX, expiresAt, now,
-                { CallerKeyJudge.judge(callerX, local, now, CallKeyStore(roundDir), rpcFor = { meetingRpc(callerX, meet) }, epoch = epoch) },
+                { budget, commit -> CallerKeyJudge.judge(callerX, local, now, CallKeyStore(roundDir), rpcFor = { meetingRpc(callerX, meet) }, epoch = epoch, budgetMs = budget, commit = commit) },
             ) { xDone.countDown() }
             // Y: the pre-connection reject judges its caller on the reject's worker.
             val yDone = CountDownLatch(1)

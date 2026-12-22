@@ -31,7 +31,7 @@ class CallKeyJudgeFlowTest {
 
     private fun ask(work: () -> CallerKeyJudge.Verdict, expiresAt: Long = later, c: String = callId, s: String = sessionId): LinkedBlockingQueue<CallerKeyJudge.Verdict> {
         val q = LinkedBlockingQueue<CallerKeyJudge.Verdict>()
-        flow.request(local, c, s, from, expiresAt, now, work) { q.add(it) }
+        flow.request(local, c, s, from, expiresAt, now, { _, _ -> work() }) { q.add(it) }
         return q
     }
 
@@ -78,9 +78,41 @@ class CallKeyJudgeFlowTest {
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, next(ask(work)))
         gate.countDown()
         Thread.sleep(300)
-        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, flow.verdict(local, callId, sessionId, now))
+        // An unconfirmed verdict is not recorded as settled (PLAN-H46-r2 5.1): the late pass is not kept and does not let the call through.
+        assertNull(flow.verdict(local, callId, sessionId, now))
+        assertFalse(flow.passed(local, callId, sessionId, now))
         assertEquals(1, seen.size)
         assertTrue(seen[0].endsWith("|unconfirmed"))
+    }
+
+    /**
+     * The first unconfirmed verdict reaches the observer at once, before any re-judgement is requested (PLAN-H46-r2 5.1). The re-judgement
+     * (the cold pull's one re-judge) is then held at a gate: it runs, and the observer still has seen only the first verdict.
+     */
+    @Test fun theFirstUnconfirmedReachesTheObserverBeforeTheRejudgeIsRequested() {
+        val slow = CallKeyJudgeFlow(boundMs = 5_000L)
+        slow.observer = { c, s, f, v -> seen.add("$c|$s|$f|$v") }
+        val first = LinkedBlockingQueue<CallerKeyJudge.Verdict>()
+        slow.request(local, callId, sessionId, from, later, now, { _, _ -> CallerKeyJudge.Verdict.UNCONFIRMED }) { first.add(it) }
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, first.poll(3, TimeUnit.SECONDS))
+        assertEquals("the first verdict is with the observer", 1, seen.size)
+        assertTrue(seen[0].endsWith("|unconfirmed"))
+
+        val reruns = AtomicInteger(0)
+        val gate = CountDownLatch(1)
+        val second = LinkedBlockingQueue<CallerKeyJudge.Verdict>()
+        slow.request(local, callId, sessionId, from, later, now, { _, _ ->
+            reruns.incrementAndGet()
+            gate.await(5, TimeUnit.SECONDS)
+            CallerKeyJudge.Verdict.UNCONFIRMED
+        }, null, recheck = true) { second.add(it) }
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (reruns.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals("the re-judgement runs once", 1, reruns.get())
+        assertEquals("the observer has not been told again while the re-judgement is held", 1, seen.size)
+        gate.countDown()
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, second.poll(3, TimeUnit.SECONDS))
+        assertEquals(1, seen.size)
     }
 
     /**
@@ -92,7 +124,7 @@ class CallKeyJudgeFlowTest {
         val gate = CountDownLatch(1)
         val handedOver = CopyOnWriteArrayList<CallerKeyJudge.Verdict>()
         val work = { gate.await(5, TimeUnit.SECONDS); CallerKeyJudge.Verdict.PASS_FIRST_CONTACT }
-        slow.request(local, callId, sessionId, from, later, now, work) { handedOver.add(it) }
+        slow.request(local, callId, sessionId, from, later, now, { _, _ -> work() }) { handedOver.add(it) }
         Thread.sleep(150)
         assertTrue("handed over while pending", handedOver.isEmpty())
         gate.countDown()
@@ -108,7 +140,7 @@ class CallKeyJudgeFlowTest {
     @Test fun aRequestWithNoConsumerStillRecordsTheDenyAndEndsTheCall() {
         VoiceV4CallStage.retain(callId, sessionId, later, "0x2222222222222222222222222222222222222222")
         val firsts = CopyOnWriteArrayList<CallerKeyJudge.Verdict>()
-        flow.request(local, callId, sessionId, from, later, now, { CallerKeyJudge.Verdict.DENY_MISMATCH }, onFirst = { firsts.add(it) }) { }
+        flow.request(local, callId, sessionId, from, later, now, { _, _ -> CallerKeyJudge.Verdict.DENY_MISMATCH }, onFirst = { firsts.add(it) }) { }
         val deadline = System.currentTimeMillis() + 3_000L
         while (firsts.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertEquals(listOf(CallerKeyJudge.Verdict.DENY_MISMATCH), firsts.toList())
@@ -124,7 +156,7 @@ class CallKeyJudgeFlowTest {
     @Test fun aLockScreenRingThenDenyClosesTheSystemCall() {
         VoiceV4CallStage.retain(callId, sessionId, later, "0x2222222222222222222222222222222222222222")
         assertTrue(VoiceV4CallStage.isRetainedPreconnect(callId, sessionId, now))
-        flow.request(local, callId, sessionId, from, later, now, { CallerKeyJudge.Verdict.DENY_MISMATCH }) { }
+        flow.request(local, callId, sessionId, from, later, now, { _, _ -> CallerKeyJudge.Verdict.DENY_MISMATCH }) { }
         val deadline = System.currentTimeMillis() + 3_000L
         while (seen.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertEquals(listOf("$callId|$sessionId|$from|deny_mismatch"), seen.toList())
