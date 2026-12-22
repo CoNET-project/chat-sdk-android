@@ -126,6 +126,8 @@ internal class CallKeyJudgeFlow(
         val from: String,
         val expiresAt: Long,
         val onFirst: ((CallerKeyJudge.Verdict) -> Unit)?,
+        /** The judgement this round runs; a re-check runs it again. Null for a settled-now record that runs nothing. */
+        val work: JudgeWork? = null,
     ) {
         /** Set once by whichever comes first: the worker starting the judgement, or the queue cap abandoning it. */
         val claimed = AtomicBoolean(false)
