@@ -3,6 +3,8 @@ package network.conet.chat.nativekey
 import network.conet.chat.BeamioOwnRouteCheck
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 /**
  * The caller key judgement of an incoming call. The SDK judges the caller's key itself; the page does not.
@@ -60,23 +62,51 @@ internal object CallerKeyJudge {
         localEoa: String,
         nowMs: Long,
         store: CallKeyStore,
-        config: AddressPgpConfig = AddressPgpConfig.default,
+        config: AddressPgpConfig = AddressPgpConfig.judgement,
         rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
         epoch: Long,
         afterRead: (AddressPgpChain) -> AddressPgpChain = { it },
         clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
         sleepMs: (Long) -> Unit = { Thread.sleep(it) },
+        quick: Boolean = false,
+        budgetMs: Long = ReadSchedule.JUDGEMENT.budgetMs,
+        commit: () -> Boolean = { true },
+        parallel: Boolean = true,
     ): Verdict {
         val caller = callerEoa.lowercase()
         val primaryEndpoint = config.endpoints.firstOrNull() ?: return Verdict.UNCONFIRMED
-        // One read policy for the whole judgement: primary retries, then the secondary, one budget (CoNET RPC rules 1–3).
-        val policy = ReadRetryPolicy(primaryEndpoint, config.endpoints.getOrNull(1), rpcFor, nowMs = clockMs, sleepMs = sleepMs).rpc()
-        val judgedRpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc = { _ -> policy }
-        val chain = afterRead(AddressPgpChain.readSingleRecordOnly(caller, config, judgedRpcFor))
+        // One read policy for the whole judgement (CoNET RPC rules 1–3). The reject path uses its own 8-second table (r2 §2.2).
+        val schedule = if (quick) ReadSchedule.REJECT else ReadSchedule.JUDGEMENT.copy(budgetMs = budgetMs)
+        val rpc = ReadRetryPolicy(primaryEndpoint, config.endpoints.getOrNull(1), rpcFor, schedule, clockMs, sleepMs).rpc()
+        // Phase 1: the chain id and the block, in parallel.
+        val (chainReply, blockReply) = JudgementReads.both(parallel,
+            { rpc.call("eth_chainId", JSONArray()) as? String },
+            { rpc.call("eth_blockNumber", JSONArray()) as? String },
+        )
+        if (chainReply?.removePrefix("0x")?.toLongOrNull(16) != AddressPgpChain.CONET_CHAIN_ID) return Verdict.UNCONFIRMED
+        val block = blockReply?.takeIf { it.startsWith("0x") }?.removePrefix("0x")?.toLongOrNull(16) ?: return Verdict.UNCONFIRMED
+        val tag = "0x" + block.toString(16)
+        // Phase 2: the record and the caller's own route, at that block, in parallel (the route and the record are one read at one block).
+        val (recordReply, routeReply) = JudgementReads.both(parallel,
+            {
+                val call = JSONObject().put("to", config.contract).put("data", AddressPgpRead.encodeCall(AddressPgpRead.SIG_PGP_KEYS, caller))
+                rpc.call("eth_call", JSONArray().put(call).put(tag)) as? String
+            },
+            {
+                val call = JSONObject().put("to", config.contract).put("data", BeamioOwnRouteCheck.searchKeyCallData(caller))
+                rpc.call("eth_call", JSONArray().put(call).put(tag)) as? String
+            },
+        )
+        val recordHex = recordReply ?: return Verdict.UNCONFIRMED
+        val chain = afterRead(AddressPgpChain.judged(caller, config, block, recordHex) ?: return Verdict.UNCONFIRMED)
         if (!chain.answeredRecord()) return Verdict.UNCONFIRMED
         val key = (chain.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return Verdict.DENY_MISMATCH
-        val block = chain.headBlock() ?: return Verdict.UNCONFIRMED
-        if (routeOf(config, judgedRpcFor, caller, block) !is BeamioOwnRouteCheck.ChainRoute.Ok) return Verdict.UNCONFIRMED
+        val route = try {
+            BeamioOwnRouteCheck.decodeSearchKeyResult(routeReply ?: return Verdict.UNCONFIRMED)
+        } catch (_: Exception) {
+            null
+        }
+        if (route !is BeamioOwnRouteCheck.ChainRoute.Ok) return Verdict.UNCONFIRMED
         val primary = SCHEME + key.fingerprint.lowercase()
         val account = when (val r = store.read(localEoa)) {
             is CallKeyStore.Read.Ok -> r.account
@@ -98,6 +128,8 @@ internal object CallerKeyJudge {
         val recordId = chain.recordPgpKeyId()
         val sourced = sourceTrusted(chain.readSource(), caller)
         if (!(listed && ownRecord && sourced && keyIdMatchesFingerprint(recordId, enc.fingerprint))) return Verdict.DENY_MISMATCH
+        // The round is committed before anything is written. A round the flow has already closed (bound, queue cap) records nothing (plan 3.2).
+        if (!commit()) return Verdict.UNCONFIRMED
         account.pin(
             caller,
             CallKeyStore.Pin(
@@ -152,4 +184,24 @@ internal object CallerKeyJudge {
     }
 
     private fun normHex(value: String?): String = (value ?: "").trim().lowercase().removePrefix("0x")
+}
+
+/**
+ * Runs the two reads of a judgement phase at once (plan r2 §2.1: the phases are parallel). Each read keeps its own policy caps, so the phase ends
+ * within the schedule. A failed read is null; neither read can throw out of the phase.
+ */
+internal object JudgementReads {
+    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "callkey-phase").apply { isDaemon = true } }
+
+    /** [parallel] false runs the two reads one after the other (the tests use it: their clock is a fake, and it must not move from two threads). */
+    fun <A, B> both(parallel: Boolean, a: () -> A?, b: () -> B?): Pair<A?, B?> {
+        if (!parallel) {
+            val ra = try { a() } catch (_: Exception) { null }
+            val rb = try { b() } catch (_: Exception) { null }
+            return Pair(ra, rb)
+        }
+        val fa = pool.submit(Callable { try { a() } catch (_: Exception) { null } })
+        val fb = pool.submit(Callable { try { b() } catch (_: Exception) { null } })
+        return Pair(fa.get(), fb.get())
+    }
 }

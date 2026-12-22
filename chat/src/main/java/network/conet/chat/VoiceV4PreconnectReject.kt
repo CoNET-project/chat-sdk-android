@@ -130,7 +130,7 @@ internal object VoiceV4PreconnectReject {
     /** The device's own seams: the call-key store under the no-backup directory, the production chain, and the shared OpenPGP host. */
     internal fun productionDeps(context: Context): Deps = Deps(
         store = CallKeyStore(File(context.noBackupFilesDir, CallKeyStore.DIRECTORY)),
-        config = AddressPgpConfig.default,
+        config = AddressPgpConfig.judgement,
         rpcFor = { ep: RegistryEndpoint -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
         epochOf = { eoa: String -> CallKeyStore.epochOf(eoa) },
         encrypt = { text: String, armor: String, done: (Result<String>) -> Unit ->
@@ -234,6 +234,8 @@ internal object VoiceV4PreconnectReject {
                 chain = read
                 read
             },
+            // A reject is a hang-up class read: one quick attempt per endpoint, no waiting (plan 2.1).
+            quick = true,
         )
         val expiresAt = offer.optLong("expiresAt")
         if (!verdict.passed) {

@@ -5,6 +5,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -182,6 +190,31 @@ internal object AddressPgpRead {
     internal fun parseRetryAfterMs(value: String?): Long? =
         value?.trim()?.toLongOrNull()?.takeIf { it >= 0L }?.let { it * 1_000L }
 
+    /** The pool that runs one request under its cap. Bounded: a full pool refuses (a failure), it never queues. A stuck DNS thread cannot be interrupted. */
+    private val attemptPool: ExecutorService = ThreadPoolExecutor(0, 8, 30L, TimeUnit.SECONDS, SynchronousQueue()) { r ->
+        Thread(r, "addresspgp-read").apply { isDaemon = true }
+    }
+
+    /** Runs [body] on the bounded pool and waits at most [capMs]. A refused, timed-out or interrupted request is a failure, never a result. */
+    internal fun runBounded(capMs: Long, body: () -> Any?): Any? {
+        val future = try {
+            attemptPool.submit(Callable { body() })
+        } catch (_: RejectedExecutionException) {
+            throw IllegalStateException(SOURCE_UNAVAILABLE)
+        }
+        return try {
+            future.get(capMs, TimeUnit.MILLISECONDS)
+        } catch (e: ExecutionException) {
+            throw (e.cause as? Exception) ?: IllegalStateException(SOURCE_UNAVAILABLE)
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            throw AttemptTimeout()
+        } catch (_: InterruptedException) {
+            future.cancel(true)
+            throw IllegalStateException(SOURCE_UNAVAILABLE)
+        }
+    }
+
     internal fun parseRpcReply(reply: JSONObject, requestId: Long): Any {
         if (reply.opt("jsonrpc") != "2.0" || !reply.has("id") || reply.opt("id") !is Number ||
             reply.opt("id").toString() != requestId.toString() || reply.has("result") == reply.has("error"))
@@ -235,92 +268,143 @@ internal object AddressPgpRead {
 /** A non-2xx answer from an endpoint, with its `Retry-After` in milliseconds when the header gave a number of seconds. */
 internal class HttpStatusException(val code: Int, val retryAfterMs: Long?) : IllegalStateException("http $code")
 
+/** A request that ran past its cap. It is a timeout class failure: the next attempt does not wait for the DNS negative cache. */
+internal class AttemptTimeout : IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+
 /**
- * The read policy of one caller-key judgement (CoNET RPC rules 1–4). The primary endpoint is tried at 0, 1.2 and 2.3 seconds after the first
- * failure of a call (the DNS negative cache is about 2 seconds). Then the secondary is tried with a backoff: `Retry-After` when it gives a number of
- * seconds (capped at 3 s, at least 1 s), else 1 s and 2 s, each with a random jitter. A failure of the primary makes the rest of the judgement go to
- * the secondary directly. The whole judgement has one [budgetMs]; each attempt's timeout is cut to half of what is left, so connect and read fit.
- * A JSON-RPC answer that is a result is never retried. The chain id is read once and reused. Clock and sleep are injected; tests do not wait.
+ * The time table of one read (plan 2.1, r2 and confirmations r1–r3). [primaryCaps] is the cap of each primary attempt, the last value repeats;
+ * the primary stops after two timeouts. [reserveMs] is kept at the end of [budgetMs] for the secondary. Each secondary attempt is cut at
+ * [secondaryCapMs]. Judgement: 11 s; the reject path (hang-up class): 8 s with the 8-second row (3.5 / 1.5 / 3.0).
+ */
+internal data class ReadSchedule(
+    val budgetMs: Long,
+    val primaryCaps: LongArray,
+    val secondaryCapMs: Long,
+    val reserveMs: Long,
+    val secondaryAttempts: Int,
+) {
+    companion object {
+        /** The judgement of an incoming call: 4.0 / 3.0 / 3.0 on the primary, then 4.0 on the secondary, 11 s in all. */
+        val JUDGEMENT = ReadSchedule(11_000L, longArrayOf(4_000L, 3_000L, 3_000L), 4_000L, 3_000L, 3)
+
+        /** The reject and busy preparation: 8 s in all, 3.5 / 1.5 on the primary, then 3.0 on the secondary, no waiting. */
+        val REJECT = ReadSchedule(8_000L, longArrayOf(3_500L, 1_500L, 1_500L), 3_000L, 3_000L, 1)
+    }
+}
+
+/**
+ * The read policy of one caller-key read (CoNET RPC rules 1–4; plan 2.1 with r2 and its confirmations). One instance is one judgement, shared by
+ * its phases. The primary is tried first; a fast failure (DNS, refusal, non-2xx, JSON-RPC error) is retried at 0, +1.2 s and +2.3 s after the
+ * first failure. A timeout is retried at once, since the DNS negative cache has passed. After two primary timeouts, or when the primary is out of
+ * time, the secondary is tried with `Retry-After` (1–3 s) or 1 s and 2 s plus jitter between attempts. Everything stops at the schedule's budget.
+ * The cut of each request runs on a bounded pool ([AddressPgpRead.runBounded]), so a stuck DNS thread cannot make the wait unbounded.
+ * Results are kept per call; an answer whose shape a read cannot use is a failure and is recorded in [sawBadShape].
  */
 internal class ReadRetryPolicy(
     private val primary: RegistryEndpoint,
     private val secondary: RegistryEndpoint?,
     private val rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc,
-    private val budgetMs: Long = BUDGET_MS,
+    private val schedule: ReadSchedule = ReadSchedule.JUDGEMENT,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val sleepMs: (Long) -> Unit = { Thread.sleep(it) },
     private val jitterMs: () -> Long = { (Math.random() * JITTER_MS).toLong() },
+    private val runBounded: (Long, () -> Any?) -> Any? = { cap, body -> AddressPgpRead.runBounded(cap, body) },
 ) {
     companion object {
-        /** The whole judgement's budget: 10 seconds (the 10–12 second range of the order). */
-        const val BUDGET_MS = 10_000L
-
-        /** Primary attempts, as offsets from the first call's start. */
+        /** Offsets of the primary's fast-failure retries, from the first failure of one call. */
         val PRIMARY_OFFSETS_MS = longArrayOf(0L, 1_200L, 2_300L)
 
-        const val SECONDARY_ATTEMPTS = 3
         const val RETRY_AFTER_MIN_MS = 1_000L
         const val RETRY_AFTER_CAP_MS = 3_000L
         const val JITTER_MS = 250L
-        const val MIN_LEFT_MS = 1_000L
-        private const val CHAIN_ID = "eth_chainId"
+
+        /** Below this much time left, no secondary attempt is started. */
+        const val MIN_LEFT_MS = 300L
+
+        /** Below this much time left, the primary is not tried again; the secondary is used. */
+        const val MIN_PRIMARY_MS = 1_000L
+        const val MAX_PRIMARY_TIMEOUTS = 2
+        private val HEX_RESULT = setOf("eth_chainId", "eth_blockNumber", "eth_call")
+
+        private fun Exception.isTimeout(): Boolean =
+            this is AttemptTimeout || this is java.net.SocketTimeoutException || cause is java.net.SocketTimeoutException
     }
 
-    private val start = nowMs()
-    private val deadline = start + budgetMs
-    private var primaryDown = false
-    private var chainId: String? = null
+    private val deadline = nowMs() + schedule.budgetMs
+    private val primaryEnd = deadline - schedule.reserveMs
+    @Volatile private var primaryDown = false
+    private val kept = HashMap<String, Any>()
 
-    /** The transport the judgement reads through. One instance is one judgement. */
+    /** True when an answer had a shape no read can use (not a 0x string). Read by the judgement; never a result. */
+    @Volatile var sawBadShape = false
+        private set
+
+    /** The transport the judgement reads through. Thread-safe: the phases of one judgement call it in parallel. */
     fun rpc(): AddressPgpRead.Rpc = AddressPgpRead.Rpc { method, params -> call(method, params) }
 
     private fun call(method: String, params: JSONArray): Any? {
-        if (method == CHAIN_ID) chainId?.let { return it }
+        val key = method + "|" + params.toString()
+        synchronized(kept) { kept[key] }?.let { return it }
         var lastError: Exception = IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
         if (!primaryDown) {
-            val callStart = nowMs()
-            for (offset in PRIMARY_OFFSETS_MS) {
-                val at = callStart + offset
-                if (at >= deadline) break
-                sleepUntil(at)
+            var firstFail: Long? = null
+            var timeouts = 0
+            var previousTimedOut = false
+            for (n in schedule.primaryCaps.indices) {
+                if (timeouts >= MAX_PRIMARY_TIMEOUTS) break
+                val now = nowMs()
+                val cap = minOf(schedule.primaryCaps[n], primaryEnd - now)
+                if (cap < MIN_PRIMARY_MS) break
+                val first = firstFail
+                // A timeout is retried at once (the DNS negative cache has passed); only fast failures follow the offsets (r2 §2.1).
+                if (n > 0 && !previousTimedOut && first != null) {
+                    val at = first + PRIMARY_OFFSETS_MS[n]
+                    if (at > now) {
+                        if (at >= primaryEnd) break
+                        sleepMs(at - now)
+                    }
+                }
                 try {
-                    return remember(method, attempt(primary, method, params))
+                    return remember(key, attempt(primary, method, params, cap))
                 } catch (e: Exception) {
+                    previousTimedOut = e.isTimeout()
+                    if (previousTimedOut) timeouts++ else if (firstFail == null) firstFail = nowMs()
                     lastError = e
                 }
             }
             primaryDown = true
+            synchronized(kept) { kept.clear() }
         }
         val second = secondary ?: throw lastError
-        for (k in 0 until SECONDARY_ATTEMPTS) {
-            if (nowMs() >= deadline) break
+        for (k in 0 until schedule.secondaryAttempts) {
+            val cap = minOf(schedule.secondaryCapMs, deadline - nowMs())
+            if (cap < MIN_LEFT_MS) break
             try {
-                return remember(method, attempt(second, method, params))
+                return remember(key, attempt(second, method, params, cap))
             } catch (e: Exception) {
                 lastError = e
+                if (k == schedule.secondaryAttempts - 1) break
                 val retryAfter = (e as? HttpStatusException)?.retryAfterMs
                 val wait = if (retryAfter != null) retryAfter.coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_CAP_MS) else (1_000L shl k) + jitterMs()
-                if (k == SECONDARY_ATTEMPTS - 1 || nowMs() + wait >= deadline) break
+                if (nowMs() + wait >= deadline) break
                 sleepMs(wait)
             }
         }
         throw lastError
     }
 
-    private fun attempt(ep: RegistryEndpoint, method: String, params: JSONArray): Any? {
-        val left = deadline - nowMs()
-        if (left < MIN_LEFT_MS) throw IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
-        val timed = RegistryEndpoint(ep.url, minOf(ep.timeoutMs.toLong(), left / 2).toInt())
-        return rpcFor(timed).call(method, params)
-    }
-
-    private fun remember(method: String, value: Any?): Any? {
-        if (method == CHAIN_ID && value is String) chainId = value
+    private fun attempt(ep: RegistryEndpoint, method: String, params: JSONArray, cap: Long): Any? {
+        val rpc = rpcFor(RegistryEndpoint(ep.url, minOf(ep.timeoutMs.toLong(), cap).toInt()))
+        val value = runBounded(cap) { rpc.call(method, params) }
+        if (method in HEX_RESULT && !(value is String && value.startsWith("0x"))) {
+            sawBadShape = true
+            throw IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
+        }
         return value
     }
 
-    private fun sleepUntil(at: Long) {
-        val d = at - nowMs()
-        if (d > 0L) sleepMs(d)
+    private fun remember(key: String, value: Any?): Any? {
+        if (value != null) synchronized(kept) { kept[key] = value }
+        return value
     }
 }

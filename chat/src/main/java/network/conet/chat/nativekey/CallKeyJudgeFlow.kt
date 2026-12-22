@@ -4,6 +4,8 @@ import android.content.Context
 import network.conet.chat.VoiceV4CallStage
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadFactory
@@ -18,15 +20,31 @@ import java.util.concurrent.TimeUnit
  *  - A verdict that does not pass ends the call locally ([VoiceV4CallStage.markEnded]), and [observer] is told the first verdict of the key, pass or
  *    not, so the shell can close its call window on a refusal.
  */
+/**
+ * One judgement's work: it gets the read budget and the commit point. [commit] moves the round from open to committed; it is false once the round is
+ * closed (bound or queue cap), and then nothing may be written (plan r2 §3.2).
+ */
+internal typealias JudgeWork = (budgetMs: Long, commit: () -> Boolean) -> CallerKeyJudge.Verdict
+
 internal class CallKeyJudgeFlow(
     private val boundMs: Long = BOUND_MS,
+    private val queueCapMs: Long = QUEUE_CAP_MS,
     internal val worker: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("callkey-judge")),
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(daemonThreads("callkey-bound")),
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     companion object {
-        /** The bound of one judgement: the iOS chain-read timeout (8 seconds). */
-        const val BOUND_MS = 8_000L
+        /**
+         * The bound of one judgement, counted from the start of the judgement itself: 12 seconds, above the 11-second read budget (plan 2.1, confirmed
+         * 2026-12-22). A run past it is abandoned: its late result records nothing and writes no pin.
+         */
+        const val BOUND_MS = 12_000L
+
+        /**
+         * The longest a judgement may wait in the queue behind others before it starts (21 seconds, plan r2 §3.2). A judgement that has not started by then is
+         * abandoned as UNCONFIRMED and never runs. Queue wait is not a verdict of the call and does not count against [BOUND_MS].
+         */
+        const val QUEUE_CAP_MS = 21_000L
 
         /** The replay window of an offer, 20 minutes: the same length as the iOS replay window (1200 seconds). */
         const val REPLAY_WINDOW_MS = 1_200_000L
@@ -44,6 +62,10 @@ internal class CallKeyJudgeFlow(
         const val RING_WINDOW_MS = 60_000L
 
         private const val MAX_SETTLED = 1000
+        /** A round: open, committed to a write, or closed (bound, queue cap, or its result is in). */
+        internal const val ROUND_OPEN = 0
+        internal const val ROUND_COMMITTED = 1
+        internal const val ROUND_CLOSED = 2
         private const val MAX_HELD = 50
         private val EOA = Regex("^0x[0-9a-f]{40}$")
 
@@ -56,7 +78,12 @@ internal class CallKeyJudgeFlow(
          * A malformed caller address cannot be judged and is [CallerKeyJudge.Verdict.UNCONFIRMED]. [epoch] is the local account's clear generation
          * read when the call was requested: a pin is not written if the account was cleared since.
          */
-        fun incomingWork(app: Context, callerEoa: String, localEoa: String, epoch: Long): () -> CallerKeyJudge.Verdict =
+        fun incomingWork(
+            app: Context,
+            callerEoa: String,
+            localEoa: String,
+            epoch: Long,
+        ): JudgeWork =
             incomingWorkWith(CallKeyStore(File(app.noBackupFilesDir, CallKeyStore.DIRECTORY)), callerEoa, localEoa, epoch)
 
         /**
@@ -68,9 +95,9 @@ internal class CallKeyJudgeFlow(
             callerEoa: String,
             localEoa: String,
             epoch: Long,
-            config: AddressPgpConfig = AddressPgpConfig.default,
+            config: AddressPgpConfig = AddressPgpConfig.judgement,
             rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc = { ep -> AddressPgpRead.HttpRpc(ep.url, ep.timeoutMs) },
-        ): () -> CallerKeyJudge.Verdict = {
+        ): JudgeWork = { budgetMs, commit ->
             val caller = callerEoa.lowercase()
             if (!EOA.matches(caller)) {
                 CallerKeyJudge.Verdict.UNCONFIRMED
@@ -80,6 +107,8 @@ internal class CallKeyJudgeFlow(
                     config = config,
                     rpcFor = rpcFor,
                     epoch = epoch,
+                    budgetMs = budgetMs,
+                    commit = commit,
                 )
             }
         }
@@ -93,12 +122,21 @@ internal class CallKeyJudgeFlow(
         val from: String,
         val expiresAt: Long,
         val onFirst: ((CallerKeyJudge.Verdict) -> Unit)?,
-    )
+    ) {
+        /** Set once by whichever comes first: the worker starting the judgement, or the queue cap abandoning it. */
+        val claimed = AtomicBoolean(false)
+
+        /** The round state: [ROUND_OPEN], [ROUND_COMMITTED] (a write is under way) or [ROUND_CLOSED] (settled or abandoned). */
+        val state = AtomicInteger(ROUND_OPEN)
+    }
     private class Settled(val verdict: CallerKeyJudge.Verdict, val expiresAt: Long)
 
     private val lock = Any()
     private val settled = LinkedHashMap<String, Settled>()
     private val waiting = HashMap<String, MutableList<(CallerKeyJudge.Verdict) -> Unit>>()
+
+    /** The keys whose judgement was abandoned (queue cap, or the bound): a late result of these records nothing and writes no pin. Capped. */
+    private val abandonedKeys = LinkedHashSet<String>()
 
     /** Per account, the number of clears so far. A judgement records its verdict only while the account was not cleared since it started. */
     private val generation = HashMap<String, Long>()
@@ -159,7 +197,7 @@ internal class CallKeyJudgeFlow(
      */
     fun request(
         localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, nowMs: Long,
-        work: () -> CallerKeyJudge.Verdict, onFirst: ((CallerKeyJudge.Verdict) -> Unit)? = null,
+        work: JudgeWork, onFirst: ((CallerKeyJudge.Verdict) -> Unit)? = null,
         onDone: (CallerKeyJudge.Verdict) -> Unit,
     ) {
         val key = keyOf(localEoa, callId, sessionId)
@@ -186,13 +224,28 @@ internal class CallKeyJudgeFlow(
         known?.let { onDone(it); return }
         if (!start) return
         val pending = Pending(eoa, gen, callId, sessionId, from, expiresAt, onFirst)
-        timer.schedule({ settle(key, pending, CallerKeyJudge.Verdict.UNCONFIRMED) }, boundMs, TimeUnit.MILLISECONDS)
+        // Queue cap: a judgement not started by then is abandoned and never runs. Queue wait is not counted against the bound below.
+        timer.schedule({
+            if (pending.claimed.compareAndSet(false, true)) {
+                pending.state.set(ROUND_CLOSED)
+                abandon(key, pending)
+            }
+        }, queueCapMs, TimeUnit.MILLISECONDS)
         worker.execute {
+            if (!pending.claimed.compareAndSet(false, true)) return@execute
+            // The bound counts from the start of this judgement (plan 2.1, r2 §3.2): it closes a round that is still open. A committed round is finished.
+            val runTimer = timer.schedule({
+                if (pending.state.compareAndSet(ROUND_OPEN, ROUND_CLOSED)) abandon(key, pending)
+            }, boundMs, TimeUnit.MILLISECONDS)
             val verdict = try {
-                work()
+                work(ReadSchedule.JUDGEMENT.budgetMs) { pending.state.compareAndSet(ROUND_OPEN, ROUND_COMMITTED) }
             } catch (_: Exception) {
                 CallerKeyJudge.Verdict.UNCONFIRMED
             }
+            runTimer.cancel(false)
+            // A round already closed by the bound or the queue cap records nothing: a late result is dropped (r2 §3.2).
+            val open = pending.state.compareAndSet(ROUND_OPEN, ROUND_CLOSED) || pending.state.compareAndSet(ROUND_COMMITTED, ROUND_CLOSED)
+            if (!open) return@execute
             // The settle guards each of its callbacks itself; this outer guard only keeps the thread alive for anything else that might fail.
             try {
                 settle(key, pending, verdict)
@@ -201,6 +254,19 @@ internal class CallKeyJudgeFlow(
             }
         }
     }
+
+    /** Records UNCONFIRMED for an abandoned judgement and marks the key, so its late result writes nothing. */
+    private fun abandon(key: String, pending: Pending) {
+        synchronized(lock) {
+            abandonedKeys.add(key)
+            while (abandonedKeys.size > MAX_SETTLED) abandonedKeys.remove(abandonedKeys.first())
+        }
+        settle(key, pending, CallerKeyJudge.Verdict.UNCONFIRMED)
+    }
+
+    /** True when the judgement of this call was abandoned (queue cap or bound). Read by the judgement before it writes a pin. */
+    fun wasAbandoned(localEoa: String, callId: String, sessionId: String): Boolean =
+        synchronized(lock) { keyOf(localEoa, callId, sessionId) in abandonedKeys }
 
     /** Records [verdict] for the key when it is the first; the recorded verdict stands for every later result. Waiters get the recorded one. */
     private fun settle(key: String, pending: Pending, verdict: CallerKeyJudge.Verdict) {
