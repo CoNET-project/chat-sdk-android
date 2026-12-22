@@ -28,11 +28,17 @@ class ChainReadRetryTest {
             t += ms
         }
 
-        /** The request runner of the tests: the request is over its cap when it took longer than the cap on the fake clock. */
+        /**
+         * The request runner of the tests: a request longer than its cap is given up at the cap, the way the real runner stops waiting: the clock
+         * stops at t0 + cap, and the request is a timeout.
+         */
         fun bounded(capMs: Long, body: () -> Any?): Any? {
             val t0 = t
             val v = body()
-            if (t - t0 > capMs) throw IllegalStateException("timeout")
+            if (t - t0 > capMs) {
+                t = t0 + capMs
+                throw AttemptTimeout()
+            }
             return v
         }
     }
@@ -207,6 +213,21 @@ class ChainReadRetryTest {
         assertEquals("0x36ca6", p.rpc().call("eth_chainId", JSONArray()))
         assertTrue(p.sawBadShape)
         assertEquals(listOf(1_200L), c.sleeps)
+    }
+
+    /** CONFIRM r3 item 6: a reject preparation whose every attempt times out stays within 8 seconds on the fake clock, and never runs past it. */
+    @Test fun aRejectPreparationWithEveryAttemptTimingOutEndsWithinEightSeconds() {
+        val c = Clock()
+        val primary = Slow(c, 9_000L, "0x36ca6")
+        val secondary = Slow(c, 9_000L, "0x36ca6")
+        try {
+            policy(primary, secondary, c, ReadSchedule.REJECT).rpc().call("eth_chainId", JSONArray())
+            fail("every attempt times out, so the reject read must throw")
+        } catch (_: IllegalStateException) {
+            assertEquals(2, primary.calls)
+            assertEquals(1, secondary.calls)
+            assertTrue("clock ${c.t}", c.t <= 8_000L)
+        }
     }
 
     /** Plan r2 §2.2 and CONFIRM r2 item 1: the reject path uses the 8-second table: its primary retries, then one secondary try, within 8 seconds. */

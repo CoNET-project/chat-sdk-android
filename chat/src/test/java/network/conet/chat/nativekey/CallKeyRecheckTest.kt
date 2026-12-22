@@ -82,6 +82,42 @@ class CallKeyRecheckTest {
         assertEquals(2, reads.get())
     }
 
+    /** CONFIRM r4 item 6: the accept re-check's read gets at most the internal 4 seconds, and an in-flight judgement is waited for within the same 4 s. */
+    @Test fun theAcceptRecheckReadHasAtMostTheFourSecondBudget() {
+        val flow = CallKeyJudgeFlow(boundMs = 5_000L, queueCapMs = 5_000L)
+        val reads = AtomicInteger(0)
+        var seen = -1L
+        val work: JudgeWork = { budget, _ ->
+            seen = budget
+            if (reads.incrementAndGet() == 1) CallerKeyJudge.Verdict.UNCONFIRMED else CallerKeyJudge.Verdict.PASS_SAME
+        }
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, ask(flow, "c6", work, recheck = false))
+        assertTrue(flow.passedOrRecheckedForAccept(local, "c6", "s", now, mainThread = false))
+        assertTrue("budget $seen", seen in 1L..CallKeyJudgeFlow.ACCEPT_RECHECK_MS)
+    }
+
+    @Test fun anInFlightJudgementIsWaitedForAtMostFourSeconds() {
+        val flow = CallKeyJudgeFlow(boundMs = 60_000L, queueCapMs = 60_000L)
+        val hold = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val work: JudgeWork = { _, _ ->
+            started.countDown()
+            hold.await(20, TimeUnit.SECONDS)
+            CallerKeyJudge.Verdict.UNCONFIRMED
+        }
+        flow.request(local, "c7", "s", caller, now + 60_000, now, work) { }
+        assertTrue(started.await(3, TimeUnit.SECONDS))
+        val t0 = System.nanoTime()
+        val ok = try {
+            flow.passedOrRecheckedForAccept(local, "c7", "s", now, mainThread = false)
+        } finally {
+            hold.countDown()
+        }
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertFalse(ok)
+        assertTrue("elapsed $elapsedMs ms", elapsedMs <= 4_500L)
+    }
+
     @Test fun theAcceptRecheckIsSpentAfterOneRetryAndNeverRunsOnTheMainThread() {
         val flow = CallKeyJudgeFlow(boundMs = 5_000L, queueCapMs = 5_000L)
         val reads = AtomicInteger(0)
