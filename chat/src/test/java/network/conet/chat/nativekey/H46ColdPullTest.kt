@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -91,6 +92,16 @@ class H46ColdPullTest {
     }
 
     // ---- A4: the cold pull's table (plan r2 §5.2, r4 7) ------------------------------------------------------------------
+
+    /** A refused offer still completes the note of a refusal found without the offer's time: nothing returns before the offer is seen. */
+    @Test fun theLockedScreenPathRefusesADeniedCallOnlyAfterTheOfferIsSeen() {
+        val source = File("src/main/java/network/conet/chat/nativekey/VoiceOfferDecrypt.kt").readText(Charsets.UTF_8)
+        val body = source.substring(source.indexOf("fun decryptVerifiedV4Offer("), source.indexOf("internal fun gateVerified("))
+        val seenAt = body.indexOf("CallKeyNotes.offerSeen(")
+        assertTrue("the offer is reported as seen", seenAt >= 0)
+        assertTrue("the judgement is asked after that", body.indexOf("result = gateVerified(") > seenAt)
+        assertFalse("no refusal returns before the offer is seen", body.substring(0, seenAt).contains("return V4Result"))
+    }
 
     @Test fun aCallNeverJudgedOrInItsFirstJudgementIsReturnedAtOnce() {
         val flow = flow()

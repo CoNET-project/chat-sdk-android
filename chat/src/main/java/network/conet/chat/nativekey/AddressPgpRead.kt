@@ -368,8 +368,9 @@ internal class ReadRetryPolicy(
     @Volatile private var sawNonTransport = false
 
     /**
-     * The attempt slots at which a primary request timed out in this judgement. One slot is one round of the parallel phases (plan 2.1): two
-     * requests of a round that time out count once, and a round in which one request times out and the other answers counts once.
+     * The attempt numbers at which a primary request timed out in this judgement. Timeouts at the same attempt number count once: the two requests
+     * of a parallel phase (plan 2.1), and also the same attempt number of the other phase, so the primary may be tried once more than a count per
+     * phase would allow. The time kept for the secondary still holds.
      */
     private val primaryTimeoutSlots = HashSet<Int>()
 
@@ -396,8 +397,8 @@ internal class ReadRetryPolicy(
     fun onlyTransportFailures(): Boolean = !sawNonTransport && !sawBadShape
 
     /**
-     * True when both endpoints were tried: a request was sent to the primary and to the secondary, and each ended in a failure (the budget or
-     * the retries are used up). The offline release needs it (plan 2.1 "two endpoints used up"; ruling r2 (a) and (b)).
+     * True when both endpoints were tried: a request was sent to the primary and to the secondary. It does not say how they ended: the offline
+     * release reads it together with [answered] and [onlyTransportFailures] (plan 2.1 "two endpoints used up"; ruling r2 (a) and (b)).
      */
     fun bothEndpointsTried(): Boolean = primaryAttempted && secondaryAttempted
 

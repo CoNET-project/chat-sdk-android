@@ -239,8 +239,9 @@ internal class CallKeyJudgeFlow(
     private var observerRef: ((callId: String, sessionId: String, from: String, verdict: String) -> Unit)? = null
 
     /**
-     * Called once per requested key with the first verdict, on the judge's thread: `(callId, sessionId, from, verdict wire value)`, and again only
-     * when a later round changes it. A verdict that comes while no observer is registered is held: one per call id (the newest), at most [MAX_HELD]
+     * Called once per requested key with the first verdict, `(callId, sessionId, from, verdict wire value)`, and again only when a later round
+     * changes it. It runs on the thread that decides the verdict: the judge's thread, the accept thread for its re-check, or the requesting thread
+     * (which may be the main thread) when a verified entry releases a held call. A verdict that comes while no observer is registered is held: one per call id (the newest), at most [MAX_HELD]
      * (the oldest is dropped and counted). Registering an observer gives it the held verdicts that arrived within [RING_WINDOW_MS], in order, once,
      * on the registering thread; the others are dropped.
      */

@@ -74,6 +74,11 @@ object VoiceOfferDecrypt {
     /**
      * The locked-screen entry must use this result for V4 ringing. Both the outer EIP-191
      * envelope and the inner offer signatures are checked before returning a caller identity.
+     *
+     * Do not call it on the main thread: it may block for up to 12 seconds and then return [V4Result.Fail]. It asks the caller key judgement:
+     * a call already refused returns [INVALID_V4_OFFER], and a call held as unconfirmed is judged once more and waited for; without a pass it
+     * returns [INVALID_V4_OFFER]. A call never judged, or in its first judgement, is returned Verified without waiting. On the main thread it
+     * neither waits nor judges again, so an unconfirmed call is refused.
      */
     fun decryptVerifiedV4Offer(app: Context, armoredCiphertext: String, localEoa: String, nowMs: Long): V4Result {
         VoiceV4Wire.bindContext(app)
@@ -82,16 +87,19 @@ object VoiceOfferDecrypt {
         if (verified is V4Result.Verified) {
             val createdAt = (verified.offer.opt("createdAt") as? Number)?.toLong()
             val epoch = CallKeyStore.epochOf(localEoa)
-            // A call already refused by the key judgement is not returned for ringing again (plan r2 §5.2).
-            if (CallKeyJudgeFlow.shared.denied(localEoa, verified.callId, verified.sessionId, nowMs)) return V4Result.Fail(INVALID_V4_OFFER)
             // A call of this device in progress comes first (contract G1, H1). A silenced offer is still returned Verified: the shell arbitrates
             // the refusal, and the accept gate refuses it because it is never judged.
             NativeBusyGate.routeOffer(
                 localEoa, verified.callId, verified.sessionId,
                 silent = {
-                    VoiceV4CallStage.markEnded(verified.callId, verified.sessionId)
-                    CallBusyNote.write(CallKeyNotes.storeOf(app), localEoa, verified.callId, verified.sessionId, verified.from, createdAt, nowMs, epoch) {
-                        network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
+                    // A call already refused by the key judgement is not returned again (plan r2 §5.2), and is not a missed busy call.
+                    if (CallKeyJudgeFlow.shared.denied(localEoa, verified.callId, verified.sessionId, nowMs)) {
+                        result = V4Result.Fail(INVALID_V4_OFFER)
+                    } else {
+                        VoiceV4CallStage.markEnded(verified.callId, verified.sessionId)
+                        CallBusyNote.write(CallKeyNotes.storeOf(app), localEoa, verified.callId, verified.sessionId, verified.from, createdAt, nowMs, epoch) {
+                            network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
+                        }
                     }
                 },
                 judge = {
@@ -104,6 +112,7 @@ object VoiceOfferDecrypt {
                             network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
                         }
                     }
+                    // A refused call is failed here, after its offer was seen: a note of a refusal found without the offer's time is completed above.
                     val mainThread = try { android.os.Looper.getMainLooper().thread == Thread.currentThread() } catch (_: Throwable) { false }
                     result = gateVerified(
                         CallKeyJudgeFlow.shared, verified, localEoa, expiresAt, nowMs,

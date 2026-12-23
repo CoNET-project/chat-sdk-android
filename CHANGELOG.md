@@ -5,6 +5,7 @@
 - Incoming calls: the caller's key is judged in two parallel reads on fixed time tables. The judgement of an incoming offer has 11 s, and the accept gate's re-check has at most 4 s; the reject path has 8 s. The chain reads retry a fast failure at 1.2 s and 2.3 s, and a timeout at once.
 - Incoming calls: an unconfirmed key is held, not kept, and does not end the call. The first verdict reaches the shell at once. The cold pull re-judges it once, and the accept gate re-checks it once. A deny verdict ends the call and is kept until the offer's replay window ends (20 minutes from its creation, or its expiry if later).
 - Incoming calls: when no chain endpoint answers (only transport failures) and the offer's identity is verified, a caller whose pin is valid for this account passes without any write. Nothing is written or updated; a valid on-chain mismatch is still a deny.
+- `decryptVerifiedV4Offer` may now block for up to 12 seconds (the re-judgement of an unconfirmed call) and return `invalid_v4_offer`: for a call the key judgement refused, or one still unconfirmed. Hosts must not call it on the main thread.
 - Public API: no change.
 
 ## 0.2.61
