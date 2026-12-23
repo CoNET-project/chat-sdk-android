@@ -193,7 +193,7 @@ internal object AddressPgpRead {
         value?.trim()?.toLongOrNull()?.takeIf { it >= 0L }?.let { it * 1_000L }
 
     /** The pool that runs one request under its cap. Bounded: a full pool refuses (a failure), it never queues. A stuck DNS thread cannot be interrupted. */
-    private val attemptPool: ExecutorService = ThreadPoolExecutor(0, 8, 30L, TimeUnit.SECONDS, SynchronousQueue()) { r ->
+    private val attemptPool: ExecutorService = ThreadPoolExecutor(0, 6, 30L, TimeUnit.SECONDS, SynchronousQueue()) { r ->
         Thread(r, "addresspgp-read").apply { isDaemon = true }
     }
 
@@ -284,8 +284,9 @@ internal class BadShape : IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABL
 
 /**
  * The time table of one read (plan 2.1, r2 and confirmations r1–r3). [primaryCaps] is the cap of each primary attempt, the last value repeats;
- * the primary stops after two timeouts. [reserveMs] is kept at the end of [budgetMs] for the secondary. Each secondary attempt is cut at
- * [secondaryCapMs]. Judgement: 11 s; the reject path (hang-up class): 8 s with the 8-second row (3.5 / 1.5 / 3.0).
+ * the primary stops after [maxPrimaryTimeouts] timeouts. [reserveMs] is kept at the end of [budgetMs] for the secondary. Each secondary attempt
+ * is cut at [secondaryCapMs] and is not started with less than [minSecondaryMs] left; the primary is not tried with less than [minPrimaryMs] left.
+ * Judgement: 11 s; the reject path (hang-up class): 8 s with the 8-second row (3.5 / 1.5 / 3.0); the accept re-check: 4 s (CONFIRM r4 item 2).
  */
 internal data class ReadSchedule(
     val budgetMs: Long,
@@ -293,6 +294,9 @@ internal data class ReadSchedule(
     val secondaryCapMs: Long,
     val reserveMs: Long,
     val secondaryAttempts: Int,
+    val maxPrimaryTimeouts: Int = 2,
+    val minPrimaryMs: Long = 1_000L,
+    val minSecondaryMs: Long = 300L,
 ) {
     companion object {
         /** The judgement of an incoming call: 4.0 / 3.0 / 3.0 on the primary, then 4.0 on the secondary, 11 s in all. */
@@ -300,16 +304,29 @@ internal data class ReadSchedule(
 
         /** The reject and busy preparation: 8 s in all, 3.5 / 1.5 on the primary, then 3.0 on the secondary, no waiting. */
         val REJECT = ReadSchedule(8_000L, longArrayOf(3_500L, 1_500L, 1_500L), 3_000L, 3_000L, 1)
+
+        /**
+         * The accept re-check of an unconfirmed verdict (CONFIRM r4 item 2): 4 s in all for both phases. Nothing is reserved for the secondary,
+         * so the primary is not skipped. A timeout ends the primary at once; fast failures follow 0 / 1.2 / 2.3 s; the secondary needs 1 s left.
+         */
+        val ACCEPT = ReadSchedule(
+            4_000L, longArrayOf(4_000L, 4_000L, 4_000L), 4_000L, 0L, 3,
+            maxPrimaryTimeouts = 1, minPrimaryMs = 300L, minSecondaryMs = 1_000L,
+        )
+
+        /** The table of a judgement that has [budgetMs] in all: within the accept budget it is the accept table, otherwise the judgement table. */
+        fun forBudget(budgetMs: Long): ReadSchedule =
+            if (budgetMs <= ACCEPT.budgetMs) ACCEPT.copy(budgetMs = budgetMs) else JUDGEMENT.copy(budgetMs = budgetMs)
     }
 }
 
 /**
  * The read policy of one caller-key read (CoNET RPC rules 1–4; plan 2.1 with r2 and its confirmations). One instance is one judgement, shared by
  * its phases. The primary is tried first; a fast failure (DNS, refusal, non-2xx, JSON-RPC error) is retried at 0, +1.2 s and +2.3 s after the
- * first failure. A timeout is retried at once, since the DNS negative cache has passed. After two primary timeouts, or when the primary is out of
- * time, the secondary is tried with `Retry-After` (1–3 s) or 1 s and 2 s plus jitter between attempts. Everything stops at the schedule's budget.
+ * first failure. A timeout is retried at once, since the DNS negative cache has passed. After the schedule's primary timeouts, or when the primary
+ * is out of time, the secondary is tried with `Retry-After` (1–3 s) or 1 s and 2 s plus jitter between attempts. Everything stops at the schedule's budget.
  * The cut of each request runs on a bounded pool ([AddressPgpRead.runBounded]), so a stuck DNS thread cannot make the wait unbounded.
- * Results are kept per call; an answer whose shape a read cannot use is a failure and is recorded in [sawBadShape].
+ * Results are kept per endpoint and call; an answer whose shape a read cannot use is a failure and is recorded in [sawBadShape].
  */
 internal class ReadRetryPolicy(
     private val primary: RegistryEndpoint,
@@ -329,12 +346,6 @@ internal class ReadRetryPolicy(
         const val RETRY_AFTER_CAP_MS = 3_000L
         const val JITTER_MS = 250L
 
-        /** Below this much time left, no secondary attempt is started. */
-        const val MIN_LEFT_MS = 300L
-
-        /** Below this much time left, the primary is not tried again; the secondary is used. */
-        const val MIN_PRIMARY_MS = 1_000L
-        const val MAX_PRIMARY_TIMEOUTS = 2
         private val HEX_RESULT = setOf("eth_chainId", "eth_blockNumber", "eth_call")
 
         private fun Exception.isTransport(): Boolean =
@@ -357,61 +368,99 @@ internal class ReadRetryPolicy(
     @Volatile private var sawNonTransport = false
 
     /**
+     * The attempt slots at which a primary request timed out in this judgement. One slot is one round of the parallel phases (plan 2.1): two
+     * requests of a round that time out count once, and a round in which one request times out and the other answers counts once.
+     */
+    private val primaryTimeoutSlots = HashSet<Int>()
+
+    /** True once some request of this judgement got an answer of a usable shape. */
+    @Volatile var answered = false
+        private set
+
+    /**
+     * True once a request has moved to the secondary: every later request goes there. The judgement then reads again from its first phase, so
+     * that the chain id and every value come from one endpoint (ruling r4 item 8).
+     */
+    val onSecondary: Boolean get() = primaryDown && secondary != null
+
+    /** True once a request has been sent to the primary in this judgement. */
+    @Volatile private var primaryAttempted = false
+
+    /** True once a request has actually been sent to the secondary in this judgement (a secondary that was never reached does not count). */
+    @Volatile private var secondaryAttempted = false
+
+    /**
      * True when every failure of this judgement was transport class and no answer had a bad shape (plan r2 §2.1). The offline release needs it:
      * an internal error or a bad answer keeps the verdict unconfirmed.
      */
     fun onlyTransportFailures(): Boolean = !sawNonTransport && !sawBadShape
 
+    /**
+     * True when both endpoints were tried: a request was sent to the primary and to the secondary, and each ended in a failure (the budget or
+     * the retries are used up). The offline release needs it (plan 2.1 "two endpoints used up"; ruling r2 (a) and (b)).
+     */
+    fun bothEndpointsTried(): Boolean = primaryAttempted && secondaryAttempted
+
     /** The transport the judgement reads through. Thread-safe: the phases of one judgement call it in parallel. */
     fun rpc(): AddressPgpRead.Rpc = AddressPgpRead.Rpc { method, params -> call(method, params) }
 
+    private fun recordPrimaryTimeout(slot: Int) {
+        synchronized(primaryTimeoutSlots) { primaryTimeoutSlots.add(slot) }
+    }
+
+    private fun primaryTimeoutRounds(): Int = synchronized(primaryTimeoutSlots) { primaryTimeoutSlots.size }
+
     private fun call(method: String, params: JSONArray): Any? {
-        val key = method + "|" + params.toString()
-        synchronized(kept) { kept[key] }?.let { return it }
+        val request = method + "|" + params.toString()
+        val primaryKey = primary.url + "|" + request
         var lastError: Exception = IllegalStateException(AddressPgpRead.SOURCE_UNAVAILABLE)
         if (!primaryDown) {
+            synchronized(kept) { kept[primaryKey] }?.let { return it }
             var firstFail: Long? = null
-            var timeouts = 0
             var previousTimedOut = false
             for (n in schedule.primaryCaps.indices) {
-                if (timeouts >= MAX_PRIMARY_TIMEOUTS) break
-                val now = nowMs()
-                val cap = minOf(schedule.primaryCaps[n], primaryEnd - now)
-                if (cap < MIN_PRIMARY_MS) break
+                if (primaryTimeoutRounds() >= schedule.maxPrimaryTimeouts) break
                 val first = firstFail
                 // A timeout is retried at once (the DNS negative cache has passed); only fast failures follow the offsets (r2 §2.1).
                 if (n > 0 && !previousTimedOut && first != null) {
                     val at = first + PRIMARY_OFFSETS_MS[n]
+                    val now = nowMs()
                     if (at > now) {
-                        if (at >= primaryEnd) break
+                        if (at > primaryEnd - schedule.minPrimaryMs) break
                         sleepMs(at - now)
                     }
                 }
+                // The cap is what is left when the request starts, after any wait.
+                val cap = minOf(schedule.primaryCaps[n], primaryEnd - nowMs())
+                if (cap < schedule.minPrimaryMs) break
                 try {
-                    return remember(key, attempt(primary, method, params, cap))
+                    primaryAttempted = true
+                    return remember(primaryKey, attempt(primary, method, params, cap))
                 } catch (e: Exception) {
                     if (!e.isTransport()) sawNonTransport = true
                     previousTimedOut = e.isTimeout()
-                    if (previousTimedOut) timeouts++ else if (firstFail == null) firstFail = nowMs()
+                    if (previousTimedOut) recordPrimaryTimeout(n) else if (firstFail == null) firstFail = nowMs()
                     lastError = e
                 }
             }
             primaryDown = true
-            synchronized(kept) { kept.clear() }
         }
         val second = secondary ?: throw lastError
+        val secondaryKey = second.url + "|" + request
+        synchronized(kept) { kept[secondaryKey] }?.let { return it }
         for (k in 0 until schedule.secondaryAttempts) {
             val cap = minOf(schedule.secondaryCapMs, deadline - nowMs())
-            if (cap < MIN_LEFT_MS) break
+            if (cap < schedule.minSecondaryMs) break
             try {
-                return remember(key, attempt(second, method, params, cap))
+                secondaryAttempted = true
+                return remember(secondaryKey, attempt(second, method, params, cap))
             } catch (e: Exception) {
                 if (!e.isTransport()) sawNonTransport = true
                 lastError = e
                 if (k == schedule.secondaryAttempts - 1) break
                 val retryAfter = (e as? HttpStatusException)?.retryAfterMs
                 val wait = if (retryAfter != null) retryAfter.coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_CAP_MS) else (1_000L shl k) + jitterMs()
-                if (nowMs() + wait >= deadline) break
+                if (nowMs() + wait + schedule.minSecondaryMs > deadline) break
                 sleepMs(wait)
             }
         }
@@ -429,7 +478,10 @@ internal class ReadRetryPolicy(
     }
 
     private fun remember(key: String, value: Any?): Any? {
-        if (value != null) synchronized(kept) { kept[key] = value }
+        if (value != null) {
+            answered = true
+            synchronized(kept) { kept[key] = value }
+        }
         return value
     }
 }

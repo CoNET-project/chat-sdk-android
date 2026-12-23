@@ -246,6 +246,96 @@ class ChainReadRetryTest {
         }
     }
 
+    // ---- one round of the parallel phases counts one primary timeout at most (ruling r2 (d)) --------------------------------
+
+    @Test fun twoRequestsOfARoundThatBothTimeOutCountOnce() {
+        val c = Clock()
+        val primary = Scripted(listOf(AttemptTimeout(), "0x36ca6", AttemptTimeout(), "0x2a"))
+        val secondary = Scripted(listOf("unused"))
+        val p = policy(primary, secondary, c)
+        assertEquals("0x36ca6", p.rpc().call("eth_chainId", JSONArray()))
+        assertEquals("0x2a", p.rpc().call("eth_blockNumber", JSONArray()))
+        assertEquals(4, primary.calls)
+        assertEquals(0, secondary.calls)
+        assertTrue(!p.onSecondary)
+    }
+
+    @Test fun aTimeoutBesideASuccessCountsOnceAndTheSuccessIsKept() {
+        val c = Clock()
+        val primary = Scripted(listOf("0x2a", AttemptTimeout(), "0x36ca6"))
+        val secondary = Scripted(listOf("unused"))
+        val p = policy(primary, secondary, c)
+        assertEquals("0x2a", p.rpc().call("eth_blockNumber", JSONArray()))
+        assertEquals("0x36ca6", p.rpc().call("eth_chainId", JSONArray()))
+        assertEquals("0x2a", p.rpc().call("eth_blockNumber", JSONArray()))
+        assertEquals(3, primary.calls)
+        assertEquals(0, secondary.calls)
+        assertTrue(!p.onSecondary)
+    }
+
+    // ---- the accept re-check's table (CONFIRM r4 item 2) --------------------------------------------------------------------
+
+    @Test fun theAcceptBudgetPicksTheAcceptTableAndALargerOneTheJudgementTable() {
+        assertEquals(ReadSchedule.ACCEPT, ReadSchedule.forBudget(4_000L))
+        assertEquals(0L, ReadSchedule.forBudget(1_500L).reserveMs)
+        assertEquals(1_500L, ReadSchedule.forBudget(1_500L).budgetMs)
+        assertEquals(ReadSchedule.JUDGEMENT, ReadSchedule.forBudget(ReadSchedule.JUDGEMENT.budgetMs))
+    }
+
+    @Test fun aHangingPrimaryIsTriedOnceByTheAcceptAndItEndsWithinFourSeconds() {
+        val c = Clock()
+        val primary = Slow(c, 9_000L, "0x36ca6")
+        val secondary = Scripted(listOf("0x36ca6"))
+        try {
+            policy(primary, secondary, c, ReadSchedule.forBudget(4_000L)).rpc().call("eth_chainId", JSONArray())
+            fail("the primary takes the whole budget")
+        } catch (_: IllegalStateException) {
+            assertEquals(1, primary.calls)
+            assertEquals(0, secondary.calls)
+            assertEquals(4_000L, c.t)
+        }
+    }
+
+    /** A budget below the old 3-second reserve plus 1 second must still try the primary first. */
+    @Test fun theAcceptNeverSkipsThePrimary() {
+        val c = Clock()
+        val primary = Scripted(listOf("0x36ca6"))
+        val secondary = Scripted(listOf("0x1"))
+        assertEquals("0x36ca6", policy(primary, secondary, c, ReadSchedule.forBudget(3_999L)).rpc().call("eth_chainId", JSONArray()))
+        assertEquals(1, primary.calls)
+        assertEquals(0, secondary.calls)
+    }
+
+    @Test fun fastFailuresOnTheAcceptFollowTheOffsetsThenTryTheSecondaryOnceWithinFourSeconds() {
+        val c = Clock()
+        val primary = Scripted(listOf(UnknownHostException()))
+        val secondary = Scripted(listOf(HttpStatusException(429, 1_000L), "0x36ca6"))
+        try {
+            policy(primary, secondary, c, ReadSchedule.forBudget(4_000L)).rpc().call("eth_chainId", JSONArray())
+            fail("a second secondary attempt does not fit")
+        } catch (_: IllegalStateException) {
+            assertEquals(3, primary.calls)
+            assertEquals(1, secondary.calls)
+            assertEquals(listOf(1_200L, 1_100L), c.sleeps)
+            assertTrue(c.t <= 4_000L)
+        }
+    }
+
+    @Test fun theAcceptDoesNotTryTheSecondaryWithLessThanOneSecondLeft() {
+        val c = Clock()
+        val primary = AddressPgpRead.Rpc { _, _ ->
+            c.advance(3_200L)
+            throw UnknownHostException("rpc1")
+        }
+        val secondary = Scripted(listOf("0x36ca6"))
+        try {
+            policy(primary, secondary, c, ReadSchedule.forBudget(4_000L)).rpc().call("eth_chainId", JSONArray())
+            fail("800 ms are left")
+        } catch (_: java.io.IOException) {
+            assertEquals(0, secondary.calls)
+        }
+    }
+
     /** Plan 2.1 (r1 item 10, locked): the default config and every single read keep the primary endpoint only; the judgement has both. */
     @Test fun theDefaultConfigAndTheSingleReadsUseOnlyThePrimary() {
         assertEquals(1, AddressPgpConfig.default.endpoints.size)
