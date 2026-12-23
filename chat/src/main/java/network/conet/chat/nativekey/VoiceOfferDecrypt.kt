@@ -78,9 +78,12 @@ object VoiceOfferDecrypt {
     fun decryptVerifiedV4Offer(app: Context, armoredCiphertext: String, localEoa: String, nowMs: Long): V4Result {
         VoiceV4Wire.bindContext(app)
         val verified = verifyV4(decryptVoiceOffer(app, armoredCiphertext), localEoa, nowMs)
+        var result = verified
         if (verified is V4Result.Verified) {
             val createdAt = (verified.offer.opt("createdAt") as? Number)?.toLong()
             val epoch = CallKeyStore.epochOf(localEoa)
+            // A call already refused by the key judgement is not returned for ringing again (plan r2 §5.2).
+            if (CallKeyJudgeFlow.shared.denied(localEoa, verified.callId, verified.sessionId, nowMs)) return V4Result.Fail(INVALID_V4_OFFER)
             // A call of this device in progress comes first (contract G1, H1). A silenced offer is still returned Verified: the shell arbitrates
             // the refusal, and the accept gate refuses it because it is never judged.
             NativeBusyGate.routeOffer(
@@ -101,9 +104,12 @@ object VoiceOfferDecrypt {
                             network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
                         }
                     }
-                    CallKeyJudgeFlow.shared.request(
-                        localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs,
+                    val mainThread = try { android.os.Looper.getMainLooper().thread == Thread.currentThread() } catch (_: Throwable) { false }
+                    result = gateVerified(
+                        CallKeyJudgeFlow.shared, verified, localEoa, expiresAt, nowMs,
                         CallKeyJudgeFlow.incomingWork(app, verified.from, localEoa, epoch),
+                        CallKeyJudgeFlow.offlinePin(app, verified.from, localEoa),
+                        mainThread,
                         onFirst = { v ->
                             CallKeyNotes.onFirstVerdict(
                                 app, localEoa, verified.callId, verified.sessionId, verified.from, createdAt, epoch, v, nowMs,
@@ -111,13 +117,23 @@ object VoiceOfferDecrypt {
                                 network.conet.chat.BeamioConetChatModule.keyNoteSinkFor(localEoa)
                             }
                         },
-                        recheck = true,
-                        offlinePin = CallKeyJudgeFlow.offlinePin(app, verified.from, localEoa),
-                    ) { }
+                    )
                 },
             )
         }
-        return verified
+        return result
+    }
+
+    /** A verified offer is returned for ringing only when the flow admits it (plan r2 §5.2); otherwise with the existing failure code. */
+    internal fun gateVerified(
+        flow: CallKeyJudgeFlow, verified: V4Result.Verified, localEoa: String, expiresAt: Long, nowMs: Long,
+        work: JudgeWork, offlinePin: () -> CallerKeyJudge.Verdict, mainThread: Boolean,
+        onFirst: ((CallerKeyJudge.Verdict) -> Unit)? = null,
+    ): V4Result {
+        val ring = flow.admitColdPull(
+            localEoa, verified.callId, verified.sessionId, verified.from, expiresAt, nowMs, work, offlinePin, mainThread, onFirst,
+        )
+        return if (ring) verified else V4Result.Fail(INVALID_V4_OFFER)
     }
 
     internal fun verifyV4(result: Result, localEoa: String, nowMs: Long): V4Result {

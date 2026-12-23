@@ -39,7 +39,7 @@ internal typealias JudgeWork = (budgetMs: Long, gate: RoundGate) -> CallerKeyJud
 
 /**
  * The caller key judgement of incoming calls, run once per (account, callId, sessionId). [request] does not block: a caller passes a continuation
- * and returns. The accept gate ([passedOrRecheckedForAccept]) may wait, never on the main thread.
+ * and returns. The cold pull ([admitColdPull]) and the accept gate ([passedOrRecheckedForAccept]) may wait, never on the main thread.
  *
  *  - A pass or deny verdict is kept until the offer's expiry. Every later request of the same call gets that verdict; the judgement does not run again.
  *    An unconfirmed verdict is held, not kept (PLAN-H46-r2 5.1): it may be re-judged once by the cold pull and re-checked once by the accept.
@@ -185,6 +185,9 @@ internal class CallKeyJudgeFlow(
         /** Set once by whichever comes first: the worker starting the judgement, or the queue cap abandoning it. */
         val claimed = AtomicBoolean(false)
 
+        /** When this round is closed at the latest, on the flow's clock; null while it is queued. */
+        @Volatile var deadline: Long? = null
+
         /** The round state: [ROUND_OPEN], [ROUND_COMMITTED] (a write is under way) or [ROUND_CLOSED] (settled or abandoned). */
         val state = AtomicInteger(ROUND_OPEN)
 
@@ -313,6 +316,46 @@ internal class CallKeyJudgeFlow(
     }
 
     /**
+     * The cold pull of a verified offer (plan r2 §5.2, ruling r4 item 7): true when the offer may be returned for ringing. A call never judged, or
+     * whose first judgement is running, rings as before. A pass rings. A deny, a spent re-judgement or another caller does not. An unconfirmed call
+     * is re-judged once and waited for; a re-judgement already running is waited for. The wait is what is left of the round's [boundMs], and at most
+     * [boundMs]. The main thread never waits and never re-judges.
+     */
+    fun admitColdPull(
+        localEoa: String, callId: String, sessionId: String, from: String, expiresAt: Long, nowMs: Long,
+        work: JudgeWork,
+        offlinePin: (() -> CallerKeyJudge.Verdict)?,
+        mainThread: Boolean,
+        onFirst: ((CallerKeyJudge.Verdict) -> Unit)? = null,
+    ): Boolean {
+        val done = CountDownLatch(1)
+        var result: CallerKeyJudge.Verdict? = null
+        val entered = enter(localEoa, callId, sessionId, from, expiresAt, nowMs, work, onFirst, !mainThread, offlinePin, !mainThread) { v ->
+            result = v
+            done.countDown()
+        }
+        return when (entered) {
+            is Entered.Known -> entered.verdict.passed
+            is Entered.Waiting -> when {
+                !entered.round.again -> true
+                mainThread -> false
+                else -> try {
+                    done.await(remainingOf(entered.round), TimeUnit.MILLISECONDS) && result?.passed == true
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                }
+            }
+        }
+    }
+
+    /** What is left of the round's bound (of a re-check, of the accept's time); the whole bound while the round is queued. */
+    private fun remainingOf(round: Round): Long {
+        val deadline = round.deadline ?: return boundMs
+        return (deadline - clock()).coerceIn(0L, boundMs)
+    }
+
+    /**
      * Joins or starts the round of this call, or answers from what is kept. [mayRelease] lets a verified entry release a held call from the fact an
      * earlier round left, without a read (ruling r4 item 5).
      */
@@ -381,6 +424,7 @@ internal class CallKeyJudgeFlow(
         }, queueCapMs, TimeUnit.MILLISECONDS)
         worker.execute {
             if (!round.claimed.compareAndSet(false, true)) return@execute
+            round.deadline = clock() + boundMs
             // The bound counts from the start of this judgement (plan 2.1, r2 §3.2): it closes a round that is still open. A committed round is finished.
             val runTimer = timer.schedule({
                 if (round.state.compareAndSet(ROUND_OPEN, ROUND_CLOSED)) abandon(key, round)
@@ -502,6 +546,7 @@ internal class CallKeyJudgeFlow(
                     if (u.acceptUsed || nowMs > u.expiresAt || u.work == null || !sameCaller(u.from, from) || budget < MIN_RECHECK_MS) return false
                     u.acceptUsed = true
                     val round = Round(eoa, generation[eoa] ?: 0L, callId, sessionId, u.from, u.expiresAt, null, u.work, true, true)
+                    round.deadline = limit
                     inFlight[key] = round
                     own = round
                 }
@@ -574,6 +619,10 @@ internal class CallKeyJudgeFlow(
             recordRead.removeAll { it.startsWith("$eoa|") }
         }
     }
+
+    /** True when this call is kept as a deny. */
+    fun denied(localEoa: String, callId: String, sessionId: String, nowMs: Long): Boolean =
+        verdict(localEoa, callId, sessionId, nowMs) == CallerKeyJudge.Verdict.DENY_MISMATCH
 
     /** The verdict of this call while it is not expired, or null when none is known. */
     fun verdict(localEoa: String, callId: String, sessionId: String, nowMs: Long): CallerKeyJudge.Verdict? {
