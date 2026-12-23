@@ -3651,7 +3651,8 @@ object BeamioConetChatModule {
 
     /**
      * The shell hands over an incoming offer it has verified (the push cold path), so the SDK judges the caller's key. [callerEoa] is the
-     * verified offer's `from`. The verdict goes to [callKeyVerdictObserver]; nothing is returned and nothing blocks.
+     * verified offer's `from`. The verdict goes to [callKeyVerdictObserver]; nothing is returned and nothing blocks. The SDK has not verified the
+     * offer itself here, so this entry is never released offline.
      */
     fun beginIncomingCallKeyJudgement(callId: String, sessionId: String, callerEoa: String) {
         val ctx = appContext ?: return
@@ -4782,6 +4783,9 @@ object BeamioConetChatModule {
                                 ),
                                 now,
                                 network.conet.chat.nativekey.CallKeyJudgeFlow.incomingWork(ctx, d.from, s.eoa, epoch),
+                                // The envelope signature, signer = envelope from = offer from, and offer to = this account were checked by
+                                // verifyEnvelope and InboundCallControl before this point, so this entry brings its own pin check (ruling A1).
+                                offlinePin = network.conet.chat.nativekey.CallKeyJudgeFlow.offlinePin(ctx, d.from, s.eoa),
                                 onFirst = { v ->
                                     network.conet.chat.nativekey.CallKeyNotes.onFirstVerdict(ctx, s.eoa, d.callId, d.sessionId, d.from, offerCreatedAt, epoch, v, now) {
                                         keyNoteSinkFor(s.eoa)

@@ -6,6 +6,8 @@ import org.junit.Test
 import java.io.File
 import java.net.UnknownHostException
 import java.nio.file.Files
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * PLAN-H46-r2 §4.1 and CONFIRM r5: the offline release. A pin of this caller decides when no endpoint answered at all and the offer identity was
@@ -28,11 +30,22 @@ class CallKeyOfflineTest {
 
     private fun dead(): AddressPgpRead.Rpc = AddressPgpRead.Rpc { _, _ -> throw UnknownHostException("rpc1") }
 
-    private fun judge(d: File, offline: Boolean = true, rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc = { _ -> dead() }): CallerKeyJudge.Verdict =
-        CallerKeyJudge.judge(
-            caller, local, now, CallKeyStore(d), rpcFor = rpcFor, epoch = CallKeyStore.epochOf(local),
-            clockMs = { now }, sleepMs = { }, offlineIdentityVerified = offline, parallel = false,
+    /** One entry's request through the flow, with the production work. [offline]: the entry verified the offer and brings its pin check. */
+    private fun judge(
+        d: File, offline: Boolean = true, rpcFor: (RegistryEndpoint) -> AddressPgpRead.Rpc = { _ -> dead() },
+        config: AddressPgpConfig = AddressPgpConfig.judgement,
+    ): CallerKeyJudge.Verdict {
+        val store = CallKeyStore(d)
+        val work = CallKeyJudgeFlow.incomingWorkWith(
+            store, caller, local, CallKeyStore.epochOf(local), config, rpcFor, clockMs = { now }, sleepMs = { }, parallel = false,
         )
+        val answer = LinkedBlockingQueue<CallerKeyJudge.Verdict>()
+        CallKeyJudgeFlow().request(
+            local, "call-offline", "session-offline", caller, now + 60_000L, now, work,
+            offlinePin = if (offline) CallKeyJudgeFlow.offlinePinOf(store, caller, local) else null,
+        ) { answer.add(it) }
+        return answer.poll(10, TimeUnit.SECONDS)!!
+    }
 
     private fun snapshot(d: File): Map<String, String> =
         d.walkTopDown().filter { it.isFile }.associate { it.path to it.readText(Charsets.UTF_8) }
@@ -46,7 +59,7 @@ class CallKeyOfflineTest {
         assertEquals(before, snapshot(d))
     }
 
-    /** Negative: a missing, non-hex, unprefixed or other-chain pin is unconfirmed. */
+    /** Negative: a missing, non-hex, unprefixed, not 40-digit or other-chain pin is unconfirmed (ruling r4 item 9). */
     @Test fun both_down_pin_missing_or_broken_refused() {
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(dir()))
         val nonHex = dir()
@@ -55,9 +68,22 @@ class CallKeyOfflineTest {
         val noPrefix = dir()
         seed(noPrefix, "cd".repeat(20))
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(noPrefix))
+        for (digits in listOf(38, 64)) {
+            val wrongLength = dir()
+            seed(wrongLength, "openpgp:" + "a".repeat(digits))
+            assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(wrongLength))
+        }
         val wrongChain = dir()
         seed(wrongChain, goodFp, chainId = 1L)
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(wrongChain))
+    }
+
+    /** Negative: both endpoints must have been sent a request. With no secondary to try, a usable pin does not release. */
+    @Test fun no_offline_pass_when_only_the_primary_was_tried() {
+        val d = dir()
+        seed(d, goodFp)
+        val onlyPrimary = AddressPgpConfig(AddressPgpConfig.judgement.contract, AddressPgpConfig.judgement.endpoints.take(1))
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judge(d, config = onlyPrimary))
     }
 
     /** Negative: any answer, a wrong chain, a bad shape, an internal error, or a record read keeps unconfirmed; a valid mismatch is a deny. */

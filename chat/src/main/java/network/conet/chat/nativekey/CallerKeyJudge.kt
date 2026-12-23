@@ -38,8 +38,8 @@ internal object CallerKeyJudge {
     private const val SCHEME = "openpgp:"
     private val HEX = Regex("^[0-9a-f]+$")
 
-    /** A stored pin's fingerprint: `openpgp:` and lower-case hex (the form the judgement writes). */
-    private val OFFLINE_FP = Regex("^openpgp:[0-9a-f]+$")
+    /** A pin the offline release accepts: `openpgp:` and 40 lower-case hex digits (ruling r4 item 9); any other length is not valid. */
+    private val OFFLINE_FP = Regex("^openpgp:[0-9a-f]{40}$")
 
     /** The whitelisted AddressPGP contract on CoNET L1, in lower case. */
     private const val WHITELIST = "0x684b0ac760cee9c9b85de36d69746420648cf9e2"
@@ -76,39 +76,29 @@ internal object CallerKeyJudge {
         commit: () -> Boolean = { true },
         parallel: Boolean = true,
         routeSink: ((BeamioOwnRouteCheck.ChainRoute.Ok) -> Unit)? = null,
-        offlineIdentityVerified: Boolean = false,
+        onNodesDown: () -> Unit = {},
+        onRecordRead: () -> Unit = {},
     ): Verdict {
         val caller = callerEoa.lowercase()
         val primaryEndpoint = config.endpoints.firstOrNull() ?: return Verdict.UNCONFIRMED
         // One read policy for the whole judgement (CoNET RPC rules 1–3). The reject path uses its own 8-second table (r2 §2.2).
-        val schedule = if (quick) ReadSchedule.REJECT else ReadSchedule.JUDGEMENT.copy(budgetMs = budgetMs)
+        val schedule = if (quick) ReadSchedule.REJECT else ReadSchedule.forBudget(budgetMs)
         val policy = ReadRetryPolicy(primaryEndpoint, config.endpoints.getOrNull(1), rpcFor, schedule, clockMs, sleepMs)
         val rpc = policy.rpc()
-        // Phase 1: the chain id and the block, in parallel.
-        val (chainReply, blockReply) = JudgementReads.both(parallel,
-            { rpc.call("eth_chainId", JSONArray()) as? String },
-            { rpc.call("eth_blockNumber", JSONArray()) as? String },
-        )
-        // Offline release (PLAN-H46-r2 §4.1, CONFIRM r5): no endpoint answered at all, every failure was transport class, and the shell verified the
-        // offer's identity. Then the caller's pin decides; nothing is written. Any answer, bad shape or internal error stays unconfirmed.
-        if (chainReply == null && blockReply == null) {
-            return if (offlineIdentityVerified && policy.onlyTransportFailures()) offlinePass(store, localEoa, caller) else Verdict.UNCONFIRMED
+        var reads = readPass(rpc, parallel, config, caller, onRecordRead)
+        // Ruling r4 item 8: once a request has moved to the secondary, everything is read again from the first phase, the chain id included. A
+        // value the secondary already gave is not asked for twice.
+        if (policy.onSecondary && (reads.chain != null || reads.block != null)) reads = readPass(rpc, parallel, config, caller, onRecordRead)
+        if (reads.chain == null && reads.block == null) {
+            // The internal fact of the offline release (ruling r4 item 2): both endpoints were sent a request, every failure was transport
+            // class, and nothing was ever answered. It is not a verdict: each entry that verified the offer itself decides with its own pin.
+            if (!policy.answered && policy.onlyTransportFailures() && policy.bothEndpointsTried()) onNodesDown()
+            return Verdict.UNCONFIRMED
         }
-        if (chainReply?.removePrefix("0x")?.toLongOrNull(16) != AddressPgpChain.CONET_CHAIN_ID) return Verdict.UNCONFIRMED
-        val block = blockReply?.takeIf { it.startsWith("0x") }?.removePrefix("0x")?.toLongOrNull(16) ?: return Verdict.UNCONFIRMED
-        val tag = "0x" + block.toString(16)
-        // Phase 2: the record and the caller's own route, at that block, in parallel (the route and the record are one read at one block).
-        val (recordReply, routeReply) = JudgementReads.both(parallel,
-            {
-                val call = JSONObject().put("to", config.contract).put("data", AddressPgpRead.encodeCall(AddressPgpRead.SIG_PGP_KEYS, caller))
-                rpc.call("eth_call", JSONArray().put(call).put(tag)) as? String
-            },
-            {
-                val call = JSONObject().put("to", config.contract).put("data", BeamioOwnRouteCheck.searchKeyCallData(caller))
-                rpc.call("eth_call", JSONArray().put(call).put(tag)) as? String
-            },
-        )
-        val recordHex = recordReply ?: return Verdict.UNCONFIRMED
+        if (reads.chain?.removePrefix("0x")?.toLongOrNull(16) != AddressPgpChain.CONET_CHAIN_ID) return Verdict.UNCONFIRMED
+        val block = reads.number ?: return Verdict.UNCONFIRMED
+        val recordHex = reads.record ?: return Verdict.UNCONFIRMED
+        val routeReply = reads.route
         val chain = afterRead(AddressPgpChain.judged(caller, config, block, recordHex) ?: return Verdict.UNCONFIRMED)
         if (!chain.answeredRecord()) return Verdict.UNCONFIRMED
         val key = (chain.registeredKey() as? RegisteredKeyRead.Present)?.key ?: return Verdict.DENY_MISMATCH
@@ -158,11 +148,47 @@ internal object CallerKeyJudge {
         return if (stored == null) Verdict.PASS_FIRST_CONTACT else Verdict.PASS_CHANGED
     }
 
+    /** One pass over the two phases of a judgement. A null field was not read. */
+    private class ReadPass(val chain: String?, val block: String?, val number: Long?, val record: String?, val route: String?)
+
+    private fun readPass(
+        rpc: AddressPgpRead.Rpc,
+        parallel: Boolean,
+        config: AddressPgpConfig,
+        caller: String,
+        onRecordRead: () -> Unit,
+    ): ReadPass {
+        // Phase 1: the chain id and the block, in parallel.
+        val (chainReply, blockReply) = JudgementReads.both(parallel,
+            { rpc.call("eth_chainId", JSONArray()) as? String },
+            { rpc.call("eth_blockNumber", JSONArray()) as? String },
+        )
+        val number = blockReply?.takeIf { it.startsWith("0x") }?.removePrefix("0x")?.toLongOrNull(16)
+        if (number == null || chainReply?.removePrefix("0x")?.toLongOrNull(16) != AddressPgpChain.CONET_CHAIN_ID) {
+            return ReadPass(chainReply, blockReply, number, null, null)
+        }
+        val tag = "0x" + number.toString(16)
+        // Phase 2: the record and the caller's own route, at that block, in parallel (the route and the record are one read at one block).
+        val (recordReply, routeReply) = JudgementReads.both(parallel,
+            {
+                val call = JSONObject().put("to", config.contract).put("data", AddressPgpRead.encodeCall(AddressPgpRead.SIG_PGP_KEYS, caller))
+                rpc.call("eth_call", JSONArray().put(call).put(tag)) as? String
+            },
+            {
+                val call = JSONObject().put("to", config.contract).put("data", BeamioOwnRouteCheck.searchKeyCallData(caller))
+                rpc.call("eth_call", JSONArray().put(call).put(tag)) as? String
+            },
+        )
+        // Ruling r4 item 3: a record that decodes, once read, bars the offline release of this call for every later round.
+        if (recordReply != null && AddressPgpChain.judged(caller, config, number, recordReply) != null) onRecordRead()
+        return ReadPass(chainReply, blockReply, number, recordReply, routeReply)
+    }
+
     /**
      * The offline pass: the caller's pin in this account names a usable key on chain 224422. Only a read of the pin: no write, no pin update.
-     * A missing, unreadable, malformed or other-chain pin is unconfirmed.
+     * A missing, unreadable, malformed or other-chain pin is unconfirmed. Only an entry that verified the offer itself may ask (ruling A1).
      */
-    private fun offlinePass(store: CallKeyStore, localEoa: String, caller: String): Verdict {
+    fun offlinePass(store: CallKeyStore, localEoa: String, caller: String): Verdict {
         val account = (store.read(localEoa) as? CallKeyStore.Read.Ok)?.account ?: return Verdict.UNCONFIRMED
         val stored = account.contacts[caller] ?: return Verdict.UNCONFIRMED
         if (!OFFLINE_FP.matches(stored.fp) || stored.chainId != AddressPgpChain.CONET_CHAIN_ID) return Verdict.UNCONFIRMED

@@ -259,7 +259,7 @@ class CallerKeyJudgeTest {
             reads[0]++
             soloRpc()
         })
-        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, work(11_000L) { true })
+        assertEquals(CallerKeyJudge.Verdict.PASS_FIRST_CONTACT, work(11_000L, RoundGate({ true })))
         assertTrue("record and route are both read", reads[0] >= 2)
     }
     /**

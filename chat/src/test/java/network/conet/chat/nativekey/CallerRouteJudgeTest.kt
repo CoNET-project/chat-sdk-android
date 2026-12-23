@@ -54,7 +54,7 @@ class CallerRouteJudgeTest {
     }
 
     private fun judge(rpc: AddressPgpRead.Rpc): CallerKeyJudge.Verdict =
-        CallKeyJudgeFlow.incomingWorkWith(store(), caller, local, CallKeyStore.epochOf(local), rpcFor = { rpc })(11_000L) { true }
+        CallKeyJudgeFlow.incomingWorkWith(store(), caller, local, CallKeyStore.epochOf(local), rpcFor = { rpc })(11_000L, RoundGate({ true }))
 
     /** A route that is empty on the chain is unconfirmed, and nothing is written: the key is on the chain but the route is not. */
     @Test fun aKeyWithAnEmptyRouteIsUnconfirmedAndWritesNoPin() {

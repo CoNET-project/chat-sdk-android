@@ -336,6 +336,41 @@ class ChainReadRetryTest {
         }
     }
 
+    // ---- a switch to the secondary reads again from the first phase (ruling r4 item 8) ------------------------------------
+
+    private fun judgeAcrossEndpoints(secondaryChainId: String, asked: MutableList<String>): CallerKeyJudge.Verdict {
+        val c = Clock()
+        val dir = Files.createTempDirectory(File("build").apply { mkdirs() }.toPath(), "h46-switch").toFile()
+        try {
+            val primary = ChainFixture.Endpoint(record = ChainFixture.recordHex(null), backup = ChainFixture.backupHex(""))
+            val second = ChainFixture.Endpoint(chainId = secondaryChainId, record = ChainFixture.recordHex(null), backup = ChainFixture.backupHex(""))
+            return CallerKeyJudge.judge(
+                "0x" + "ab12".repeat(10), "0x" + "11".repeat(20), c.now(), CallKeyStore(dir),
+                rpcFor = { ep ->
+                    if (ep.url == primaryUrl) AddressPgpRead.Rpc { m, p -> if (m == "eth_call") throw UnknownHostException("rpc1") else primary.call(m, p) }
+                    else AddressPgpRead.Rpc { m, p -> asked += m; second.call(m, p) }
+                },
+                epoch = CallKeyStore.epochOf("0x" + "11".repeat(20)),
+                clockMs = c::now, sleepMs = c::sleep, parallel = false,
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aSwitchInTheSecondPhaseChecksTheChainIdOnTheSecondaryAgain() {
+        val asked = mutableListOf<String>()
+        assertEquals(CallerKeyJudge.Verdict.DENY_MISMATCH, judgeAcrossEndpoints("0x36ca6", asked))
+        assertEquals(1, asked.count { it == "eth_chainId" })
+        assertEquals(1, asked.count { it == "eth_blockNumber" })
+        assertEquals(2, asked.count { it == "eth_call" })
+    }
+
+    @Test fun aSecondaryOnAnotherChainIsUnconfirmedAfterTheSwitch() {
+        val asked = mutableListOf<String>()
+        assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, judgeAcrossEndpoints("0x1", asked))
+    }
+
     /** Plan 2.1 (r1 item 10, locked): the default config and every single read keep the primary endpoint only; the judgement has both. */
     @Test fun theDefaultConfigAndTheSingleReadsUseOnlyThePrimary() {
         assertEquals(1, AddressPgpConfig.default.endpoints.size)

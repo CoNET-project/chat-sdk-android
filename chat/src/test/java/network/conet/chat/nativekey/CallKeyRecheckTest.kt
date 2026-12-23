@@ -75,10 +75,10 @@ class CallKeyRecheckTest {
             if (reads.incrementAndGet() == 1) CallerKeyJudge.Verdict.UNCONFIRMED else CallerKeyJudge.Verdict.PASS_SAME
         }
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, ask(flow, "c4", work, recheck = false))
-        assertTrue(flow.passedOrRecheckedForAccept(local, "c4", "s", now, mainThread = false))
+        assertTrue(flow.passedOrRecheckedForAccept(local, "c4", "s", caller, now, mainThread = false))
         assertEquals(2, reads.get())
         // A passing verdict is the answer: no further read.
-        assertTrue(flow.passedOrRecheckedForAccept(local, "c4", "s", now, mainThread = false))
+        assertTrue(flow.passedOrRecheckedForAccept(local, "c4", "s", caller, now, mainThread = false))
         assertEquals(2, reads.get())
     }
 
@@ -92,7 +92,7 @@ class CallKeyRecheckTest {
             if (reads.incrementAndGet() == 1) CallerKeyJudge.Verdict.UNCONFIRMED else CallerKeyJudge.Verdict.PASS_SAME
         }
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, ask(flow, "c6", work, recheck = false))
-        assertTrue(flow.passedOrRecheckedForAccept(local, "c6", "s", now, mainThread = false))
+        assertTrue(flow.passedOrRecheckedForAccept(local, "c6", "s", caller, now, mainThread = false))
         assertTrue("budget $seen", seen in 1L..CallKeyJudgeFlow.ACCEPT_RECHECK_MS)
     }
 
@@ -109,7 +109,7 @@ class CallKeyRecheckTest {
         assertTrue(started.await(3, TimeUnit.SECONDS))
         val t0 = System.nanoTime()
         val ok = try {
-            flow.passedOrRecheckedForAccept(local, "c7", "s", now, mainThread = false)
+            flow.passedOrRecheckedForAccept(local, "c7", "s", caller, now, mainThread = false)
         } finally {
             hold.countDown()
         }
@@ -123,11 +123,11 @@ class CallKeyRecheckTest {
         val reads = AtomicInteger(0)
         val work: JudgeWork = { _, _ -> reads.incrementAndGet(); CallerKeyJudge.Verdict.UNCONFIRMED }
         assertEquals(CallerKeyJudge.Verdict.UNCONFIRMED, ask(flow, "c5", work, recheck = false))
-        assertFalse(flow.passedOrRecheckedForAccept(local, "c5", "s", now, mainThread = true))
+        assertFalse(flow.passedOrRecheckedForAccept(local, "c5", "s", caller, now, mainThread = true))
         assertEquals(1, reads.get())
-        assertFalse(flow.passedOrRecheckedForAccept(local, "c5", "s", now, mainThread = false))
+        assertFalse(flow.passedOrRecheckedForAccept(local, "c5", "s", caller, now, mainThread = false))
         assertEquals(2, reads.get())
-        assertFalse(flow.passedOrRecheckedForAccept(local, "c5", "s", now, mainThread = false))
+        assertFalse(flow.passedOrRecheckedForAccept(local, "c5", "s", caller, now, mainThread = false))
         assertEquals(2, reads.get())
     }
 }
