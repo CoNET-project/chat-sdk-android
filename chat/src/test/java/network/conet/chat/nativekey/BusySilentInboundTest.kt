@@ -130,8 +130,9 @@ class BusySilentInboundTest {
      */
     private fun assertBusyFirst(body: String, what: String, pagePath: Boolean) {
         val route = body.indexOf("NativeBusyGate.routeOffer(")
-        // The listen path asks the flow with request; the locked-screen path asks it through gateVerified.
-        val judge = body.indexOf(if (pagePath) "CallKeyJudgeFlow.shared.request(" else "gateVerified(")
+        // The listen path asks the flow with request; the locked-screen path asks it with request or through gateVerified.
+        val asks = if (pagePath) listOf("CallKeyJudgeFlow.shared.request(") else listOf("CallKeyJudgeFlow.shared.request(", "gateVerified(")
+        val judge = asks.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: -1
         assertTrue("$what routes through the busy gate", route >= 0)
         assertTrue("$what judges only after the gate", judge > route)
         assertTrue("$what writes the busy note on the silent path", body.indexOf("CallBusyNote.write(") in route until judge)
